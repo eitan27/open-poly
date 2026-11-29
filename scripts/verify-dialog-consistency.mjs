@@ -16,7 +16,9 @@
 // `node scripts/verify-dialog-consistency.mjs`.
 import { checker, launch, openPoly } from "./lib/harness.mjs";
 
-const { page, close } = await launch({ collectErrors: false });
+// Classic toolbar layout: this script opens tools by clicking them on the bar,
+// and the grouped layout keeps some behind ▾ menus (see verify-grouped-toolbar).
+const { page, close } = await launch({ collectErrors: false, settings: { toolbarLayout: "classic" } });
 const op = openPoly(page);
 const { check, done } = checker();
 const { apply, waitIdle } = op;

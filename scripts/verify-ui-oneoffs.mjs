@@ -7,7 +7,15 @@
 //     constraint ▸ arrow open their flyouts — the column used to clip them away.
 import { launch, openPoly } from "./lib/harness.mjs";
 
-const { page, close } = await launch({ deviceScaleFactor: 2, collectErrors: false, width: 1500, height: 900 });
+// Classic toolbar layout, so the part toolbar's Pattern button (behind Mirror ▾
+// in the grouped layout) is in the page for the pattern-icon check below.
+const { page, close } = await launch({
+  deviceScaleFactor: 2,
+  collectErrors: false,
+  width: 1500,
+  height: 900,
+  settings: { toolbarLayout: "classic" },
+});
 const { waitIdle, apply } = openPoly(page);
 
 await waitIdle();
@@ -66,7 +74,8 @@ for (const width of [1500, 1100, 800]) {
     `svg=${await page.locator(`${modelMore} svg`).count()} title="${title}" text="${label}"`,
   );
 }
-await page.setViewportSize({ width: 1500, height: 900 });
+// Wide enough that the Classic bar hides nothing (it overflows at 1500px).
+await page.setViewportSize({ width: 2200, height: 900 });
 await page.waitForTimeout(400);
 // It stays inside the bar rather than pushing it past the window.
 const fits = await page.evaluate(() => {
@@ -94,8 +103,8 @@ await page.waitForTimeout(500);
 const arrows = await page.$$eval(".sketch-group .sketch-group-arrow", (bs) => bs.length);
 check("all four tool groups (rectangle / circle / trim / pattern) show an arrow", arrows === 4, `${arrows}`);
 
-// Patterning is one idea: the sketch group's primary wears the same glyph as
-// the solids toolbar's Pattern button.
+// Patterning is one idea: the sketch group's primary wears the same icon as
+// the part toolbar's Pattern button — the same SVG, drawn the same way.
 const patternIcons = await page.evaluate(() => {
   // Find the pattern group by its primary's title, not by index: trim/extend
   // joined the row after this was written and took slot [2].
@@ -106,12 +115,17 @@ const patternIcons = await page.evaluate(() => {
   const solids = [...document.querySelectorAll(".model-toolbar button")].find((b) =>
     /^Pattern \(X\)/.test(b.title ?? ""),
   );
-  return { sketch: sketch?.firstChild?.textContent?.trim(), solids: solids?.textContent?.trim().split(" ")[0] };
+  // Shape only: the viewBox and the drawing inside it, not size or class.
+  const shape = (b) => {
+    const svg = b?.querySelector("svg");
+    return svg ? `${svg.getAttribute("viewBox")}|${svg.innerHTML}` : undefined;
+  };
+  return { sketch: shape(sketch), solids: shape(solids) };
 });
 check(
   "the sketch pattern button wears the solids Pattern icon",
   patternIcons.sketch === patternIcons.solids && !!patternIcons.sketch,
-  `sketch "${patternIcons.sketch}" vs solids "${patternIcons.solids}"`,
+  `sketch ${patternIcons.sketch ? "svg" : "none"} vs solids ${patternIcons.solids ? "svg" : "none"}`,
 );
 
 const groupTotal = await page.locator(".sketch-group .sketch-group-arrow").count();

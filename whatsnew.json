@@ -1,5 +1,11 @@
 [
   {
+    "date": "2026-11-29",
+    "items": ["Grouped toolbar: related tools now sit behind dropdown ▾ menus, so every tool fits on a laptop screen"],
+    "bold": ["Grouped toolbar"],
+    "try": "Try the new toolbar layout, or open Settings to switch back to the Classic layout"
+  },
+  {
     "date": "2026-11-24",
     "items": ["Interference checking: find the parts of an assembly that overlap"],
     "bold": ["Interference checking"]

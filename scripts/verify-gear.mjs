@@ -9,7 +9,9 @@ import path from "node:path";
 import { launch, openPoly, checker } from "./lib/harness.mjs";
 
 const SHOTS = process.env.SHOTS ?? os.tmpdir();
-const { page, errors, close } = await launch({ deviceScaleFactor: 2 });
+// Classic toolbar layout: Gear is opened from the bar (or the More flyout),
+// and the grouped layout keeps it in Body's menu (see verify-grouped-toolbar).
+const { page, errors, close } = await launch({ deviceScaleFactor: 2, settings: { toolbarLayout: "classic" } });
 const op = openPoly(page);
 const { check, done } = checker();
 const shot = (name) => page.screenshot({ path: path.join(SHOTS, `gear-${name}.png`) });

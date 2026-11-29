@@ -3,7 +3,8 @@
 // and applies the instant it's changed — there is no Save button, and nothing
 // here touches the document or the undo stack.
 import type { CSSProperties } from "react";
-import type { CircleDimension, MouseDragAction, Settings, ThemeChoice } from "../settings/settings";
+import type { CircleDimension, MouseDragAction, Settings, ThemeChoice, ToolbarLayout } from "../settings/settings";
+import { SearchIcon } from "./icons";
 import { colorToHex, SOLID_COLORS } from "../document/colors";
 import { Modal, ModalHeader } from "./Modal";
 
@@ -90,6 +91,11 @@ const MOUSE_ACTIONS: { value: MouseDragAction; label: string }[] = [
   { value: "pan", label: "Pan" },
   { value: "orbit", label: "Orbit" },
   { value: "zoom", label: "Zoom" },
+];
+
+const TOOLBAR_LAYOUTS: { value: ToolbarLayout; label: string }[] = [
+  { value: "grouped", label: "Grouped" },
+  { value: "classic", label: "Classic" },
 ];
 
 const ON_OFF: { value: "on" | "off"; label: string }[] = [
@@ -230,6 +236,22 @@ export function SettingsDialog({ settings, onChange, onClose }: Props) {
           </label>
         </div>
         <p className="set-note">Only the starting color — any body can be recolored from the Parts list afterwards.</p>
+      </section>
+
+      <section className="set-section">
+        <h3>Toolbar</h3>
+        <Choice
+          label="Toolbar layout"
+          hint="Default: grouped"
+          value={settings.toolbarLayout}
+          options={TOOLBAR_LAYOUTS}
+          onChange={(toolbarLayout) => onChange({ toolbarLayout })}
+        />
+        <p className="set-note">
+          Grouped puts related tools behind dropdown ▾ menus and drops labels from the right on narrow screens. Classic
+          shows every tool with its label, and hides what doesn&rsquo;t fit in the Search function{" "}
+          <SearchIcon size={12} />.
+        </p>
       </section>
 
       <section className="set-section">
