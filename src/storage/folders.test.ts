@@ -72,18 +72,22 @@ describe("folderContents", () => {
   });
 });
 
+/** A tree row's id, whatever it is. */
+const rowId = (r: ReturnType<typeof buildTree>[number]) =>
+  r.kind === "folder" ? r.folder.id : r.kind === "doc" ? r.meta.id : r.remote.fileId;
+
 describe("buildTree", () => {
   const folders = [f("z", null, "Zeta"), f("a", null, "alpha"), f("sub", "a", "Sub")];
   const metas = [m("top"), m("inA", "a"), m("inSub", "sub"), m("orphan", "gone")];
   it("lists folders first by name, then documents; collapsed folders hide children", () => {
     const rows = buildTree(folders, metas, new Set());
-    expect(rows.map((r) => (r.kind === "folder" ? r.folder.id : r.meta.id))).toEqual(["a", "z", "top", "orphan"]);
+    expect(rows.map((r) => rowId(r))).toEqual(["a", "z", "top", "orphan"]);
     const a = rows[0];
     expect(a.kind === "folder" && a.childCount).toBe(2);
   });
   it("indents the children of expanded folders", () => {
     const rows = buildTree(folders, metas, new Set(["a", "sub"]));
-    expect(rows.map((r) => [r.kind === "folder" ? r.folder.id : r.meta.id, r.depth])).toEqual([
+    expect(rows.map((r) => [rowId(r), r.depth])).toEqual([
       ["a", 0],
       ["sub", 1],
       ["inSub", 2],
@@ -95,7 +99,16 @@ describe("buildTree", () => {
   });
   it("filters documents but always shows folders", () => {
     const rows = buildTree(folders, metas, new Set(["a"]), (x) => x.id === "top");
-    expect(rows.map((r) => (r.kind === "folder" ? r.folder.id : r.meta.id))).toEqual(["a", "sub", "z", "top"]);
+    expect(rows.map((r) => rowId(r))).toEqual(["a", "sub", "z", "top"]);
+  });
+  it("places Drive-only documents in their folder, after the local ones", () => {
+    const rows = buildTree(folders, metas, new Set(["a"]), () => true, [
+      { fileId: "c1", folderId: "a" },
+      { fileId: "c2" },
+    ]);
+    const ids = rows.map((r) => (r.kind === "folder" ? r.folder.id : r.kind === "doc" ? r.meta.id : r.remote.fileId));
+    expect(ids).toEqual(["a", "sub", "inA", "c1", "z", "top", "orphan", "c2"]);
+    expect(rows[0].kind === "folder" && rows[0].childCount).toBe(3);
   });
   it("shows folders caught in a cycle at the top level instead of losing them", () => {
     const rows = buildTree([f("p", "q"), f("q", "p")], [], new Set());

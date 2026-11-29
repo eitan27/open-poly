@@ -96,8 +96,9 @@ syncedName, syncedParent }`, and `syncedFolderId` on each document's
   in every folder, case-insensitive, every word must appear. Results are a
   flat list with the folder path underneath; "Show" on a result clears the
   search, expands its folders and highlights it.
-- Drive-only documents appear in their folder with a cloud marker (F2). Until
-  then they stay in the "In Google Drive, not on this device" section.
+- Drive-only documents appear in their folder with a cloud marker, and in
+  search results (the separate "In Google Drive, not on this device" section
+  is gone). They can't be dragged or moved until downloaded (Sync and Open).
 - Duplicate puts the copy in the source's folder. Import lands at the top
   level. Where a brand-new document lands is OPEN (Q3); for now, top level.
 
@@ -116,13 +117,39 @@ syncedName, syncedParent }`, and `syncedFolderId` on each document's
    delete, matching documents.)
 5. DONE E2E `scripts/verify-folders.mjs` (40 checks, incl. the agent ops).
 
-**F2 — Drive folders** — TODO (see Decisions → Google Drive).
+**F2 — Drive folders** — DONE except as noted (see Decisions → Google Drive).
+
+1. DONE `sync/driveApi.ts`: `listFolders`, `listChildren`, `createFolder`,
+   `patchMeta` (rename and/or `addParents`/`removeParents`), `parents` in
+   every listing; `createDoc` takes a parent. Mock Drive: parent moves and
+   Google's trash cascade (trashing a folder trashes its contents).
+2. DONE `sync/syncStore.ts` v2: `folderLinks` store (+ `gone` flag);
+   `syncedFolderId` / `syncedParentFile` on document links.
+3. DONE `sync/folderSync.ts`: adopt Drive folders under the same id,
+   three-way name/parent per folder (newer edit wins, a move that would loop
+   is refused), upload missing folders once onboarded, `finish` trashes
+   folders deleted here after moving out anything this device didn't delete,
+   and removes folders deleted in Drive once nothing here is left in them.
+4. DONE `sync/engine.ts`: each linked document's folder three ways (a move
+   here wins over one in Drive); uploads go into the mirrored folder;
+   downloads are filed where they are in Drive; name clashes are per folder;
+   a link from before folders moves nothing. A move records the version it
+   produced, so it never reads as a content change.
+5. DONE Tests: 12 two-device cases in `sync/engine.test.ts`; browser E2E
+   `scripts/verify-drive-folders.mjs` (18 checks, needs `npm run dev:api`).
+6. TODO One pass against REAL Google. The mock can't prove: `addParents` /
+   `removeParents` on a PATCH from the browser (CORS), that a folder trash
+   cascades the way the mock does, or `'<id>' in parents` listing behaviour
+   under `drive.file`.
 
 **F3 — later**
 
 - Export a folder as a .zip; dropping a directory recreates it.
 - Insert-instance picker (assemblies) shows the tree and search.
 - Folder icon shows up to three thumbnails of what's inside.
+- Drag a Drive-only document into a folder (a Drive-side move without
+  downloading it).
+- "New" landing in a folder (see Q3).
 
 ## Open questions
 
@@ -131,11 +158,15 @@ syncedName, syncedParent }`, and `syncedFolderId` on each document's
   or show both? Current behaviour: show both.
 - **Q2** A folder is deleted elsewhere while this device holds a document in
   it that was never synced (local-only, or not uploaded yet). Nobody saw it in
-  the deleting confirm. Proposed: keep it, move it to the top level, and say
-  so in the Drive dialog. Not built until F2.
-- **Q3** Where does New (topbar / ⌘N) put a document? Options: top level
-  (current), the folder of the document that's open, or the folder last
-  touched in the dialog.
+  the deleting confirm. **Built:** the document stays where it is, and so does its folder, on
+  this device only (flagged `gone`, not made again in Drive). If a document
+  in it is uploaded again (e.g. "Upload again" on a "Deleted from Drive"
+  issue), the folder is made again in Drive. The folder disappears here once
+  it's empty. No notice is shown; say if you'd rather have one, or have such
+  documents moved to the top level instead.
+- **Q5** When the same document is moved on two devices before either
+  syncs, this device's move wins (folders: the newer edit wins). Documents
+  have no move timestamp to compare; fine, or worth adding one?
 - **Q4** Deleting a folder with Drive connected: should there also be a
   "Remove from this device" (keep in Drive) choice, like single documents
   have? Not offered yet: three buttons on one row is crowded, and "keep the

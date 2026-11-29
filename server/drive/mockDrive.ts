@@ -40,6 +40,8 @@ interface Meta {
   modifiedTime?: string;
 }
 
+const FOLDER_MIME = "application/vnd.google-apps.folder";
+
 const error = (code: number, message: string, reason = "error") =>
   new Response(JSON.stringify({ error: { code, message, errors: [{ reason, message }] } }), {
     status: code,
@@ -110,6 +112,27 @@ export async function handleMockDrive(
     return thumbnail ? { ...rest, thumbnailLink: `${base}/thumbnail/${encodeURIComponent(user)}/${f.id}` } : rest;
   };
   const stamp = () => new Date(now()).toISOString();
+  const cascadeTrash = async (folderId: string, trashed: boolean) => {
+    const all: MockFile[] = [];
+    for (const k of await listAll(kv, prefix)) {
+      const raw = await kv.get(k);
+      if (raw) all.push(JSON.parse(raw) as MockFile);
+    }
+    const inside = new Set([folderId]);
+    for (let grew = true; grew;) {
+      grew = false;
+      for (const x of all) {
+        if (!inside.has(x.id) && x.parents.some((p) => inside.has(p))) {
+          inside.add(x.id);
+          grew = true;
+          if (x.trashed !== trashed) {
+            x.trashed = trashed;
+            await save(x);
+          }
+        }
+      }
+    }
+  };
 
   const create = async (meta: Meta, content?: string): Promise<MockFile> => {
     const f: MockFile = {
@@ -188,7 +211,24 @@ export async function handleMockDrive(
       }
       return ok(publicView(f));
     }
-    if (request.method === "PATCH") return ok(publicView(await update(f, (await request.json()) as Meta)));
+    if (request.method === "PATCH") {
+      // Moves are query parameters, as on Google: ?addParents=A&removeParents=B.
+      const add = url.searchParams.get("addParents");
+      const remove = url.searchParams.get("removeParents");
+      if (add || remove) {
+        const drop = new Set((remove ?? "").split(",").filter(Boolean));
+        f.parents = [...f.parents.filter((p) => !drop.has(p)), ...(add ?? "").split(",").filter(Boolean)];
+      }
+      const meta = (await request.json().catch(() => ({}))) as Meta;
+      const wasTrashed = f.trashed;
+      const updated = await update(f, meta);
+      // Like Google, trashing a folder trashes everything inside it (and
+      // restoring it restores them).
+      if (updated.mimeType === FOLDER_MIME && meta.trashed !== undefined && meta.trashed !== wasTrashed) {
+        await cascadeTrash(updated.id, meta.trashed);
+      }
+      return ok(publicView(updated));
+    }
     if (request.method === "DELETE") {
       await kv.delete(prefix + id);
       return new Response(null, { status: 204 });

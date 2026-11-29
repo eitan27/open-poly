@@ -18,6 +18,10 @@
 //                                  collision makes that connect ask first)
 //   in Drive, not on this device → listed "in Drive"; Open downloads it
 //
+// Folders (folderSync.ts) are reconciled first and last in each pass; in
+// between, each linked document's folder here and parent in Drive are
+// compared with the last sync, like its name.
+//
 // Nothing destructive happens without a choice: every case where both sides
 // hold different content becomes an issue for the user, never a silent
 // last-writer-wins. "Changed" is decided by content hash, not timestamps, so a
@@ -34,6 +38,7 @@ import { isStarterAssembly } from "../assembly/assembly";
 import { docHash } from "./docHash";
 import { DriveError, type DocThumbnail, type DriveApi, type RemoteDoc } from "./driveApi";
 import { deleteSyncLink, listSyncLinks, putSyncLink, type SyncLink } from "./syncStore";
+import { FolderSync } from "./folderSync";
 
 export type DocSyncState =
   | "synced"
@@ -177,6 +182,9 @@ export class SyncEngine {
     driveThumbs: {},
   };
   private listeners = new Set<(s: SyncSnapshot) => void>();
+  /** The pass's folder state while a pass runs; null otherwise (an action
+   *  outside a pass reads Drive's folders afresh). */
+  private passFolders: FolderSync | null = null;
   private queue: Promise<unknown> = Promise.resolve();
   private readonly now: () => number;
   private readonly withLock: <T>(fn: () => Promise<T>) => Promise<T>;
@@ -239,8 +247,23 @@ export class SyncEngine {
 
   // --- the pass -----------------------------------------------------------
 
+  private async folders(): Promise<FolderSync> {
+    return this.passFolders ?? FolderSync.load(this.api, this.account, () => this.touchedLocal());
+  }
+
   private async pass(): Promise<void> {
+    const fs = await FolderSync.load(this.api, this.account, () => this.touchedLocal());
+    this.passFolders = fs;
+    try {
+      await this.passWith(fs);
+    } finally {
+      this.passFolders = null;
+    }
+  }
+
+  private async passWith(fs: FolderSync): Promise<void> {
     await this.host.flushActive();
+    await fs.reconcile();
     const remotes = await this.api.listDocs();
     const metas = await listMeta();
     const allLinks = await listSyncLinks();
@@ -279,6 +302,7 @@ export class SyncEngine {
         }
         const out = await this.syncLinked(meta, link, remote);
         if (out.state === "synced") await this.catchUpThumbnail(meta.id);
+        await this.syncDocFolder(meta, remote, fs, out.state === "synced");
         docStates[meta.id] = out.state;
         if (out.issue) issues.push(out.issue);
         continue;
@@ -303,8 +327,19 @@ export class SyncEngine {
       unlinked.push(meta);
     }
 
-    const cloudOnly = remotes.filter((r) => !claimed.has(r.fileId));
-    const collisionFor = (name: string) => cloudOnly.find((r) => r.name === name);
+    // Drive-only documents, each with the folder it's in here (for the list).
+    const cloudOnly = remotes
+      .filter((r) => !claimed.has(r.fileId))
+      .map((r) => {
+        const folder = fs.toLocal(r.parentId);
+        return folder && folder !== "unknown" ? { ...r, folderId: folder } : r;
+      });
+    // Two documents clash only if they'd sit side by side: same name, same
+    // folder (a Drive parent we can't place counts as the top level).
+    const collisionFor = (name: string, folderId?: string) => {
+      const here = fs.localFolderOf(folderId);
+      return cloudOnly.find((r) => r.name === name && (r.folderId ?? null) === here);
+    };
 
     // Auto names identify nothing, so two "Untitled"s aren't the same document
     // and there's nothing to ask: this device's unsynced one takes the next
@@ -317,7 +352,7 @@ export class SyncEngine {
     const sharedLocally = (m: DocMeta) => [...localName].some(([id, name]) => id !== m.id && name === m.name);
     for (let i = 0; i < unlinked.length; i++) {
       const m = unlinked[i];
-      if (!isUntitled(m.name) || (!collisionFor(m.name) && !sharedLocally(m))) continue;
+      if (!isUntitled(m.name) || (!collisionFor(m.name, m.folderId) && !sharedLocally(m))) continue;
       const active = this.host.getActiveId() === m.id;
       if (active && !this.host.canReplaceActive()) {
         docStates[m.id] = "pending";
@@ -339,13 +374,13 @@ export class SyncEngine {
     // device's documents simply upload, like any document created later.
     let onboarding: OnboardingDoc[] | null = null;
     let onboarded = this.opts.isOnboarded();
-    if (!onboarded && !unlinked.some((m) => collisionFor(m.name))) {
+    if (!onboarded && !unlinked.some((m) => collisionFor(m.name, m.folderId))) {
       this.opts.setOnboarded();
       onboarded = true;
     }
     if (!onboarded) {
       onboarding = unlinked.map((m) => {
-        const c = collisionFor(m.name);
+        const c = collisionFor(m.name, m.folderId);
         return {
           id: m.id,
           name: m.name,
@@ -357,7 +392,7 @@ export class SyncEngine {
     } else {
       const auto = this.opts.autoUpload?.() ?? true;
       for (const m of unlinked) {
-        const c = collisionFor(m.name);
+        const c = collisionFor(m.name, m.folderId);
         if (c) {
           docStates[m.id] = "nameCollision";
           issues.push({
@@ -375,6 +410,9 @@ export class SyncEngine {
         }
       }
     }
+
+    if (onboarded && (this.opts.autoUpload?.() ?? true)) await fs.uploadMissing();
+    await fs.finish();
 
     // Uploads above don't change the cloud-only set (they're new files).
     const driveThumbs: Record<string, string> = {};
@@ -452,6 +490,42 @@ export class SyncEngine {
     };
   }
 
+  /** Keep a linked document's folder here and its parent in Drive together.
+   *  Like a name, three ways: moved here → move it in Drive; moved in Drive →
+   *  file it here (a Drive folder that isn't ours = the top level, and it is
+   *  left where the user put it in Drive); both → this device's move wins.
+   *  `inStep` = content is synced, so the version a Drive move produces is
+   *  ours to record (otherwise the next pass compares content as usual). */
+  private async syncDocFolder(meta: DocMeta, remote: RemoteDoc, fs: FolderSync, inStep: boolean): Promise<void> {
+    const link = (await listSyncLinks()).find((l) => l.docId === meta.id && l.account === this.account);
+    if (!link?.fileId || link.fileId !== remote.fileId) return;
+    const here = fs.localFolderOf(meta.folderId);
+    const there = remote.parentId ?? fs.rootId;
+    // A link from before folders: everything was at the top level, in the
+    // "Open Poly" folder, so whatever differs from that has moved since.
+    const syncedHere = link.syncedParentFile === undefined ? null : (link.syncedFolderId ?? null);
+    const syncedThere = link.syncedParentFile ?? fs.rootId;
+    const movedHere = here !== syncedHere;
+    const movedThere = there !== syncedThere;
+    if (!movedHere && !movedThere) {
+      if (link.syncedParentFile === undefined)
+        await putSyncLink({ ...link, syncedFolderId: here, syncedParentFile: there });
+      return;
+    }
+    if (movedHere) {
+      const to = await fs.ensureRemote(here);
+      let remoteVersion = link.remoteVersion;
+      if (to !== there) {
+        const moved = await this.api.patchMeta(remote.fileId, { from: remote.parentId, to, editedAt: meta.updatedAt });
+        if (inStep) remoteVersion = moved.version;
+      }
+      await putSyncLink({ ...link, remoteVersion, syncedFolderId: here, syncedParentFile: to });
+      return;
+    }
+    const filed = await fs.fileDocLocally(meta.id, remote.parentId);
+    await putSyncLink({ ...link, syncedFolderId: filed, syncedParentFile: there });
+  }
+
   private async relink(meta: DocMeta, remote: RemoteDoc): Promise<{ state: DocSyncState; issue?: SyncIssue }> {
     const local = await this.loadLocal(meta.id);
     if (!local) return { state: "synced" };
@@ -526,8 +600,24 @@ export class SyncEngine {
    *  is the preview Drive has from us; left out (content came FROM Drive), the
    *  local thumbnail counts as sent — it still shows the old geometry, so it
    *  mustn't overwrite Drive's until a fresh capture replaces it. */
-  private async linkTo(docId: string, remote: RemoteDoc, hash: string, record: StoredDoc, thumbSize?: number) {
+  private async linkTo(
+    docId: string,
+    remote: RemoteDoc,
+    hash: string,
+    record: StoredDoc,
+    thumbSize?: number,
+    folder?: { syncedFolderId: string | null; syncedParentFile: string },
+  ) {
+    // Content syncing doesn't move a document: keep its folder bookkeeping
+    // unless the caller just placed it.
+    const prev = (await listSyncLinks()).find((l) => l.docId === docId && l.account === this.account);
+    const filing =
+      folder ??
+      (prev && prev.fileId === remote.fileId && prev.syncedParentFile !== undefined
+        ? { syncedFolderId: prev.syncedFolderId ?? null, syncedParentFile: prev.syncedParentFile }
+        : undefined);
     await putSyncLink({
+      ...filing,
       docId,
       account: this.account,
       fileId: remote.fileId,
@@ -583,14 +673,22 @@ export class SyncEngine {
     const local = await this.loadLocal(docId);
     if (!local) return;
     const thumb = await this.thumbnailFor(docId);
+    // Into the Drive folder mirroring its folder here (created if need be).
+    const fs = await this.folders();
+    const folderId = fs.localFolderOf((await listMeta()).find((m) => m.id === docId)?.folderId);
+    const parentId = await fs.ensureRemote(folderId);
     const created = await this.api.createDoc({
+      parentId,
       name: local.record.name,
       docId,
       content: serializeDocFile(local.record.name, local.record.doc, local.record.assembly),
       thumbnail: thumb?.hint,
       editedAt: local.record.updatedAt,
     });
-    await this.linkTo(docId, created, local.hash, local.record, thumb?.size ?? 0);
+    await this.linkTo(docId, created, local.hash, local.record, thumb?.size ?? 0, {
+      syncedFolderId: folderId,
+      syncedParentFile: parentId,
+    });
   }
 
   /** Write Drive's version into local document `docId` and link them. The open
@@ -810,8 +908,14 @@ export class SyncEngine {
     // edit time), not by this download: "edited 3d ago", and in edit order.
     const edited = Date.parse(remote.modifiedTime) || now;
     const record: StoredDoc = { id, name: pulled.name, ...pulledContent(pulled), createdAt: edited, updatedAt: edited };
-    await putDoc(record);
-    await this.linkTo(id, remote, pulled.hash, record);
+    // Filed here where it is in Drive (a Drive folder that isn't ours: top level).
+    const placed = (await this.folders()).toLocal(remote.parentId);
+    const folderId = placed === "unknown" ? null : placed;
+    await putDoc(record, { folderId });
+    await this.linkTo(id, remote, pulled.hash, record, undefined, {
+      syncedFolderId: folderId,
+      syncedParentFile: remote.parentId ?? (await this.folders()).rootId,
+    });
     this.touchedLocal();
     return id;
   }

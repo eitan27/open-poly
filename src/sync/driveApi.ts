@@ -10,8 +10,13 @@
 export const DOC_SUFFIX = ".openpoly.json";
 const KIND = "openpolyKind";
 const DOC_ID = "openpolyDocId";
+/** A document folder's Open Poly id (storage/folders.ts), on the Drive folder
+ *  mirroring it — so every device agrees which folder is which, whatever it's
+ *  called or wherever it's moved. */
+const FOLDER_ID = "openpolyFolderId";
+const FOLDER_MIME = "application/vnd.google-apps.folder";
 const FOLDER_NAME = "Open Poly";
-const FIELDS = "id,name,version,modifiedTime,appProperties,size,thumbnailLink";
+const FIELDS = "id,name,version,modifiedTime,appProperties,size,thumbnailLink,parents";
 // Google's simple multipart upload tops out at 5 MB; STEP imports can push a
 // document past that, so larger bodies go through a resumable session.
 const MULTIPART_MAX = 4 * 1024 * 1024;
@@ -28,6 +33,24 @@ export interface RemoteDoc {
    *  `thumbnail` on createDoc/updateDoc). Shown in an <img>, which needs no
    *  CORS; absent until Drive has processed one. */
   thumbnailUrl?: string;
+  /** The Drive folder it's in (its first parent). */
+  parentId?: string;
+  /** Not from Drive: the engine's annotation on a Drive-only document — the
+   *  local folder its Drive folder mirrors, so a list can show where it is. */
+  folderId?: string;
+}
+
+/** A document folder in Drive (inside the "Open Poly" folder, or another
+ *  of these). */
+export interface RemoteFolder {
+  fileId: string;
+  name: string;
+  version: string;
+  modifiedTime: string;
+  /** The Open Poly folder id it mirrors. */
+  folderId?: string;
+  /** The Drive folder it's in. */
+  parentId?: string;
 }
 
 /** A document's preview for Drive: a JPEG, as Drive's contentHints want it. */
@@ -64,6 +87,8 @@ interface RawFile {
   modifiedTime: string;
   appProperties?: Record<string, string>;
   thumbnailLink?: string;
+  parents?: string[];
+  mimeType?: string;
 }
 
 export function displayName(fileName: string): string {
@@ -80,6 +105,18 @@ function toRemote(f: RawFile): RemoteDoc {
     modifiedTime: f.modifiedTime,
     docId: f.appProperties?.[DOC_ID],
     ...(f.thumbnailLink ? { thumbnailUrl: f.thumbnailLink } : {}),
+    ...(f.parents?.[0] ? { parentId: f.parents[0] } : {}),
+  };
+}
+
+function toRemoteFolder(f: RawFile): RemoteFolder {
+  return {
+    fileId: f.id,
+    name: f.name,
+    version: String(f.version),
+    modifiedTime: f.modifiedTime,
+    ...(f.appProperties?.[FOLDER_ID] ? { folderId: f.appProperties[FOLDER_ID] } : {}),
+    ...(f.parents?.[0] ? { parentId: f.parents[0] } : {}),
   };
 }
 
@@ -252,8 +289,10 @@ export function createDriveApi(opts: DriveApiOptions) {
       content: string;
       thumbnail?: DocThumbnail;
       editedAt?: number;
+      /** The Drive folder to create it in; default the "Open Poly" folder. */
+      parentId?: string;
     }): Promise<RemoteDoc> {
-      const parent = await ensureFolder();
+      const parent = p.parentId ?? (await ensureFolder());
       return uploadWithHints(
         null,
         {
@@ -289,6 +328,57 @@ export function createDriveApi(opts: DriveApiOptions) {
         p.content,
         p.thumbnail,
       );
+    },
+
+    /** Every Open Poly document folder in the user's Drive (not trashed). */
+    async listFolders(): Promise<RemoteFolder[]> {
+      return (await list(`appProperties has { key='${KIND}' and value='dir' } and trashed = false`)).map(
+        toRemoteFolder,
+      );
+    },
+
+    /** What's directly inside a Drive folder (not trashed): documents and
+     *  document folders alike. */
+    async listChildren(fileId: string): Promise<{ fileId: string; isFolder: boolean }[]> {
+      const files = await list(`'${fileId}' in parents and trashed = false`);
+      return files.map((f) => ({ fileId: f.id, isFolder: f.appProperties?.[KIND] === "dir" }));
+    },
+
+    /** Mirror a local folder: a Drive folder tagged with its Open Poly id. */
+    async createFolder(p: { name: string; folderId: string; parentId?: string }): Promise<RemoteFolder> {
+      const parent = p.parentId ?? (await ensureFolder());
+      const res = await request(`${base}/drive/v3/files?fields=${FIELDS}`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          name: p.name,
+          mimeType: FOLDER_MIME,
+          parents: [parent],
+          appProperties: { [KIND]: "dir", [FOLDER_ID]: p.folderId },
+        }),
+      });
+      return toRemoteFolder((await res.json()) as RawFile);
+    },
+
+    /** Rename a file and/or move it from one Drive folder to another (a
+     *  document or a folder). Resolves the file's new metadata — its version
+     *  moves on, which the caller records as its own change. */
+    async patchMeta(
+      fileId: string,
+      p: { name?: string; from?: string; to?: string; editedAt?: number },
+    ): Promise<{ version: string }> {
+      const params = new URLSearchParams({ fields: FIELDS });
+      if (p.to && p.to !== p.from) {
+        params.set("addParents", p.to);
+        if (p.from) params.set("removeParents", p.from);
+      }
+      const res = await request(`${base}/drive/v3/files/${fileId}?${params}`, {
+        method: "PATCH",
+        headers: { "content-type": "application/json" },
+        // Keep a document's modifiedTime on its content's edit: filing isn't one.
+        body: JSON.stringify({ ...(p.name !== undefined ? { name: p.name } : {}), ...edited(p.editedAt) }),
+      });
+      return { version: String(((await res.json()) as RawFile).version) };
     },
 
     /** Move to Drive's trash (recoverable there for 30 days), never delete. */

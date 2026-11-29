@@ -211,17 +211,27 @@ export function DocumentsDialog({
 
   const folderById = useMemo(() => new Map(folders.map((f) => [f.id, f])), [folders]);
   const searching = query.trim().length > 0;
+  // A Drive-only document's kind isn't known until it's downloaded, so only
+  // the All tab lists them — in their folders, beside the local ones.
+  // Sync's Drive-only list is only refreshed at the end of a pass, so a
+  // document it has just brought down is briefly in both: hide the stale one.
+  const cloudDocs = useMemo(() => {
+    if (!drive || tab !== "all") return [];
+    const here = new Set(metas?.map((m) => m.id));
+    return drive.cloudOnly.filter((r) => !r.docId || !here.has(r.docId));
+  }, [drive, tab, metas]);
   const rows = useMemo(
-    () => (metas ? buildTree(folders, metas, expanded, (m) => inTab(m, tab)) : null),
-    [folders, metas, expanded, tab],
+    () => (metas ? buildTree(folders, metas, expanded, (m) => inTab(m, tab), cloudDocs) : null),
+    [folders, metas, expanded, tab, cloudDocs],
   );
   const results = useMemo(() => {
     if (!searching || !metas) return null;
     return {
       folders: folders.filter((f) => matchesQuery(f.name, query)).sort((a, b) => compareNames(a.name, b.name)),
       docs: metas.filter((m) => inTab(m, tab) && matchesQuery(m.name, query)),
+      cloud: cloudDocs.filter((r) => matchesQuery(r.name, query)),
     };
-  }, [searching, metas, folders, query, tab]);
+  }, [searching, metas, folders, query, tab, cloudDocs]);
 
   // Scroll a revealed row into view once it has rendered, then let the
   // highlight fade.
@@ -751,6 +761,56 @@ export function DocumentsDialog({
     );
   };
 
+  /** A document in Google Drive that isn't on this device. Not draggable:
+   *  filing it means downloading it first (Sync and Open). */
+  const renderCloudRow = (r: RemoteDoc, depth: number, path?: string[]): ReactNode =>
+    drive && (
+      <li key={"c:" + r.fileId} data-row-id={r.fileId} style={{ marginLeft: depth * INDENT }}>
+        <div className="docs-row cloud-only">
+          <CloudThumb key={r.thumbnailUrl} url={r.thumbnailUrl} />
+          <div className="docs-row-main">
+            <span className="docs-name docs-name--static">
+              <span className="docs-name-text">{r.name}</span>
+            </span>
+            <span className="docs-sub">
+              <span>edited {timeAgo(Date.parse(r.modifiedTime))}</span>
+              {" · "}
+              <span>☁ in Google Drive, not on this device</span>
+              {path && path.length > 0 && (
+                <>
+                  {" · "}
+                  <span>in {path.join(" › ")}</span>
+                </>
+              )}
+            </span>
+          </div>
+          <div className="docs-row-actions">
+            <button
+              className="text-btn"
+              disabled={busy}
+              title="Bring it onto this device and keep it in sync with Google Drive"
+              onClick={() => void run(() => drive.onOpenCloud(r.fileId), true)}
+            >
+              Sync and Open
+            </button>
+            {confirmDelete === r.fileId ? (
+              <button
+                className="text-btn docs-delete-confirm"
+                disabled={busy}
+                onClick={() => void run(() => drive.onTrashCloud(r.fileId))}
+              >
+                Move to Drive's trash?
+              </button>
+            ) : (
+              <button className="text-btn" disabled={busy} onClick={() => setConfirmDelete(r.fileId)}>
+                Delete
+              </button>
+            )}
+          </div>
+        </div>
+      </li>
+    );
+
   return (
     <Modal
       onClose={onClose}
@@ -848,7 +908,7 @@ export function DocumentsDialog({
       {rows === null ? (
         <p className="hint">Loading…</p>
       ) : results ? (
-        results.folders.length + results.docs.length === 0 ? (
+        results.folders.length + results.docs.length + results.cloud.length === 0 ? (
           <p className="hint">Nothing called "{query.trim()}".</p>
         ) : (
           <ul className="docs-list">
@@ -861,6 +921,7 @@ export function DocumentsDialog({
               }),
             )}
             {results.docs.map((m) => renderDocRow(m, 0, folderPath(folders, m.folderId)))}
+            {results.cloud.map((r) => renderCloudRow(r, 0, folderPath(folders, r.folderId)))}
           </ul>
         )
       ) : rows.length === 0 ? (
@@ -886,51 +947,11 @@ export function DocumentsDialog({
           {rows.map((r) =>
             r.kind === "folder"
               ? renderFolderRow(r.folder, r.depth, { expanded: r.expanded, childCount: r.childCount })
-              : renderDocRow(r.meta, r.depth),
+              : r.kind === "doc"
+                ? renderDocRow(r.meta, r.depth)
+                : renderCloudRow(r.remote, r.depth),
           )}
         </ul>
-      )}
-
-      {/* A Drive-only document's kind isn't known until it's downloaded, so only
-          the All tab lists them. */}
-      {drive && tab === "all" && !searching && drive.cloudOnly.length > 0 && (
-        <>
-          <h3 className="docs-section-title">In Google Drive, not on this device</h3>
-          <ul className="docs-list">
-            {drive.cloudOnly.map((r) => (
-              <li key={r.fileId} className="docs-row cloud-only">
-                <CloudThumb key={r.thumbnailUrl} url={r.thumbnailUrl} />
-                <div className="docs-row-main">
-                  <span className="docs-name docs-name--static">{r.name}</span>
-                  <span className="docs-sub">edited {timeAgo(Date.parse(r.modifiedTime))} · in Google Drive</span>
-                </div>
-                <div className="docs-row-actions">
-                  <button
-                    className="text-btn"
-                    disabled={busy}
-                    title="Bring it onto this device and keep it in sync with Google Drive"
-                    onClick={() => void run(() => drive.onOpenCloud(r.fileId), true)}
-                  >
-                    Sync and Open
-                  </button>
-                  {confirmDelete === r.fileId ? (
-                    <button
-                      className="text-btn docs-delete-confirm"
-                      disabled={busy}
-                      onClick={() => void run(() => drive.onTrashCloud(r.fileId))}
-                    >
-                      Move to Drive's trash?
-                    </button>
-                  ) : (
-                    <button className="text-btn" disabled={busy} onClick={() => setConfirmDelete(r.fileId)}>
-                      Delete
-                    </button>
-                  )}
-                </div>
-              </li>
-            ))}
-          </ul>
-        </>
       )}
     </Modal>
   );

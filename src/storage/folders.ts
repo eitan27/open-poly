@@ -146,22 +146,32 @@ export function folderContents(
   return { folderIds: [...inside], docIds };
 }
 
-export type TreeRow =
+/** A document that is only in Google Drive, placed by the local folder its
+ *  Drive folder mirrors (sync fills `folderId`). */
+export interface CloudItem {
+  fileId: string;
+  folderId?: string;
+}
+
+export type TreeRow<C extends CloudItem = CloudItem> =
   | { kind: "folder"; folder: Folder; depth: number; expanded: boolean; childCount: number }
-  | { kind: "doc"; meta: DocMeta; depth: number };
+  | { kind: "doc"; meta: DocMeta; depth: number }
+  | { kind: "cloud"; remote: C; depth: number };
 
 /** The rows of the Documents tree, in display order: at every level folders
  *  first (by name), then documents (in the order given — listMeta's newest
- *  first). Only expanded folders show their children. `includeDoc` filters
+ *  first), then Drive-only documents. Only expanded folders show their
+ *  children. `includeDoc` filters
  *  documents (the Parts / Assemblies tabs); folders always show, so there is
  *  somewhere to drop things. `childCount` counts what the folder holds
  *  directly (subfolders + documents passing the filter). */
-export function buildTree(
+export function buildTree<C extends CloudItem = CloudItem>(
   folders: readonly Folder[],
   metas: readonly DocMeta[],
   expanded: ReadonlySet<string>,
   includeDoc: (m: DocMeta) => boolean = () => true,
-): TreeRow[] {
+  cloud: readonly C[] = [],
+): TreeRow<C>[] {
   const byId = new Map(folders.map((f) => [f.id, f]));
   const subfolders = new Map<string | null, Folder[]>();
   for (const f of folders) {
@@ -179,15 +189,23 @@ export function buildTree(
     if (!docs.has(p)) docs.set(p, []);
     docs.get(p)!.push(m);
   }
-  const rows: TreeRow[] = [];
+  const clouds = new Map<string | null, C[]>();
+  for (const c of cloud) {
+    const p = effectiveParent(c.folderId, byId);
+    if (!clouds.has(p)) clouds.set(p, []);
+    clouds.get(p)!.push(c);
+  }
+  const rows: TreeRow<C>[] = [];
   const walk = (parent: string | null, depth: number) => {
     for (const f of subfolders.get(parent) ?? []) {
       const open = expanded.has(f.id);
-      const childCount = (subfolders.get(f.id)?.length ?? 0) + (docs.get(f.id)?.length ?? 0);
+      const childCount =
+        (subfolders.get(f.id)?.length ?? 0) + (docs.get(f.id)?.length ?? 0) + (clouds.get(f.id)?.length ?? 0);
       rows.push({ kind: "folder", folder: f, depth, expanded: open, childCount });
       if (open) walk(f.id, depth + 1);
     }
     for (const m of docs.get(parent) ?? []) rows.push({ kind: "doc", meta: m, depth });
+    for (const c of clouds.get(parent) ?? []) rows.push({ kind: "cloud", remote: c, depth });
   };
   walk(null, 0);
   return rows;

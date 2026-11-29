@@ -119,16 +119,18 @@ await closeDialog(desktop.page);
 await desktop.page.locator(".docs-btn").click();
 const laptopRow = desktop.page
   .locator(".docs-row:not(.active):not(.cloud-only)")
-  .filter({ has: desktop.page.locator("button.docs-name", { hasText: /^Bracket$/ }) });
+  .filter({ has: desktop.page.locator(".docs-name-text", { hasText: /^Bracket$/ }) });
 await laptopRow
   .first()
   .waitFor({ timeout: 10000 })
   .catch(() => {});
-const localNames = await desktop.page.locator(".docs-row:not(.cloud-only) .docs-name").allTextContents();
+const localNames = await desktop.page.locator(".docs-row:not(.cloud-only) .docs-name-text").allTextContents();
 check(
   "the laptop's Bracket came down once the clash was settled",
   localNames.some((n) => n.trim() === "Bracket") && (await desktop.page.locator(".docs-row.cloud-only").count()) === 0,
-  localNames.join(" | "),
+  localNames.join(" | ") +
+    " ‖ cloud: " +
+    (await desktop.page.locator(".docs-row.cloud-only .docs-name-text").allTextContents()).join(" | "),
 );
 await laptopRow.first().getByRole("button", { name: "Open", exact: true }).click();
 await desktop.page.waitForFunction(() => document.querySelector(".doc-title")?.value === "Bracket", null, {
@@ -176,7 +178,14 @@ await issue.getByRole("button", { name: "Keep both" }).click();
 check("resolved, the laptop is synced again", await driveState(laptop.page, "ok"));
 await closeDialog(laptop.page);
 await laptop.page.locator(".docs-btn").click();
-const names = await laptop.page.locator(".docs-row:not(.cloud-only) .docs-name").allTextContents();
+// The list loads after the dialog opens: wait for the copy rather than reading
+// whatever has rendered so far.
+await laptop.page
+  .locator(".docs-row .docs-name-text", { hasText: /^Bracket \(conflict copy\)/ })
+  .first()
+  .waitFor({ timeout: 10000 })
+  .catch(() => {});
+const names = await laptop.page.locator(".docs-row:not(.cloud-only) .docs-name-text").allTextContents();
 check(
   "keep both saved the laptop's version as a conflict copy",
   names.some((n) => n.startsWith("Bracket (conflict copy)")),

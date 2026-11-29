@@ -8,8 +8,11 @@
 // document is gone as "removed from this device" and drops it then.
 
 const DB_NAME = "open-poly-sync";
-const DB_VERSION = 1;
+// v2 adds `folderLinks`. Safe to bump: every build that opens this database
+// closes its connection on `versionchange` (below), unlike "open-poly".
+const DB_VERSION = 2;
 const LINKS = "links";
+const FOLDER_LINKS = "folderLinks";
 
 /** How one local document relates to Google Drive, under one Google account
  *  (`account` = the email it was linked under; links made under another
@@ -36,6 +39,29 @@ export interface SyncLink {
   /** Byte size of the thumbnail Drive's copy carries (0 = none), standing in
    *  for its identity: a different local size means a newer capture to send. */
   thumbSize?: number;
+  /** The document's folder HERE at the last sync (null = top level), and its
+   *  parent IN DRIVE then (a Drive folder id). Kept apart because the two can
+   *  legitimately differ: a file the user dragged into a Drive folder of their
+   *  own shows at the top level here, and stays where they put it in Drive.
+   *  Both absent on links made before folders existed: the next pass records
+   *  them without moving anything. */
+  syncedFolderId?: string | null;
+  syncedParentFile?: string;
+}
+
+/** How one local folder relates to its Drive folder, under one account. */
+export interface FolderLink {
+  folderId: string;
+  account: string;
+  fileId: string;
+  /** Name and parent (an Open Poly folder id, null = top level) at the last
+   *  sync — what tells "renamed / moved here" from "renamed / moved in Drive". */
+  syncedName: string;
+  syncedParent: string | null;
+  /** The Drive folder was deleted (trashed) while this device still held
+   *  something in it: the folder stays here until it's empty, and is created
+   *  in Drive afresh only if something in it is uploaded again. */
+  gone?: true;
 }
 
 let dbPromise: Promise<IDBDatabase> | null = null;
@@ -46,6 +72,9 @@ function openDB(): Promise<IDBDatabase> {
     const req = indexedDB.open(DB_NAME, DB_VERSION);
     req.onupgradeneeded = () => {
       if (!req.result.objectStoreNames.contains(LINKS)) req.result.createObjectStore(LINKS, { keyPath: "docId" });
+      if (!req.result.objectStoreNames.contains(FOLDER_LINKS)) {
+        req.result.createObjectStore(FOLDER_LINKS, { keyPath: "folderId" });
+      }
     };
     req.onsuccess = () => {
       const db = req.result;
@@ -62,11 +91,15 @@ function openDB(): Promise<IDBDatabase> {
   return dbPromise;
 }
 
-async function tx<T>(mode: IDBTransactionMode, fn: (s: IDBObjectStore) => IDBRequest<T> | void): Promise<T> {
+async function tx<T>(
+  mode: IDBTransactionMode,
+  fn: (s: IDBObjectStore) => IDBRequest<T> | void,
+  store: string = LINKS,
+): Promise<T> {
   const db = await openDB();
   return new Promise<T>((resolve, reject) => {
-    const t = db.transaction(LINKS, mode);
-    const req = fn(t.objectStore(LINKS));
+    const t = db.transaction(store, mode);
+    const req = fn(t.objectStore(store));
     t.oncomplete = () => resolve(req ? req.result : (undefined as T));
     t.onerror = () => reject(t.error);
     t.onabort = () => reject(t.error);
@@ -87,6 +120,30 @@ export function deleteSyncLink(docId: string): Promise<void> {
   return tx<void>("readwrite", (s) => {
     s.delete(docId);
   });
+}
+
+export function listFolderLinks(): Promise<FolderLink[]> {
+  return tx<FolderLink[]>("readonly", (s) => s.getAll(), FOLDER_LINKS);
+}
+
+export function putFolderLink(link: FolderLink): Promise<void> {
+  return tx<void>(
+    "readwrite",
+    (s) => {
+      s.put(link);
+    },
+    FOLDER_LINKS,
+  );
+}
+
+export function deleteFolderLink(folderId: string): Promise<void> {
+  return tx<void>(
+    "readwrite",
+    (s) => {
+      s.delete(folderId);
+    },
+    FOLDER_LINKS,
+  );
 }
 
 /** Test hook: drop the cached connection (see db.ts's twin). */
