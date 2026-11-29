@@ -70,6 +70,9 @@ and each edge polyline with its edge id; a raycaster hit looks up the tag.
 
 Roughly ordered by how often a user meets them.
 
+**Folders** — nested folders for documents, locally and in Google Drive. Spec,
+status and open questions: [FOLDERS-PLAN.md](FOLDERS-PLAN.md).
+
 **Sketching**
 
 - Cancel a sketch edit — edits apply live, no discard-on-Esc (needs

@@ -73,6 +73,13 @@ export interface DocMeta {
   /** Small downscaled snapshot for the Documents dialog, written by the
    *  thumbnail capture in usePersistedDocuments. */
   thumb?: Blob;
+  /** The folder this document is filed in (storage/folders.ts); absent = top
+   *  level. Lives on the meta row ONLY: the full record never carries it, and
+   *  `putDoc` keeps whatever the row already says (like `thumb`), so the many
+   *  paths that rewrite a record without knowing about folders (autosave, a
+   *  Drive pull, a mesh write) can't move a document back to the top level. A
+   *  `folderId` naming a folder that no longer exists means top level. */
+  folderId?: string;
 }
 
 /** Derive a meta row from a full record (thumb is carried separately — see
@@ -163,7 +170,7 @@ async function readTx<T>(store: string, fn: (s: IDBObjectStore) => IDBRequest<T>
 /** Write a full document record + its derived meta row atomically. An existing
  *  thumbnail is preserved (autosave doesn't know about thumbs; only the
  *  explicit thumbnail capture path replaces them). */
-export function putDoc(record: StoredDoc): Promise<void> {
+export function putDoc(record: StoredDoc, opts: { folderId?: string | null } = {}): Promise<void> {
   return dualTx((docs, meta) => {
     docs.put(record);
     const row = metaOf(record);
@@ -172,7 +179,24 @@ export function putDoc(record: StoredDoc): Promise<void> {
       const prev = get.result as DocMeta | undefined;
       if (prev?.createdAt) row.createdAt = prev.createdAt;
       if (prev?.thumb) row.thumb = prev.thumb;
+      // Folder: explicit (null = top level) or else whatever the row had.
+      const folderId = opts.folderId === undefined ? prev?.folderId : opts.folderId;
+      if (folderId) row.folderId = folderId;
       meta.put(row);
+    };
+  });
+}
+
+/** File a document in a folder (`null` = top level). Meta only, and like a
+ *  rename it does NOT bump `updatedAt`. No-op if the document is gone. */
+export function moveDoc(id: string, folderId: string | null): Promise<void> {
+  return dualTx((_docs, meta) => {
+    const get = meta.get(id);
+    get.onsuccess = () => {
+      const row = get.result as DocMeta | undefined;
+      if (!row) return;
+      const { folderId: _old, ...rest } = row;
+      meta.put(folderId ? { ...rest, folderId } : rest);
     };
   });
 }
@@ -205,7 +229,12 @@ export async function duplicateDoc(sourceId: string, newId: string, name: string
   const copy: StoredDoc = { ...src, id: newId, name, createdAt: now, updatedAt: now };
   await dualTx((docs, meta) => {
     docs.put(copy);
-    meta.put(metaOf(copy));
+    // The copy lands next to its source.
+    const get = meta.get(sourceId);
+    get.onsuccess = () => {
+      const folderId = (get.result as DocMeta | undefined)?.folderId;
+      meta.put(folderId ? { ...metaOf(copy), folderId } : metaOf(copy));
+    };
   });
   return copy;
 }
@@ -235,6 +264,7 @@ export async function putMeshesIfUnchanged(
         const row = metaOf(next);
         if (prev?.createdAt) row.createdAt = prev.createdAt;
         if (prev?.thumb) row.thumb = prev.thumb;
+        if (prev?.folderId) row.folderId = prev.folderId;
         meta.put(row);
       };
       wrote = true;

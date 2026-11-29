@@ -10,6 +10,7 @@ import {
   duplicateDoc,
   listMeta,
   loadDoc,
+  moveDoc,
   putDoc,
   putMeshesIfUnchanged,
   renameDoc,
@@ -262,5 +263,36 @@ describe("putMeshesIfUnchanged", () => {
     // A corrupt assembly still gets a meta row (so it can be exported or deleted).
     await putDoc(record("b", "Broken", { assembly: { instances: [], mates: "nope", variables: [] } as never }));
     expect((await listMeta()).find((m) => m.id === "b")).toMatchObject({ mateCount: 0 });
+  });
+});
+
+describe("folderId (meta-only)", () => {
+  it("survives autosaves and mesh writes; moveDoc changes it without bumping updatedAt", async () => {
+    await putDoc(record("a", "Doc", { updatedAt: 5 }), { folderId: "f1" });
+    expect((await listMeta())[0].folderId).toBe("f1");
+    await putDoc(record("a", "Doc", { updatedAt: 6 })); // autosave knows nothing of folders
+    expect((await listMeta())[0].folderId).toBe("f1");
+    await putMeshesIfUnchanged("a", 6, []);
+    expect((await listMeta())[0].folderId).toBe("f1");
+    await moveDoc("a", "f2");
+    expect((await listMeta())[0]).toMatchObject({ folderId: "f2", updatedAt: 6 });
+    await moveDoc("a", null);
+    expect((await listMeta())[0]).not.toHaveProperty("folderId");
+    await putDoc(record("a", "Doc", { updatedAt: 7 }), { folderId: "f3" });
+    await putDoc(record("a", "Doc", { updatedAt: 8 }), { folderId: null });
+    expect((await listMeta())[0]).not.toHaveProperty("folderId");
+    // The full record never carries it.
+    expect(await loadDoc("a")).not.toHaveProperty("folderId");
+  });
+
+  it("a duplicate lands in its source's folder", async () => {
+    await putDoc(record("a", "Doc"), { folderId: "f1" });
+    await duplicateDoc("a", "b", "Copy of Doc");
+    expect((await listMeta()).find((x) => x.id === "b")?.folderId).toBe("f1");
+  });
+
+  it("moveDoc on a missing document is a no-op", async () => {
+    await moveDoc("nope", "f1");
+    expect(await listMeta()).toEqual([]);
   });
 });

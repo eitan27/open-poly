@@ -69,6 +69,29 @@
   text-overflow: ellipsis;
 }
 
+/* The open document's folder, before its title: dim, and the title's
+   neighbour (the topbar's gap would detach them). */
+.doc-folder-path {
+  background: none;
+  border: none;
+  color: var(--text-7);
+  font-size: 13px;
+  font-family: inherit;
+  padding: 2px 0 2px 4px;
+  margin-right: -14px;
+  max-width: 220px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+.doc-folder-path:hover {
+  color: var(--text-5);
+}
+.doc-folder-sep {
+  margin-left: 6px;
+}
+
 .doc-title:hover {
   border: 1px solid var(--border-hover);
   background: var(--bg-raised);

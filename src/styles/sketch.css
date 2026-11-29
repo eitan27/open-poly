@@ -27,6 +27,11 @@
     max-width: 40vw;
   }
 
+  /* No room for the folder on a phone; Documents still shows it. */
+  .doc-folder-path {
+    display: none;
+  }
+
   /* Panel floats over the viewport as a drawer instead of taking a column. */
   .panel {
     position: absolute;

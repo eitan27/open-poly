@@ -109,6 +109,12 @@ const OP_DESCRIPTIONS: Record<string, string> = {
     "ASSEMBLY only. Drive one mate's free DOF from another's, linearly: gear (rotation → rotation, value = ratio: driven turns per driver turn, opposite ways as meshed gears turn), rack (rotation ↔ translation, value = pinion radius mm), screw (rotation ↔ translation, value = pitch mm per turn — a cylindrical mate's own rz → tz is a screw). The driven DOF's own value becomes a phase added on top. reverse flips the direction. Between Gear feature parts (two gears, or a spur gear on the turning mate and a rack on the sliding one) omit value and reverse — they come from the teeth — and by default alignTeeth meshes the teeth, and for a rack placeRack moves the rack to the gear's pitch distance (shifting its mate's connector offset, so a plain slider along the rack works) and limitToRack limits the driver to the rack's teeth (unless it has limits); pass false to skip any. The note says what each did. Relations chain (a gear train); a loop of them, or a DOF driven twice, is refused — returned as ok:false with the relation's createdId to delete.",
   duplicateDocument:
     "Duplicate a document (id defaults to the active one) and open the copy — a safe sandbox before risky edits.",
+  createFolder:
+    "Make a folder for filing documents, at the top level or inside `parentId` (an id from list_folders). Returns its id as createdId; a name already used beside it gets ' 2'. Doesn't switch documents.",
+  moveDocument:
+    "File a document (id defaults to the active one) in a folder (`folderId` from list_folders), or null to take it out to the top level. Doesn't switch documents or change the model.",
+  moveFolder:
+    "Move a folder, with everything in it, into another folder (`parentId`), or null for the top level. Refused if that is the folder itself or one of its own subfolders.",
 };
 
 const READ_TOOLS: Record<string, { tool: string; description: string }> = {
@@ -141,7 +147,12 @@ const READ_TOOLS: Record<string, { tool: string; description: string }> = {
   documents: {
     tool: "list_documents",
     description:
-      'All stored documents (id, name, kind part|assembly, edited time, feature/part counts, and for an assembly its instance/mate counts), most-recently-edited first, with the ACTIVE one flagged. Entry point for "continue the X document" — find it here, then open_document.',
+      'All stored documents (id, name, kind part|assembly, edited time, feature/part counts, and for an assembly its instance/mate counts), most-recently-edited first, with the ACTIVE one flagged, and folderId + folderPath (e.g. ["Brackets","V2"]) for one filed in a folder. Entry point for "continue the X document" — find it here, then open_document.',
+  },
+  folders: {
+    tool: "list_folders",
+    description:
+      "Every folder documents can be filed in: id, name, parentId (null = top level) and path from the top. Ids for create_folder's parentId, move_document and move_folder.",
   },
 };
 

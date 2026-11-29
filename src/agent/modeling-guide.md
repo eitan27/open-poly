@@ -82,7 +82,8 @@ quoted in the warning).
 - **Documents (the workspace):** `list_documents` (all stored docs, active one
   flagged), `open_document`, `new_document`, `rename_document`,
   `duplicate_document` (opens the copy — a safe sandbox before risky edits).
-  There is deliberately no delete — ask the human.
+  Folders: `list_folders`, `create_folder`, `move_document`, `move_folder`.
+  There is deliberately no delete (of documents or folders) — ask the human.
 - **Assemblies** (only while one is open — see [Assemblies](#assemblies)):
   `insert_instance` (`count` for several), `duplicate_instance`,
   `ground_instance`, `add_mate`, `edit_mate`,
@@ -103,7 +104,13 @@ The workspace holds several documents; you act on the ACTIVE one. Rules:
   in the middle of a multi-step recipe.
 - `new_document` starts empty (the previous document autosaves); pass `name`
   so the human can find it later.
-- Never guess ids — they come from `list_documents`.
+- Never guess ids — they come from `list_documents` (documents) and
+  `list_folders` (folders).
+- Documents can be filed in nested folders (`folderPath` in
+  `list_documents`). Filing is bookkeeping only: it never changes a model or
+  switches documents, and assemblies find their parts by id wherever they're
+  filed. When the human asks to "put it with the brackets", `list_folders`
+  first and reuse an existing folder rather than making a near-duplicate.
 - A document is a **part** (you model it) or an **assembly** (`kind` in
   `list_documents`): instances of other documents' parts, joined by mates —
   see [Assemblies](#assemblies). `new_document` with `kind: "assembly"` makes

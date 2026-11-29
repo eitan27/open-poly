@@ -286,6 +286,8 @@ import { featureIdOf, sameSelection, type DatumId, type Selection, type Selectio
 import { REPO_URL } from "./lib/repo";
 import { previewName } from "./lib/site";
 import { isUntitled } from "./storage/docNames";
+import { listMeta } from "./storage/db";
+import { folderPath, listFolders } from "./storage/folders";
 import { Viewport } from "./viewport/Viewport";
 import type { AssemblyDoc } from "./assembly/types";
 import { AssemblyPanel } from "./assembly/AssemblyPanel";
@@ -2124,6 +2126,25 @@ export default function App() {
     deleteDocument,
   });
   const [driveDialogOpen, setDriveDialogOpen] = useState(false);
+
+  // The open document's folder, shown dimmed before its title. Re-read when the
+  // document changes, when the Documents dialog closes (it may have been moved)
+  // and when sync changed documents. Folders are bookkeeping kept outside the
+  // working state (storage/folders.ts), so there's nothing to subscribe to.
+  const [docFolderPath, setDocFolderPath] = useState<string[]>([]);
+  const syncRevision = drive.snapshot?.localRevision ?? 0;
+  useEffect(() => {
+    if (docsDialogOpen || !activeId) return;
+    let live = true;
+    Promise.all([listMeta(), listFolders()])
+      .then(([metas, folders]) => {
+        if (live) setDocFolderPath(folderPath(folders, metas.find((m) => m.id === activeId)?.folderId));
+      })
+      .catch(() => {});
+    return () => {
+      live = false;
+    };
+  }, [activeId, docsDialogOpen, syncRevision]);
 
   // --- The assembly workspace (src/assembly/, docs/ASSEMBLY-PLAN.md) ---------
   // Builds a part document that has never been built on this device, through
@@ -7643,6 +7664,16 @@ export default function App() {
             <span className="preview-badge" title={`Preview deployment of the "${PREVIEW}" branch — not openpoly.dev`}>
               preview · {PREVIEW}
             </span>
+          )}
+          {docFolderPath.length > 0 && (
+            <button
+              className="doc-folder-path"
+              title="In this folder — open Documents"
+              onClick={() => setDocsDialogOpen(true)}
+            >
+              {docFolderPath.join(" › ")}
+              <span className="doc-folder-sep">›</span>
+            </button>
           )}
           {/* Always a live input, never a button that becomes one: the swap hid the
             affordance behind hover and resized the control under the pointer. */}
