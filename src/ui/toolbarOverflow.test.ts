@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
   fitCount,
+  fitLabels,
+  splitFace,
   matchScore,
   nextEnabledIndex,
   searchRows,
@@ -235,5 +237,80 @@ describe("nextEnabledIndex", () => {
   it("returns -1 when nothing is selectable", () => {
     expect(nextEnabledIndex([], 0, 1)).toBe(-1);
     expect(nextEnabledIndex([row("a", [], true)], -1, 1)).toBe(-1);
+  });
+});
+
+describe("fitLabels", () => {
+  // Five buttons: 100px with a label, 30px without, 4px gaps, a 30px More.
+  const full = [100, 100, 100, 100, 100];
+  const compact = [30, 30, 30, 30, 30];
+  const fit = (available: number, drop = true) => fitLabels(full, compact, 4, available, 30, drop);
+
+  it("keeps every label when the full row fits", () => {
+    expect(fit(550)).toEqual({ visible: 5, compactFrom: 5 });
+  });
+
+  it("drops labels one button at a time from the right", () => {
+    // Full row needs 30 + 5×104 = 550; each dropped label saves 70.
+    expect(fit(549)).toEqual({ visible: 5, compactFrom: 4 });
+    expect(fit(480)).toEqual({ visible: 5, compactFrom: 4 });
+    expect(fit(479)).toEqual({ visible: 5, compactFrom: 3 });
+    expect(fit(200)).toEqual({ visible: 5, compactFrom: 0 });
+  });
+
+  it("only moves buttons into More once every button is compact", () => {
+    // All compact needs 30 + 5×34 = 200.
+    expect(fit(199)).toEqual({ visible: 4, compactFrom: 0 });
+    expect(fit(64)).toEqual({ visible: 1, compactFrom: 0 });
+    expect(fit(10)).toEqual({ visible: 0, compactFrom: 0 });
+  });
+
+  it("is plain overflow, labels kept, without dropLabels", () => {
+    expect(fit(549, false)).toEqual({ visible: 4, compactFrom: 5 });
+    expect(fit(200, false)).toEqual({ visible: 1, compactFrom: 5 });
+  });
+});
+
+describe("split buttons", () => {
+  const ran: string[] = [];
+  const used: string[] = [];
+  const tool = (id: string, label: string): ToolbarItem => ({
+    id,
+    icon: id,
+    label,
+    shortcut: label[0],
+    title: label,
+    onSelect: () => ran.push(id),
+  });
+  const split: ToolbarItem = {
+    id: "form",
+    icon: "",
+    label: "Revolve",
+    title: "",
+    onSelect: noop,
+    variants: [tool("revolve", "Revolve"), tool("sweep", "Sweep"), tool("loft", "Loft")],
+    onVariantUsed: (id) => used.push(id),
+  };
+
+  it("shows the first tool on its face until another is used", () => {
+    expect(splitFace(split).id).toBe("revolve");
+    expect(splitFace({ ...split, faceId: "loft" }).id).toBe("loft");
+    expect(splitFace({ ...split, faceId: "gone" }).id).toBe("revolve");
+  });
+
+  it("gives every tool its own searchable row, owned by the split button", () => {
+    const rows = toRows([split]);
+    expect(rows.map((r) => [r.id, r.itemId, r.label, r.shortcut])).toEqual([
+      ["form/revolve", "form", "Revolve", "R"],
+      ["form/sweep", "form", "Sweep", "S"],
+      ["form/loft", "form", "Loft", "L"],
+    ]);
+    expect(searchRows(rows, "sweep")[0].id).toBe("form/sweep");
+  });
+
+  it("running a row runs that tool and records it as the one used last", () => {
+    toRows([split])[2].onSelect();
+    expect(ran).toEqual(["loft"]);
+    expect(used).toEqual(["loft"]);
   });
 });

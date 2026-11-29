@@ -84,6 +84,23 @@ describe("loadSettings", () => {
     expect(loadSettings().circleDimension).toBe(DEFAULT_SETTINGS.circleDimension);
   });
 
+  it("moves existing users to the grouped toolbar, and keeps Classic once picked", () => {
+    // An existing user's blob predates the setting: they land on Grouped.
+    installStorage(JSON.stringify({ theme: "light", showShortcuts: true }));
+    expect(loadSettings().toolbarLayout).toBe("grouped");
+    installStorage(JSON.stringify({ toolbarLayout: "classic" }));
+    expect(loadSettings().toolbarLayout).toBe("classic");
+    installStorage(JSON.stringify({ toolbarLayout: "ribbon" }));
+    expect(loadSettings().toolbarLayout).toBe("grouped");
+  });
+
+  it("keeps only string entries of the split-button faces", () => {
+    installStorage(JSON.stringify({ toolbarFaces: { form: "loft", cut: 3, sym: null } }));
+    expect(loadSettings().toolbarFaces).toEqual({ form: "loft" });
+    installStorage(JSON.stringify({ toolbarFaces: ["loft"] }));
+    expect(loadSettings().toolbarFaces).toEqual({});
+  });
+
   it("keeps the setting a document written by an older build never had", () => {
     // An older settings blob has no circleDimension at all — it must land on the
     // default rather than undefined, which would read as "radius" downstream.

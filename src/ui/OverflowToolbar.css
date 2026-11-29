@@ -453,3 +453,157 @@
   padding: 4px 6px;
   font-size: 13px;
 }
+
+/* --- Grouped layout: dividers, label dropping, split buttons -------- */
+
+/* Between two groups of tools. Its width (the hairline plus air either side)
+   is measured with the buttons, so it never pushes the bar over. Positioned to
+   paint above the .tb-blur layer, like the buttons. */
+.tb-sep {
+  position: relative;
+  flex: 0 0 auto;
+  width: 7px;
+  margin: 4px 0;
+  background: linear-gradient(var(--border-control), var(--border-control)) center / 1px 100% no-repeat;
+}
+
+/* A button that has dropped its label: icon (and key cap) only. */
+.model-toolbar button.tb-compact,
+.mt-dropdown > button.tb-compact {
+  padding-left: 8px;
+  padding-right: 8px;
+}
+
+/* A split button: the face runs a tool, the ▾ beside it lists the group. The
+   two halves overlap by their shared 1px border; whichever is hovered comes to
+   the front so its accent outline is whole. */
+.tb-split {
+  position: relative;
+  display: flex;
+}
+
+.tb-split > button {
+  position: relative;
+}
+
+.tb-split > button:hover:not(:disabled),
+.tb-split > button:focus-visible {
+  z-index: 1;
+}
+
+.model-toolbar .tb-split-face {
+  border-top-right-radius: 0;
+  border-bottom-right-radius: 0;
+}
+
+.model-toolbar .tb-split-caret {
+  margin-left: -1px;
+  padding-left: 5px;
+  padding-right: 5px;
+  font-size: 9px;
+  color: var(--text-6);
+  border-top-left-radius: 0;
+  border-bottom-left-radius: 0;
+}
+
+.model-toolbar .tb-split-caret[aria-expanded="true"] {
+  background: var(--bg-control-hover);
+  border-color: var(--accent);
+}
+
+/* Toolbar menu rows: icon, name, and the tool's own shortcut. Scoped to the
+   toolbars: other .mt-menu menus (New, Import, Export, mate types) lay out
+   their own rows. */
+.model-toolbar .mt-menu button,
+.tb-split-menu button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.tb-split-menu {
+  min-width: 150px;
+}
+
+.mt-menu-head {
+  padding: 6px 10px 2px;
+  font-size: 10px;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+  white-space: nowrap;
+  color: var(--text-6);
+}
+
+.mt-menu-rule {
+  height: 1px;
+  margin: 3px 4px;
+  background: var(--border-control);
+}
+
+/* --- Phones: the grouped bar scrolls instead of overflowing ---------- */
+
+.tb-scroll {
+  position: relative;
+  display: flex;
+  gap: inherit;
+  min-width: 0;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  scrollbar-width: none;
+}
+
+.tb-scroll::-webkit-scrollbar {
+  display: none;
+}
+
+.model-toolbar.tb-scrolling button {
+  min-width: 40px;
+  padding-top: 9px;
+  padding-bottom: 9px;
+  justify-content: center;
+}
+
+.model-toolbar.tb-scrolling .tb-split-caret {
+  min-width: 28px;
+  font-size: 11px;
+}
+
+.tb-scrolling .tb-more {
+  flex: 0 0 auto;
+}
+
+.tb-scroll ~ .mt-menu,
+.tb-split-menu[style*="fixed"],
+.mt-menu[style*="fixed"] {
+  z-index: 40;
+}
+
+.mt-menu[style*="fixed"] button {
+  padding-top: 10px;
+  padding-bottom: 10px;
+  font-size: 13px;
+}
+
+/* A finger's long press on an icon-only button shows its name here. */
+.tb-touch-tip {
+  position: fixed;
+  z-index: 60;
+  transform: translateX(-50%);
+  padding: 4px 8px;
+  font-size: 12px;
+  color: var(--text-2);
+  background: rgba(var(--hud-rgb), 0.97);
+  border: 1px solid var(--border-control);
+  border-radius: 5px;
+  pointer-events: none;
+  white-space: nowrap;
+}
+
+/* No keyboard to press: key caps would only take room. A device with a fine
+   pointer too (a tablet with a trackpad, likely a keyboard) keeps them. */
+@media not all and (any-pointer: fine) {
+  .model-toolbar .kbd-hint,
+  .mt-menu .tb-row-kbd {
+    display: none;
+  }
+}

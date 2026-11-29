@@ -1,3 +1,5 @@
+import type { ReactNode } from "react";
+
 // Shared monochrome line icons (stroke = currentColor) so the whole UI speaks
 // one visual language alongside the geometric glyphs (▲ ▼ ✕).
 
@@ -266,3 +268,171 @@ export function ThreadIcon({ size = 14 }: { size?: number }) {
     </svg>
   );
 }
+
+/* ------------------------------------------------------------------ */
+/* Part-toolbar tool icons                                             */
+/*                                                                     */
+/* One stroked 16×16 style with Gear, Screw and Thread above, so the   */
+/* toolbar can drop its labels (see OverflowToolbar's dropLabels) and  */
+/* still be read from the icons alone. The form and dress-up tools are */
+/* drawn in 3D — a turned cylinder, a swept tube, a block with a       */
+/* rounded or bevelled edge — so each shows what the tool does.        */
+/* ------------------------------------------------------------------ */
+
+function ToolSvg({ size = 14, children }: { size?: number; children: ReactNode }) {
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 16 16"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={1.3}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      className="tool-svg-icon"
+      aria-hidden="true"
+    >
+      {children}
+    </svg>
+  );
+}
+
+type IconProps = { size?: number };
+
+/** A pencil — Sketch. */
+export const SketchIcon = ({ size }: IconProps) => (
+  <ToolSvg size={size}>
+    <path d="M3 13l.9-3.4 7-7 2.5 2.5-7 7zM9.6 3.9l2.5 2.5" />
+  </ToolSvg>
+);
+
+/** An isometric cube — Body (new solid body). */
+export const BodyIcon = ({ size }: IconProps) => (
+  <ToolSvg size={size}>
+    <path d="M8 1.8l5.5 3v6.4L8 14.2 2.5 11.2V4.8zM2.5 4.8L8 7.8l5.5-3M8 7.8v6.4" />
+  </ToolSvg>
+);
+
+/** A plane seen at an angle — Plane (reference plane). */
+export const PlaneIcon = ({ size }: IconProps) => (
+  <ToolSvg size={size}>
+    <path d="M5 3.5h9l-3 9H2z" />
+  </ToolSvg>
+);
+
+/** A slab with an arrow pulling up out of it — Extrude. */
+export const ExtrudeIcon = ({ size }: IconProps) => (
+  <ToolSvg size={size}>
+    <path d="M2.5 10.5h11v3h-11zM8 8.2V1.8M5.6 4.2L8 1.8l2.4 2.4" />
+  </ToolSvg>
+);
+
+/** A cylinder turning about its axis — Revolve. */
+export const RevolveIcon = ({ size }: IconProps) => (
+  <ToolSvg size={size}>
+    <ellipse cx="8" cy="5" rx="3.8" ry="1.4" />
+    <path d="M4.2 5v6.6a3.8 1.4 0 0 0 7.6 0V5M2.3 8.6a5.7 1.9 0 0 0 11.4 0M13.7 8.6l-1.1 1.2M13.7 8.6l.8 1.4M8 .6v2.2M8 13.6v1.8" />
+  </ToolSvg>
+);
+
+/** A curved tube with its profile at each end — Sweep. */
+export const SweepIcon = ({ size }: IconProps) => (
+  <ToolSvg size={size}>
+    <ellipse cx="3.5" cy="12.6" rx="1.6" ry="0.9" />
+    <ellipse cx="12.4" cy="4.5" rx="0.9" ry="1.6" />
+    <path d="M1.9 12.6C1.9 6.4 6 2.9 12.4 2.9M5.1 12.6C5.1 8.2 8 6.1 12.4 6.1" />
+  </ToolSvg>
+);
+
+/** A wide section blended up to a narrow one — Loft. */
+export const LoftIcon = ({ size }: IconProps) => (
+  <ToolSvg size={size}>
+    <ellipse cx="8" cy="12.4" rx="5.4" ry="1.7" />
+    <path d="M5.4 3.2h5.2M2.6 12.2L5.4 3.2M13.4 12.2L10.6 3.2" />
+  </ToolSvg>
+);
+
+/** A block with one edge bevelled off — Chamfer. */
+export const ChamferIcon = ({ size }: IconProps) => (
+  <ToolSvg size={size}>
+    <path d="M1.8 14.2V6.4h4.4l4.4 4.4v3.4zM1.8 6.4l3.2-3.2h4.4l4.4 4.4v3.4l-3.2 3.2M6.2 6.4l3.2-3.2M10.6 10.8l3.2-3.2" />
+  </ToolSvg>
+);
+
+/** A block with one edge rounded — Fillet. */
+export const FilletIcon = ({ size }: IconProps) => (
+  <ToolSvg size={size}>
+    <path d="M1.8 14.2V6.4h4.4a4.4 4.4 0 0 1 4.4 4.4v3.4zM1.8 6.4l3.2-3.2h4.4a4.4 4.4 0 0 1 4.4 4.4v3.4l-3.2 3.2M6.2 6.4l3.2-3.2M10.6 10.8l3.2-3.2" />
+  </ToolSvg>
+);
+
+/** A hollowed box, open at the top — Shell. */
+export const ShellIcon = ({ size }: IconProps) => (
+  <ToolSvg size={size}>
+    <path d="M2.5 3v10.5h11V3M4.9 3v8.1h6.2V3" />
+  </ToolSvg>
+);
+
+/** Two overlapping circles — Boolean. */
+export const BooleanIcon = ({ size }: IconProps) => (
+  <ToolSvg size={size}>
+    <circle cx="6" cy="8" r="4.2" />
+    <circle cx="10" cy="8" r="4.2" />
+  </ToolSvg>
+);
+
+/** A four-way move arrow — Transform. */
+export const TransformIcon = ({ size }: IconProps) => (
+  <ToolSvg size={size}>
+    <path d="M8 1.8v12.4M1.8 8h12.4M6.2 3.6L8 1.8l1.8 1.8M6.2 12.4L8 14.2l1.8-1.8M3.6 6.2L1.8 8l1.8 1.8M12.4 6.2L14.2 8l-1.8 1.8" />
+  </ToolSvg>
+);
+
+/** Two triangles reflected across a dashed line — Mirror. */
+export const MirrorIcon = ({ size }: IconProps) => (
+  <ToolSvg size={size}>
+    <path d="M8 1.5v13" strokeDasharray="1.6 1.6" />
+    <path d="M5.5 3.5L1.5 12.5h4zM10.5 3.5l4 9h-4z" />
+  </ToolSvg>
+);
+
+/** A grid of repeated squares — Pattern. */
+export const PatternIcon = ({ size }: IconProps) => (
+  <ToolSvg size={size}>
+    {[1.6, 6.65, 11.7].flatMap((x) =>
+      [3.2, 10.1].map((y) => <rect key={`${x},${y}`} x={x} y={y} width="2.7" height="2.7" rx=".5" />),
+    )}
+  </ToolSvg>
+);
+
+/** A counterbore seen from above — Hole. */
+export const HoleIcon = ({ size }: IconProps) => (
+  <ToolSvg size={size}>
+    <circle cx="8" cy="8" r="5.8" />
+    <circle cx="8" cy="8" r="2.6" />
+  </ToolSvg>
+);
+
+/** A box — Body ▸ Box. */
+export const BoxIcon = ({ size }: IconProps) => (
+  <ToolSvg size={size}>
+    <path d="M3 4.5h10v8H3z" />
+  </ToolSvg>
+);
+
+/** A cylinder — Body ▸ Cylinder. */
+export const CylinderIcon = ({ size }: IconProps) => (
+  <ToolSvg size={size}>
+    <ellipse cx="8" cy="4" rx="5" ry="1.8" />
+    <path d="M3 4v8M13 4v8M3 12a5 1.8 0 0 0 10 0" />
+  </ToolSvg>
+);
+
+/** A sphere — Body ▸ Sphere. */
+export const SphereIcon = ({ size }: IconProps) => (
+  <ToolSvg size={size}>
+    <circle cx="8" cy="8" r="5.8" />
+    <path d="M2.2 8a5.8 2 0 0 0 11.6 0" />
+  </ToolSvg>
+);

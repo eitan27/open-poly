@@ -28,15 +28,32 @@ export const DEFAULT_URL = process.env.URL ?? "http://localhost:5173/";
 
 /** Launch a browser on the app and wait for the agent bridge to exist.
  *  `errors` collects page errors and console errors for the whole run. */
+/** Runs in the page before any of its scripts: merges `patch` into the stored
+ *  settings (see src/settings/settings.ts). */
+function withSettings(patch) {
+  const key = "openpoly.settings";
+  let cur = {};
+  try {
+    cur = JSON.parse(localStorage.getItem(key) ?? "{}");
+  } catch {
+    /* start from nothing */
+  }
+  localStorage.setItem(key, JSON.stringify({ ...cur, ...patch }));
+}
+
 export async function launch({
   url = DEFAULT_URL,
   width = 1660,
   height = 920,
   deviceScaleFactor = 1,
   collectErrors = true,
+  // Settings merged into the stored ones before the app reads them, e.g.
+  // { toolbarLayout: "classic" } for a script that clicks every tool on the bar.
+  settings = undefined,
 } = {}) {
   const browser = await chromium.launch(process.env.CHROMIUM_PATH ? { executablePath: process.env.CHROMIUM_PATH } : {});
   const context = await browser.newContext({ viewport: { width, height }, deviceScaleFactor });
+  if (settings) await context.addInitScript(withSettings, settings);
   const page = await context.newPage();
   const errors = [];
   if (collectErrors) {

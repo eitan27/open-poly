@@ -16,6 +16,14 @@ export interface ToolbarChoice {
   /** Tooltip for this choice's flyout row. Defaults to the parent's title with
    *  the choice appended. */
   title?: string;
+  /** Icon for this choice's menu and flyout rows. Defaults to the parent's. */
+  icon?: ReactNode;
+  /** Its own shortcut, for a choice that is also a tool of its own (Body ▸ Gear). */
+  shortcut?: string;
+  /** Heading of the menu section this choice starts or continues. A heading is
+   *  drawn only where the section changes, and only in a menu that has more
+   *  than one section — a single heading would just restate the button. */
+  section?: string;
   onSelect: () => void;
 }
 
@@ -48,6 +56,22 @@ export interface ToolbarItem {
    *  rows replace the parent's row, and they list by default only when the
    *  parent button is itself off the bar. */
   choicesSearchOnly?: boolean;
+  /** A split button: the face runs one of these tools, the ▾ beside it lists
+   *  them all. The face shows `faceId` (the tool used last), else the first.
+   *  Each variant is a full tool of its own — its own shortcut, title and
+   *  search row — so grouping them changes nothing but where they sit. */
+  variants?: ToolbarItem[];
+  faceId?: string;
+  /** A variant was run from the bar, its menu or the flyout. */
+  onVariantUsed?: (variantId: string) => void;
+  /** Toolbar group. A divider is drawn between neighbours whose groups differ. */
+  group?: string;
+}
+
+/** The tool a split button's face currently runs. */
+export function splitFace(item: ToolbarItem): ToolbarItem {
+  const vs = item.variants ?? [];
+  return vs.find((v) => v.id === item.faceId) ?? vs[0] ?? item;
 }
 
 /** A flattened, directly-invokable line in the More flyout. */
@@ -87,16 +111,67 @@ export function fitCount(widths: number[], gap: number, available: number, moreW
   return n;
 }
 
-/** Expands dropdown items into one row per choice; plain items pass through. */
+/**
+ * The layout for a bar whose buttons can drop their labels: `compactFrom` is the
+ * index from which buttons show their icon (and key cap) only, and `visible` is
+ * how many buttons are on the bar at all. Labels go one button at a time from
+ * the right end; only once every button is compact do buttons move into the
+ * More flyout, again from the right.
+ *
+ * `full[i]` and `compact[i]` are button i's widths with and without its label,
+ * each already including anything drawn before it (a group divider). Without
+ * `dropLabels` this is plain overflow: every label stays and `fitCount` decides.
+ */
+export function fitLabels(
+  full: number[],
+  compact: number[],
+  gap: number,
+  available: number,
+  moreWidth: number,
+  dropLabels: boolean,
+): { visible: number; compactFrom: number } {
+  const n = full.length;
+  if (!dropLabels) return { visible: fitCount(full, gap, available, moreWidth), compactFrom: n };
+  const SLACK = 0.5;
+  // Total with buttons [compactFrom, n) compact; a running sum so it's linear.
+  let total = moreWidth + full.reduce((a, w) => a + gap + w, 0);
+  for (let compactFrom = n; compactFrom >= 0; compactFrom--) {
+    if (compactFrom < n) total += compact[compactFrom] - full[compactFrom];
+    if (total <= available + SLACK) return { visible: n, compactFrom };
+  }
+  return { visible: fitCount(compact, gap, available, moreWidth), compactFrom: 0 };
+}
+
+/** Expands dropdown items into one row per choice, and split buttons into one
+ *  row per tool; plain items pass through. */
 export function toRows(items: ToolbarItem[]): ToolbarRow[] {
   const rows: ToolbarRow[] = [];
   for (const item of items) {
+    if (item.variants && item.variants.length > 0) {
+      // Each tool keeps its own row (and its own choices, if it has any), tagged
+      // with the split button it lives in so hidden-ness follows the button.
+      for (const row of toRows(item.variants)) {
+        const run = row.onSelect;
+        const variantId = row.id.split("/")[0];
+        rows.push({
+          ...row,
+          id: `${item.id}/${row.id}`,
+          itemId: item.id,
+          onSelect: () => {
+            item.onVariantUsed?.(variantId);
+            run();
+          },
+        });
+      }
+      continue;
+    }
     if (item.choices && item.choices.length > 0) {
       for (const choice of item.choices) {
         rows.push({
           id: `${item.id}/${choice.id}`,
           itemId: item.id,
-          icon: item.icon,
+          icon: choice.icon ?? item.icon,
+          shortcut: choice.shortcut,
           // Both words are searchable: "body" and "cylinder" each hit.
           label: `${item.label} ▸ ${choice.label}`,
           title: choice.title ?? `${item.title} — ${choice.label}`,

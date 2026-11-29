@@ -217,13 +217,31 @@ import { settleAssembly } from "./agent/assemblySummary";
 import { readSource } from "./assembly/useAssemblySources";
 import type { AssemblyAgentState } from "./agent/assemblySummary";
 import {
+  BodyIcon,
+  BooleanIcon,
+  BoxIcon,
+  ChamferIcon,
   ConstructionIcon,
+  CylinderIcon,
+  ExtrudeIcon,
+  FilletIcon,
   GearIcon,
+  HoleIcon,
   HorizontalIcon,
+  LoftIcon,
+  MirrorIcon,
   OffsetIcon,
   ParallelIcon,
+  PatternIcon,
+  PlaneIcon,
+  RevolveIcon,
   ScrewIcon,
+  ShellIcon,
+  SketchIcon,
+  SphereIcon,
+  SweepIcon,
   ThreadIcon,
+  TransformIcon,
   VerticalIcon,
 } from "./ui/icons";
 import { BooleanDialog } from "./ui/BooleanDialog";
@@ -260,7 +278,7 @@ import { FeatureTree } from "./ui/FeatureTree";
 import { EditPanel } from "./ui/EditPanel";
 import { OverflowColumn, type ColumnSlot } from "./ui/OverflowColumn";
 import { OverflowToolbar } from "./ui/OverflowToolbar";
-import type { ToolbarItem, ToolbarRow } from "./ui/toolbarOverflow";
+import type { ToolbarChoice, ToolbarItem, ToolbarRow } from "./ui/toolbarOverflow";
 import { ParamEditor } from "./ui/ParamEditor";
 import { SolidsList } from "./ui/SolidsList";
 import { VariablesSection } from "./ui/VariablesPanel";
@@ -307,9 +325,30 @@ const PREVIEW = typeof location !== "undefined" ? previewName(location.hostname)
  *  enable with `?perf` in the URL to objectively compare responsiveness. */
 const PERF_LOG = typeof location !== "undefined" && location.search.includes("perf");
 
+/** The grouped layout's split buttons and the tools in each, first = the face
+ *  until another is used (see groupedModelTools). */
+const SPLIT_TOOLS = {
+  form: ["revolve", "sweep", "loft"],
+  cut: ["hole", "thread", "shell"],
+  symmetry: ["mirror", "pattern"],
+} as const;
+/** Which split button each tool lives in: using the tool, by any route and in
+ *  either layout, makes it that button's face. */
+const TOOL_SPLIT: Record<string, string> = Object.fromEntries(
+  Object.entries(SPLIT_TOOLS).flatMap(([slot, ids]) => ids.map((id) => [id, slot])),
+);
+
 // DXF has no reliable notion of physical units — imported coordinates are bare
 // numbers. We convert to Open Poly's millimetres with a scale the user picks;
 // the $INSUNITS header code (when present) preselects the likely source unit.
+
+/** Icons for the Body menu's primitives. */
+const PRIMITIVE_ICONS: Record<FeatureKind, ReactNode> = {
+  box: <BoxIcon />,
+  cylinder: <CylinderIcon />,
+  sphere: <SphereIcon />,
+};
+
 // The geometric constraints grouped behind the one toolbar button, in flyout
 // order. (Dimensional constraints and the construction toggle stay separate.)
 type ConstraintKind = "horizontal" | "vertical" | "parallel" | "perpendicular" | "equal" | "coincident" | "tangent";
@@ -616,10 +655,10 @@ const SKETCH_TOOLS: {
   },
   {
     tool: "pattern-linear",
-    // The same glyph the solids toolbar's Pattern button wears: patterning is
-    // one idea, and it should look like one whether the thing being repeated is
-    // a body or a sketch entity.
-    label: "⁙",
+    // The same icon the part toolbar's Pattern button wears: patterning is one
+    // idea, and it should look like one whether the thing being repeated is a
+    // body or a sketch entity.
+    label: <PatternIcon size={16} />,
     name: "Linear pattern",
     title: `Linear pattern (${shortcutName("sketch.patternLinear")}): select entities to repeat, set count + step; Enter commits, Esc cancels`,
     shortcut: "sketch.patternLinear",
@@ -4390,20 +4429,44 @@ export default function App() {
       },
       "model.plane": () => openPlaneDialog(),
       "model.extrude": () => openExtrudeDialog(),
-      "model.revolve": () => openRevolve(),
-      "model.sweep": () => openSweep(),
-      "model.loft": () => openLoft(),
+      "model.revolve": () => {
+        noteToolUsed("revolve");
+        openRevolve();
+      },
+      "model.sweep": () => {
+        noteToolUsed("sweep");
+        openSweep();
+      },
+      "model.loft": () => {
+        noteToolUsed("loft");
+        openLoft();
+      },
       "model.chamfer": () => openDressUp("chamfer"),
       "model.fillet": () => openDressUp("fillet"),
-      "model.shell": () => openShell(),
+      "model.shell": () => {
+        noteToolUsed("shell");
+        openShell();
+      },
       "model.boolean": () => openBooleanDialog(),
       "model.transform": () => openTransform(),
-      "model.mirror": () => openMirror(),
-      "model.pattern": () => openPattern(),
+      "model.mirror": () => {
+        noteToolUsed("mirror");
+        openMirror();
+      },
+      "model.pattern": () => {
+        noteToolUsed("pattern");
+        openPattern();
+      },
       "model.gear": () => openGear(),
-      "model.hole": () => openHole(),
+      "model.hole": () => {
+        noteToolUsed("hole");
+        openHole();
+      },
       "model.screw": () => openScrew(),
-      "model.thread": () => openThread(),
+      "model.thread": () => {
+        noteToolUsed("thread");
+        openThread();
+      },
     },
     // The keyboard's version of the toolbar going inert while a dialog is up. The
     // open dialog's own key is already satisfied; an untouched new dialog is
@@ -7252,7 +7315,7 @@ export default function App() {
   const modelTools: ToolbarItem[] = [
     {
       id: "sketch",
-      icon: "✎",
+      icon: <SketchIcon />,
       label: "Sketch",
       shortcut: shortcutHint("model.sketch"),
       title: `Sketch (${shortcutName("model.sketch")}): start a sketch — pick a plane or face`,
@@ -7265,7 +7328,7 @@ export default function App() {
     },
     {
       id: "body",
-      icon: "◧",
+      icon: <BodyIcon />,
       label: "Body",
       shortcut: shortcutHint("model.newBody"),
       title: `New Body (${shortcutName("model.newBody")}): create a new solid body`,
@@ -7275,6 +7338,7 @@ export default function App() {
       choices: FEATURE_KINDS.map((kind) => ({
         id: kind,
         label: FEATURE_DEFS[kind].label,
+        icon: PRIMITIVE_ICONS[kind],
         onSelect: () => handleAdd(kind),
       })),
       choicesOpen: newSolidOpen,
@@ -7282,7 +7346,7 @@ export default function App() {
     },
     {
       id: "plane",
-      icon: "⧉",
+      icon: <PlaneIcon />,
       label: "Plane",
       shortcut: shortcutHint("model.plane"),
       title: `Plane (${shortcutName("model.plane")}): create a reference plane (offset, midplane, at-angle, or through 3 points)`,
@@ -7292,7 +7356,7 @@ export default function App() {
     },
     {
       id: "extrude",
-      icon: "⬆",
+      icon: <ExtrudeIcon />,
       label: "Extrude",
       shortcut: shortcutHint("model.extrude"),
       title: `Extrude (${shortcutName("model.extrude")}): pull sketch regions and/or planar faces into a solid — pick them in the dialog`,
@@ -7302,7 +7366,7 @@ export default function App() {
     },
     {
       id: "revolve",
-      icon: "⟳",
+      icon: <RevolveIcon />,
       label: "Revolve",
       shortcut: shortcutHint("model.revolve"),
       title: `Revolve (${shortcutName("model.revolve")}): select a profile (sketch region or planar face) + an axis (edge or plane) in the dialog`,
@@ -7312,7 +7376,7 @@ export default function App() {
     },
     {
       id: "sweep",
-      icon: "⊃",
+      icon: <SweepIcon />,
       label: "Sweep",
       shortcut: shortcutHint("model.sweep"),
       title: `Sweep (${shortcutName("model.sweep")}): sweep a sketch region along a path — pick the profile and the path in the dialog`,
@@ -7322,7 +7386,7 @@ export default function App() {
     },
     {
       id: "loft",
-      icon: "⌧",
+      icon: <LoftIcon />,
       label: "Loft",
       shortcut: shortcutHint("model.loft"),
       title: `Loft (${shortcutName("model.loft")}): blend through 2+ sketch regions — pick the sections in the dialog`,
@@ -7332,7 +7396,7 @@ export default function App() {
     },
     {
       id: "chamfer",
-      icon: "◣",
+      icon: <ChamferIcon />,
       label: "Chamfer",
       shortcut: shortcutHint("model.chamfer"),
       title: `Chamfer (${shortcutName("model.chamfer")}): bevel body edges or faces — pick them in the dialog`,
@@ -7342,7 +7406,7 @@ export default function App() {
     },
     {
       id: "fillet",
-      icon: "◖",
+      icon: <FilletIcon />,
       label: "Fillet",
       shortcut: shortcutHint("model.fillet"),
       title: `Fillet (${shortcutName("model.fillet")}): round body edges or faces — pick them in the dialog`,
@@ -7352,7 +7416,7 @@ export default function App() {
     },
     {
       id: "shell",
-      icon: "▢",
+      icon: <ShellIcon />,
       label: "Shell",
       shortcut: shortcutHint("model.shell"),
       title: `Shell (${shortcutName("model.shell")}): hollow a body — select it in the dialog; sealed by default, open faces from there too`,
@@ -7362,7 +7426,7 @@ export default function App() {
     },
     {
       id: "boolean",
-      icon: "⊕",
+      icon: <BooleanIcon />,
       label: "Boolean",
       shortcut: shortcutHint("model.boolean"),
       title: `Boolean (${shortcutName("model.boolean")}): union / subtract / intersect — pick the parts in the dialog`,
@@ -7372,7 +7436,7 @@ export default function App() {
     },
     {
       id: "transform",
-      icon: "✥",
+      icon: <TransformIcon />,
       label: "Transform",
       shortcut: shortcutHint("model.transform"),
       title: `Transform (${shortcutName("model.transform")}): move / rotate / scale a body — pick one first, or arm and click it in the viewport`,
@@ -7409,7 +7473,7 @@ export default function App() {
     },
     {
       id: "mirror",
-      icon: "⇋",
+      icon: <MirrorIcon />,
       label: "Mirror",
       shortcut: shortcutHint("model.mirror"),
       title: `Mirror (${shortcutName("model.mirror")}): arm a body, then mirror it across a datum, a reference plane, or a body face`,
@@ -7419,7 +7483,7 @@ export default function App() {
     },
     {
       id: "pattern",
-      icon: "⁙",
+      icon: <PatternIcon />,
       label: "Pattern",
       shortcut: shortcutHint("model.pattern"),
       title: `Pattern (${shortcutName("model.pattern")}): arm a body, then a linear run/grid or a circular ring`,
@@ -7439,7 +7503,7 @@ export default function App() {
     },
     {
       id: "hole",
-      icon: "◎",
+      icon: <HoleIcon />,
       label: "Hole",
       shortcut: shortcutHint("model.hole"),
       title: `Hole (${shortcutName("model.hole")}): drill simple, counterbored, countersunk or tapped holes at a sketch's points — metric sizes and fits built in`,
@@ -7480,6 +7544,85 @@ export default function App() {
       onSelect: openThread,
     },
   ];
+
+  /** Records that a tool was used, from the bar, its menu, the search flyout or
+   *  the keyboard, so its grouped split button shows it on the face next time. */
+  const noteToolUsed = (toolId: string) => {
+    const slot = TOOL_SPLIT[toolId];
+    if (!slot || settings.toolbarFaces[slot] === toolId) return;
+    updateSettings((s) => ({ toolbarFaces: { ...s.toolbarFaces, [slot]: toolId } }));
+  };
+
+  // The grouped layout (Settings → Toolbar layout): the same tools, regrouped.
+  // Gear and Screw make new bodies, so they join Body's menu; the rest share
+  // split buttons whose face is the tool used last. Every tool keeps its own
+  // shortcut, tooltip and search row.
+  const modelTool = (id: string): ToolbarItem => {
+    const t = modelTools.find((m) => m.id === id);
+    if (!t) throw new Error(`no model tool ${id}`);
+    return t;
+  };
+  const asChoice = (t: ToolbarItem, section: string): ToolbarChoice => ({
+    id: t.id,
+    label: t.label,
+    icon: t.icon,
+    shortcut: t.shortcut,
+    title: t.title,
+    keywords: t.keywords,
+    disabled: t.disabled,
+    section,
+    onSelect: t.onSelect,
+  });
+  const splitButton = (id: keyof typeof SPLIT_TOOLS, group: string): ToolbarItem => {
+    const variants = SPLIT_TOOLS[id].map(modelTool);
+    return {
+      id,
+      group,
+      icon: null,
+      label: variants[0].label,
+      title: variants.map((v) => v.label).join(", "),
+      onSelect: variants[0].onSelect,
+      variants,
+      faceId: settings.toolbarFaces[id],
+      onVariantUsed: noteToolUsed,
+    };
+  };
+  const bodyTool = modelTool("body");
+  const groupedModelTools: ToolbarItem[] = [
+    { ...modelTool("sketch"), group: "create" },
+    { ...modelTool("plane"), group: "create" },
+    {
+      ...bodyTool,
+      group: "form",
+      choices: [
+        ...(bodyTool.choices ?? []).map((c) => ({ ...c, section: "New body" })),
+        asChoice(modelTool("gear"), "Generated parts"),
+        asChoice(modelTool("screw"), "Generated parts"),
+      ],
+    },
+    { ...modelTool("extrude"), group: "form" },
+    splitButton("form", "form"),
+    { ...modelTool("fillet"), group: "modify" },
+    { ...modelTool("chamfer"), group: "modify" },
+    splitButton("cut", "modify"),
+    { ...modelTool("boolean"), group: "combine" },
+    { ...modelTool("transform"), group: "combine" },
+    splitButton("symmetry", "combine"),
+  ];
+  const grouped = settings.toolbarLayout === "grouped";
+  // Classic shows every tool on its own, but a tool used there still becomes
+  // its split button's face, so switching to Grouped shows what you last used.
+  const classicModelTools: ToolbarItem[] = modelTools.map((t) =>
+    TOOL_SPLIT[t.id]
+      ? {
+          ...t,
+          onSelect: () => {
+            noteToolUsed(t.id);
+            t.onSelect();
+          },
+        }
+      : t,
+  );
 
   /** A sketch feature's display name, for the dialogs that label a picked region
    *  or path by the sketch it came from. "Sketch" rather than the raw id when it
@@ -8220,7 +8363,8 @@ export default function App() {
             <OverflowToolbar
               key={isAssembly ? "assembly" : "model"}
               className="model-toolbar"
-              items={isAssembly ? assemblyTools : modelTools}
+              items={isAssembly ? assemblyTools : grouped ? groupedModelTools : classicModelTools}
+              dropLabels={!isAssembly && grouped}
               showShortcuts={showShortcuts}
               openRequest={modelMoreRequest}
             />

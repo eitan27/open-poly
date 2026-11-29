@@ -7,6 +7,11 @@ import { chromium } from "playwright";
 const URL = process.env.URL ?? "http://localhost:5173/";
 const browser = await chromium.launch();
 const context = await browser.newContext({ viewport: { width: 1660, height: 920 }, deviceScaleFactor: 2 });
+// The Classic layout's plain overflow (labels kept, extras into the flyout);
+// the grouped layout's label dropping is verify-grouped-toolbar's.
+await context.addInitScript(() =>
+  localStorage.setItem("openpoly.settings", JSON.stringify({ toolbarLayout: "classic" })),
+);
 const page = await context.newPage();
 page.on("pageerror", (e) => console.log(`[pageerror] ${e.message}`));
 page.on("console", (m) => {

@@ -36,7 +36,16 @@ export interface Settings {
    *  existing one keeps, and reopens as, whichever it was created with. Arcs are
    *  always dimensioned by radius, which is the convention for them. */
   circleDimension: CircleDimension;
+  /** The part toolbar's layout. "grouped" (the default) puts related tools
+   *  behind ▾ menus and drops labels from the right when space runs out;
+   *  "classic" is the original flat row of 18 labelled buttons. */
+  toolbarLayout: ToolbarLayout;
+  /** The tool each grouped split button shows on its face — the one used last,
+   *  by split-button id ("form" → "loft"). Unknown ids are ignored at render. */
+  toolbarFaces: Record<string, string>;
 }
+
+export type ToolbarLayout = "grouped" | "classic";
 
 /** Which measure a new circle dimension states. */
 export type CircleDimension = "diameter" | "radius";
@@ -52,6 +61,8 @@ export const DEFAULT_SETTINGS: Settings = {
   mouseRight: "pan",
   cameraInertia: true,
   circleDimension: "diameter",
+  toolbarLayout: "grouped",
+  toolbarFaces: {},
 };
 
 const KEY = "openpoly.settings";
@@ -75,6 +86,14 @@ function coerce(raw: unknown): Settings {
   }
   if (typeof o.cameraInertia === "boolean") out.cameraInertia = o.cameraInertia;
   if (o.circleDimension === "diameter" || o.circleDimension === "radius") out.circleDimension = o.circleDimension;
+  if (o.toolbarLayout === "grouped" || o.toolbarLayout === "classic") out.toolbarLayout = o.toolbarLayout;
+  if (o.toolbarFaces && typeof o.toolbarFaces === "object" && !Array.isArray(o.toolbarFaces)) {
+    out.toolbarFaces = Object.fromEntries(
+      Object.entries(o.toolbarFaces as Record<string, unknown>).filter(
+        (e): e is [string, string] => typeof e[1] === "string",
+      ),
+    );
+  }
   return out;
 }
 
