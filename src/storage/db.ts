@@ -80,6 +80,10 @@ export interface DocMeta {
    *  Drive pull, a mesh write) can't move a document back to the top level. A
    *  `folderId` naming a folder that no longer exists means top level. */
   folderId?: string;
+  /** When the document was last filed by `moveDoc` (ms). Sync compares it with
+   *  Drive's record of a move made elsewhere: when both devices moved the
+   *  same document, the later move wins. Preserved like `folderId`. */
+  movedAt?: number;
 }
 
 /** Derive a meta row from a full record (thumb is carried separately — see
@@ -182,21 +186,23 @@ export function putDoc(record: StoredDoc, opts: { folderId?: string | null } = {
       // Folder: explicit (null = top level) or else whatever the row had.
       const folderId = opts.folderId === undefined ? prev?.folderId : opts.folderId;
       if (folderId) row.folderId = folderId;
+      if (prev?.movedAt) row.movedAt = prev.movedAt;
       meta.put(row);
     };
   });
 }
 
 /** File a document in a folder (`null` = top level). Meta only, and like a
- *  rename it does NOT bump `updatedAt`. No-op if the document is gone. */
-export function moveDoc(id: string, folderId: string | null): Promise<void> {
+ *  rename it does NOT bump `updatedAt`; it stamps `movedAt` (`at`, default
+ *  now). No-op if the document is gone. */
+export function moveDoc(id: string, folderId: string | null, at: number = Date.now()): Promise<void> {
   return dualTx((_docs, meta) => {
     const get = meta.get(id);
     get.onsuccess = () => {
       const row = get.result as DocMeta | undefined;
       if (!row) return;
       const { folderId: _old, ...rest } = row;
-      meta.put(folderId ? { ...rest, folderId } : rest);
+      meta.put(folderId ? { ...rest, folderId, movedAt: at } : { ...rest, movedAt: at });
     };
   });
 }
@@ -265,6 +271,7 @@ export async function putMeshesIfUnchanged(
         if (prev?.createdAt) row.createdAt = prev.createdAt;
         if (prev?.thumb) row.thumb = prev.thumb;
         if (prev?.folderId) row.folderId = prev.folderId;
+        if (prev?.movedAt) row.movedAt = prev.movedAt;
         meta.put(row);
       };
       wrote = true;

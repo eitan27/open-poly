@@ -71,7 +71,7 @@ export function DriveStatusButton({
   if (!sync.config?.enabled) return null;
   const s = sync.snapshot;
   const connected = !!sync.config.connected && !!s;
-  const attention = connected ? s!.issues.length + (s!.onboarding ? 1 : 0) : 0;
+  const attention = connected ? s!.issues.length + (s!.onboarding ? 1 : 0) + (sync.notice?.kind === "warn" ? 1 : 0) : 0;
   let state: DriveState = sync.notice?.kind === "warn" ? "problem" : "off";
   if (connected) {
     if (attention) state = "attention";
@@ -209,7 +209,19 @@ export function DriveDialog({
           </div>
         ) : (
           <p className="docs-error">
+            {sync.notice.title && (
+              <>
+                <strong>{sync.notice.title}.</strong>{" "}
+              </>
+            )}
             {sync.notice.text}{" "}
+            {sync.notice.action === "showDocuments" && onShowDocuments && (
+              <>
+                <button className="banner-link" onClick={onShowDocuments}>
+                  Show documents
+                </button>{" "}
+              </>
+            )}
             <button className="banner-link" onClick={sync.dismissNotice}>
               Dismiss
             </button>

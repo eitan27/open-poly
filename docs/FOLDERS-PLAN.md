@@ -59,7 +59,9 @@ createdAt, updatedAt }`. Documents refer to their folder by id
 syncedName, syncedParent }`, and `syncedFolderId` on each document's
   `SyncLink`. That gives the same three-way comparison renames use: moved
   here, moved in Drive, or both (newest wins; a move is never a content
-  conflict).
+  conflict). A document's move is stamped (`DocMeta.movedAt`, and the
+  `openpolyMovedAt` appProperty in Drive); a move made in Drive itself has no
+  stamp and loses to this device's.
 - Pass order: create/rename/move folders (parents first) → documents → delete
   folders last.
 - Deleting a folder **in Open Poly** shows a confirm that names how many
@@ -68,9 +70,12 @@ syncedName, syncedParent }`, and `syncedFolderId` on each document's
 - Deleting a folder **in Drive** (or on another device) trashes what's in it,
   so each synced document inside surfaces as the existing "Deleted from Drive"
   issue, which already asks (delete here too / upload again / keep on this
-  device). The folder itself is removed locally once nothing is left in it.
-  A document that was never in Drive could not have been seen by whoever
-  deleted the folder; what happens to it is OPEN (Q2).
+  device). The folder is deleted here too, on the next pass. Whatever Drive
+  never had (a document not uploaded yet or kept off Drive, a folder not
+  uploaded yet) moves to the nearest folder that stays, or the top level, and
+  a warning on the Drive button says what moved where (Q2, decided). "Deleted
+  in Drive" is certain: this device linked the folder to a Drive id that is
+  now trashed; a folder made again with the same name has a new id.
 - Name-clash detection (`collisionFor`, engine.ts) compares (folder, name)
   pairs instead of names.
 
@@ -100,7 +105,7 @@ syncedName, syncedParent }`, and `syncedFolderId` on each document's
   search results (the separate "In Google Drive, not on this device" section
   is gone). They can't be dragged or moved until downloaded (Sync and Open).
 - Duplicate puts the copy in the source's folder. Import lands at the top
-  level. Where a brand-new document lands is OPEN (Q3); for now, top level.
+  level. A brand-new document lands at the top level (Q3, decided).
 
 ## Steps
 
@@ -123,20 +128,21 @@ syncedName, syncedParent }`, and `syncedFolderId` on each document's
    `patchMeta` (rename and/or `addParents`/`removeParents`), `parents` in
    every listing; `createDoc` takes a parent. Mock Drive: parent moves and
    Google's trash cascade (trashing a folder trashes its contents).
-2. DONE `sync/syncStore.ts` v2: `folderLinks` store (+ `gone` flag);
+2. DONE `sync/syncStore.ts` v2: `folderLinks` store;
    `syncedFolderId` / `syncedParentFile` on document links.
 3. DONE `sync/folderSync.ts`: adopt Drive folders under the same id,
    three-way name/parent per folder (newer edit wins, a move that would loop
    is refused), upload missing folders once onboarded, `finish` trashes
-   folders deleted here after moving out anything this device didn't delete,
-   and removes folders deleted in Drive once nothing here is left in them.
-4. DONE `sync/engine.ts`: each linked document's folder three ways (a move
-   here wins over one in Drive); uploads go into the mirrored folder;
+   folders deleted here after moving out anything this device didn't delete;
+   folders deleted in Drive are deleted here, their contents moved up and
+   reported (`folderRescues` → `rescueNotice.ts`).
+4. DONE `sync/engine.ts`: each linked document's folder three ways (the
+   later move wins); uploads go into the mirrored folder;
    downloads are filed where they are in Drive; name clashes are per folder;
    a link from before folders moves nothing. A move records the version it
    produced, so it never reads as a content change.
-5. DONE Tests: 12 two-device cases in `sync/engine.test.ts`; browser E2E
-   `scripts/verify-drive-folders.mjs` (18 checks, needs `npm run dev:api`).
+5. DONE Tests: 15 two-device cases in `sync/engine.test.ts`; browser E2E
+   `scripts/verify-drive-folders.mjs` (27 checks, needs `npm run dev:api`).
 6. TODO One pass against REAL Google. The mock can't prove: `addParents` /
    `removeParents` on a PATCH from the browser (CORS), that a folder trash
    cascades the way the mock does, or `'<id>' in parents` listing behaviour
@@ -149,25 +155,19 @@ syncedName, syncedParent }`, and `syncedFolderId` on each document's
 - Folder icon shows up to three thumbnails of what's inside.
 - Drag a Drive-only document into a folder (a Drive-side move without
   downloading it).
-- "New" landing in a folder (see Q3).
 
 ## Open questions
 
-- **Q1** Two sibling folders with the same name arrive from Drive (made on
-  two devices offline). Merge them automatically, rename one ("Brackets 2"),
-  or show both? Current behaviour: show both.
-- **Q2** A folder is deleted elsewhere while this device holds a document in
-  it that was never synced (local-only, or not uploaded yet). Nobody saw it in
-  the deleting confirm. **Built:** the document stays where it is, and so does its folder, on
-  this device only (flagged `gone`, not made again in Drive). If a document
-  in it is uploaded again (e.g. "Upload again" on a "Deleted from Drive"
-  issue), the folder is made again in Drive. The folder disappears here once
-  it's empty. No notice is shown; say if you'd rather have one, or have such
-  documents moved to the top level instead.
-- **Q5** When the same document is moved on two devices before either
-  syncs, this device's move wins (folders: the newer edit wins). Documents
-  have no move timestamp to compare; fine, or worth adding one?
+- **Q1** Two sibling folders with the same name arrive from Drive. This can
+  only happen when two devices each made the folder before syncing (a folder
+  synced from one device arrives on the other under the same id, so it is
+  never duplicated). Merge them automatically, or show both? Current
+  behaviour: show both.
 - **Q4** Deleting a folder with Drive connected: should there also be a
-  "Remove from this device" (keep in Drive) choice, like single documents
-  have? Not offered yet: three buttons on one row is crowded, and "keep the
-  documents" already covers the safe path.
+  "Remove from this device" (keep in Drive) choice? It would delete the local
+  copies only; the folder would stay in the tree with its documents shown as
+  Drive-only (☁) rows, ready to download. Not offered yet.
+
+Decided (2026-11-30): **Q2** move to the nearest surviving folder or top
+level, with a notice. **Q3** New lands at the top level. **Q5** the later
+move wins.

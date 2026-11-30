@@ -38,7 +38,7 @@ import { isStarterAssembly } from "../assembly/assembly";
 import { docHash } from "./docHash";
 import { DriveError, type DocThumbnail, type DriveApi, type RemoteDoc } from "./driveApi";
 import { deleteSyncLink, listSyncLinks, putSyncLink, type SyncLink } from "./syncStore";
-import { FolderSync } from "./folderSync";
+import { FolderSync, type FolderRescue } from "./folderSync";
 
 export type DocSyncState =
   | "synced"
@@ -112,6 +112,9 @@ export interface SyncSnapshot {
    *  document has no thumbnail of its own yet (downloaded, never opened). The
    *  links are short-lived; every pass refreshes them. */
   driveThumbs: Record<string, string>;
+  /** What the last pass moved out of folders deleted in Drive (see
+   *  FolderSync.dropDeletedThere) — a new array each pass; empty = nothing. */
+  folderRescues: FolderRescue[];
 }
 
 /** The app side of sync: the working document lives in React state, so the
@@ -180,6 +183,7 @@ export class SyncEngine {
     onboarding: null,
     localRevision: 0,
     driveThumbs: {},
+    folderRescues: [],
   };
   private listeners = new Set<(s: SyncSnapshot) => void>();
   /** The pass's folder state while a pass runs; null otherwise (an action
@@ -421,7 +425,7 @@ export class SyncEngine {
       const url = remoteById.get(l.fileId)?.thumbnailUrl;
       if (url) driveThumbs[l.docId] = url;
     }
-    this.set({ docStates, issues, cloudOnly, onboarding, driveThumbs });
+    this.set({ docStates, issues, cloudOnly, onboarding, driveThumbs, folderRescues: fs.rescued });
   }
 
   private async syncLinked(
@@ -493,7 +497,9 @@ export class SyncEngine {
   /** Keep a linked document's folder here and its parent in Drive together.
    *  Like a name, three ways: moved here → move it in Drive; moved in Drive →
    *  file it here (a Drive folder that isn't ours = the top level, and it is
-   *  left where the user put it in Drive); both → this device's move wins.
+   *  left where the user put it in Drive); both → the later move wins (Drive's
+   *  is stamped by the device that made it; one made in Drive itself carries
+   *  no time, and this device's wins).
    *  `inStep` = content is synced, so the version a Drive move produces is
    *  ours to record (otherwise the next pass compares content as usual). */
   private async syncDocFolder(meta: DocMeta, remote: RemoteDoc, fs: FolderSync, inStep: boolean): Promise<void> {
@@ -512,17 +518,23 @@ export class SyncEngine {
         await putSyncLink({ ...link, syncedFolderId: here, syncedParentFile: there });
       return;
     }
-    if (movedHere) {
+    const hereWins = movedHere && (!movedThere || (meta.movedAt ?? 0) >= (remote.movedAt ?? 0));
+    if (hereWins) {
       const to = await fs.ensureRemote(here);
       let remoteVersion = link.remoteVersion;
       if (to !== there) {
-        const moved = await this.api.patchMeta(remote.fileId, { from: remote.parentId, to, editedAt: meta.updatedAt });
+        const moved = await this.api.patchMeta(remote.fileId, {
+          from: remote.parentId,
+          to,
+          editedAt: meta.updatedAt,
+          movedAt: meta.movedAt ?? this.now(),
+        });
         if (inStep) remoteVersion = moved.version;
       }
       await putSyncLink({ ...link, remoteVersion, syncedFolderId: here, syncedParentFile: to });
       return;
     }
-    const filed = await fs.fileDocLocally(meta.id, remote.parentId);
+    const filed = await fs.fileDocLocally(meta.id, remote.parentId, remote.movedAt);
     await putSyncLink({ ...link, syncedFolderId: filed, syncedParentFile: there });
   }
 

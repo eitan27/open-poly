@@ -15,16 +15,28 @@
 //      out anything inside them this device didn't delete (another device's
 //      document, one only removed from this device): trashing a Drive folder
 //      trashes its contents, and nothing should go that nobody chose to delete;
-//      folders deleted in Drive are deleted here once nothing is left in them.
+//      (folders deleted in Drive are deleted here in step 2 — see
+//      `dropDeletedThere`).
 //
-// A folder deleted in Drive while this device still holds documents in it
-// stays here (flagged `gone`): its synced documents surface as the engine's
-// "Deleted from Drive" issues, and whatever the user keeps keeps its folder.
-// It is created in Drive again only if a document in it is uploaded again.
+// "Deleted in Drive" is certain, not a guess: this device linked the folder
+// to a Drive folder id, and that id is now trashed. A folder made again with
+// the same name is a different Drive folder with a different id, so it can't
+// be mistaken for the old one coming back.
 import { listMeta, moveDoc } from "../storage/db";
 import { deleteFolder, effectiveParent, listFolders, putFolder, wouldCycle, type Folder } from "../storage/folders";
 import type { DriveApi, RemoteFolder } from "./driveApi";
-import { deleteFolderLink, listFolderLinks, putFolderLink, type FolderLink } from "./syncStore";
+import { deleteFolderLink, listFolderLinks, listSyncLinks, putFolderLink, type FolderLink } from "./syncStore";
+
+/** What a pass moved out of a folder deleted in Drive that Drive never had
+ *  (so nobody chose to delete it): the user is told where it went. */
+export interface FolderRescue {
+  /** The deleted folder's name. */
+  folder: string;
+  /** Where its contents went: a folder's name, or null for the top level. */
+  to: string | null;
+  docs: string[];
+  folders: string[];
+}
 
 export class FolderSync {
   private locals = new Map<string, Folder>();
@@ -32,6 +44,8 @@ export class FolderSync {
   private readonly remoteByFile: Map<string, RemoteFolder>;
   /** Linked folders deleted on this device: trashed in Drive by `finish`. */
   private deletedHere: FolderLink[] = [];
+  /** This pass's report of `dropDeletedThere`. */
+  readonly rescued: FolderRescue[] = [];
 
   private constructor(
     private readonly api: DriveApi,
@@ -73,7 +87,7 @@ export class FolderSync {
   toLocal(parentFileId: string | undefined): string | null | "unknown" {
     if (!parentFileId || parentFileId === this.rootId) return null;
     for (const l of this.links.values()) {
-      if (l.fileId === parentFileId && !l.gone && this.locals.has(l.folderId)) return l.folderId;
+      if (l.fileId === parentFileId && this.locals.has(l.folderId)) return l.folderId;
     }
     return "unknown";
   }
@@ -84,7 +98,7 @@ export class FolderSync {
     const id = this.localFolderOf(folderId);
     if (!id) return this.rootId;
     const link = this.links.get(id);
-    if (link && !link.gone) return link.fileId;
+    if (link) return link.fileId;
     if (seen.has(id)) return this.rootId; // a parent cycle (corrupt data): stop at the top
     seen.add(id);
     const folder = this.locals.get(id)!;
@@ -111,8 +125,7 @@ export class FolderSync {
     const adopted: RemoteFolder[] = [];
     for (const r of this.remoteByFile.values()) {
       if (linkedFiles.has(r.fileId) || !r.folderId) continue;
-      const existing = this.links.get(r.folderId);
-      if (existing && !existing.gone) continue; // linked to another file already
+      if (this.links.has(r.folderId)) continue; // linked to another file already
       if (!this.locals.has(r.folderId)) {
         const now = Date.parse(r.modifiedTime) || Date.now();
         const folder: Folder = { id: r.folderId, name: r.name, parentId: null, createdAt: now, updatedAt: now };
@@ -135,7 +148,7 @@ export class FolderSync {
     // Parents, now that every folder Drive names exists here.
     for (const l of this.links.values()) {
       const r = this.remoteByFile.get(l.fileId);
-      if (!r || l.gone || linkedFiles.has(l.fileId)) continue;
+      if (!r || linkedFiles.has(l.fileId)) continue;
       const parent = this.toLocal(r.parentId);
       l.syncedParent = parent === "unknown" ? null : parent;
       if (adopted.some((a) => a.fileId === r.fileId)) {
@@ -148,10 +161,10 @@ export class FolderSync {
     }
 
     // 2. Linked pairs: three-way name and parent.
+    const deletedThere: FolderLink[] = [];
     for (const l of [...this.links.values()]) {
       const local = this.locals.get(l.folderId);
       const remote = this.remoteByFile.get(l.fileId);
-      if (l.gone) continue; // handled by finish / ensureRemote
       if (!local && remote) {
         this.deletedHere.push(l);
         continue;
@@ -162,14 +175,73 @@ export class FolderSync {
         continue;
       }
       if (!remote) {
-        // Deleted (trashed) in Drive. Keep the folder while anything is in it.
-        const gone = { ...l, gone: true as const };
-        await putFolderLink(gone);
-        this.links.set(l.folderId, gone);
+        deletedThere.push(l);
         continue;
       }
       await this.threeWay(l, local, remote);
     }
+    await this.dropDeletedThere(deletedThere);
+  }
+
+  /** Folders deleted in Drive (on another device, or in Drive itself) are
+   *  deleted here too. Anything still in one moves to the nearest folder that
+   *  stays, or the top level:
+   *   - a document Drive never had (not uploaded yet, or kept off Drive) or a
+   *     folder Drive never had — reported in `rescued`, since the user didn't
+   *     choose to delete it and should know where it went;
+   *   - a synced document — silently: its Drive file went with the folder, so
+   *     the engine reports it as "Deleted from Drive" and the user decides;
+   *     or another device rescued it in Drive already, and it lands where
+   *     that device put it. */
+  private async dropDeletedThere(gone: FolderLink[]): Promise<void> {
+    if (!gone.length) return;
+    const ids = new Set(gone.map((l) => l.folderId));
+    const survivor = (folderId: string): string | null => {
+      const seen = new Set<string>();
+      let at: string | null = folderId;
+      while (at && ids.has(at) && !seen.has(at)) {
+        seen.add(at);
+        at = this.localFolderOf(this.locals.get(at)?.parentId);
+      }
+      return at && !ids.has(at) ? at : null;
+    };
+    const report = new Map<string, FolderRescue>();
+    const reportFor = (folderId: string): FolderRescue => {
+      let r = report.get(folderId);
+      if (!r) {
+        const to = survivor(folderId);
+        r = { folder: this.locals.get(folderId)!.name, to: to && this.locals.get(to)!.name, docs: [], folders: [] };
+        report.set(folderId, r);
+      }
+      return r;
+    };
+    const inDrive = new Set(
+      (await listSyncLinks()).filter((l) => l.account === this.account && l.fileId).map((l) => l.docId),
+    );
+    for (const m of await listMeta()) {
+      const at = this.localFolderOf(m.folderId);
+      if (!at || !ids.has(at)) continue;
+      // Stamped 0, not now: this isn't the user's move, so a move another
+      // device made of the same document wins over it.
+      await moveDoc(m.id, survivor(at), 0);
+      if (!inDrive.has(m.id)) reportFor(at).docs.push(m.name);
+    }
+    for (const f of [...this.locals.values()]) {
+      const at = this.localFolderOf(f.parentId);
+      if (ids.has(f.id) || !at || !ids.has(at)) continue;
+      const next = { ...f, parentId: survivor(at) };
+      await putFolder(next);
+      this.locals.set(f.id, next);
+      if (!this.links.has(f.id)) reportFor(at).folders.push(f.name);
+    }
+    for (const id of ids) {
+      await deleteFolder(id);
+      await deleteFolderLink(id);
+      this.locals.delete(id);
+      this.links.delete(id);
+    }
+    this.rescued.push(...report.values());
+    this.touchedLocal();
   }
 
   /** Step 3: local folders Drive doesn't have yet — once this device may
@@ -245,33 +317,14 @@ export class FolderSync {
       this.links.delete(l.folderId);
     }
     this.deletedHere = [];
-
-    // Deleted in Drive: delete here once empty (innermost first, so a chain
-    // of empty folders goes in one pass).
-    const metas = await listMeta();
-    for (let removed = true; removed;) {
-      removed = false;
-      for (const l of [...this.links.values()]) {
-        if (!l.gone || !this.locals.has(l.folderId)) continue;
-        const holdsDoc = metas.some((m) => this.localFolderOf(m.folderId) === l.folderId);
-        const holdsFolder = [...this.locals.values()].some((f) => this.localFolderOf(f.parentId) === l.folderId);
-        if (holdsDoc || holdsFolder) continue;
-        await deleteFolder(l.folderId);
-        await deleteFolderLink(l.folderId);
-        this.locals.delete(l.folderId);
-        this.links.delete(l.folderId);
-        this.touchedLocal();
-        removed = true;
-      }
-    }
   }
 
   /** File local document `docId` where Drive's parent says (used when the
    *  document moved in Drive). Resolves the folder it was filed in. */
-  async fileDocLocally(docId: string, parentFileId: string | undefined): Promise<string | null> {
+  async fileDocLocally(docId: string, parentFileId: string | undefined, movedAt?: number): Promise<string | null> {
     const target = this.toLocal(parentFileId);
     const folder = target === "unknown" ? null : target;
-    await moveDoc(docId, folder);
+    await moveDoc(docId, folder, movedAt);
     this.touchedLocal();
     return folder;
   }

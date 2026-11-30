@@ -3,7 +3,9 @@
 //   laptop files a document in a folder, connects → desktop connects and gets
 //   the folder with the document in it (topbar shows it) → desktop moves the
 //   document out and makes a folder → laptop follows → laptop deletes the
-//   emptied folder → desktop follows.
+//   emptied folder → desktop follows → laptop deletes a folder in which the
+//   desktop has a document Drive never had → the desktop keeps it at the top
+//   level and says so.
 //
 // Needs BOTH dev servers (see verify-drive-sync.mjs):
 //   npm run dev:api  &&  npm run dev
@@ -160,6 +162,53 @@ check(
   "desktop: Archive and Bracket remain",
   (await folderRow(desktop.page, "Archive").count()) === 1 && (await row(desktop.page, "Bracket").count()) === 1,
 );
+
+// --- a folder deleted elsewhere, holding a document only this device has -----
+const scratch = await apply(desktop.page, { op: "createFolder", name: "Scratch" });
+check("desktop synced Scratch", await syncNow(desktop));
+check("laptop synced", await syncNow(laptop));
+// The desktop stops uploading new documents, then makes one in Scratch.
+await desktop.page.locator(".drive-btn").click();
+await desktop.page.locator(".drive-toggle input").uncheck();
+await desktop.page.keyboard.press("Escape");
+await apply(desktop.page, { op: "newDocument", name: "Sketch" });
+await apply(desktop.page, { op: "addPrimitive", kind: "box" });
+await desktop.page.waitForTimeout(800);
+await apply(desktop.page, { op: "moveDocument", folderId: scratch.createdId });
+await openDocs(laptop.page);
+await folderRow(laptop.page, "Scratch").locator(".text-btn", { hasText: "Delete" }).click();
+await folderRow(laptop.page, "Scratch")
+  .waitFor({ state: "detached", timeout: 5000 })
+  .catch(() => {});
+check("laptop synced the Scratch delete", await syncNow(laptop));
+await desktop.page.locator(".drive-btn").click();
+await desktop.page.getByRole("button", { name: "Sync now" }).click();
+const notice = desktop.page.locator(".drive-dialog .docs-error");
+await notice.waitFor({ timeout: 20000 }).catch(() => {});
+const text = (await notice.textContent().catch(() => "")) ?? "";
+check(
+  "desktop: says Scratch was deleted in Drive",
+  text.includes("The folder “Scratch” was deleted in Google Drive"),
+  text,
+);
+check(
+  "…and that Sketch was kept, at the top level",
+  /“Sketch” was only on this device, so it was kept and moved to the top level/.test(text),
+);
+SHOTS && (await desktop.page.screenshot({ path: `${SHOTS}/drive-folders-rescue.png` }));
+await desktop.page.keyboard.press("Escape");
+check("the Drive button asks for attention", (await desktop.page.locator(".drive-btn--attention").count()) === 1);
+await desktop.page.locator(".drive-btn").click();
+await desktop.page.getByRole("button", { name: "Show documents" }).click();
+await desktop.page.locator(".docs-dialog .docs-list").first().waitFor();
+await desktop.page.waitForTimeout(300);
+check("desktop: Scratch is gone", (await folderRow(desktop.page, "Scratch").count()) === 0);
+check("desktop: Sketch is at the top level", (await indent(row(desktop.page, "Sketch"))) === 0);
+await desktop.page.keyboard.press("Escape");
+await desktop.page.locator(".drive-btn").click();
+await desktop.page.getByRole("button", { name: "Dismiss" }).click();
+await desktop.page.keyboard.press("Escape");
+check("Dismiss clears the badge", (await desktop.page.locator(".drive-btn--attention").count()) === 0);
 
 await browser.close();
 done();

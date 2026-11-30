@@ -14,6 +14,9 @@ const DOC_ID = "openpolyDocId";
  *  mirroring it — so every device agrees which folder is which, whatever it's
  *  called or wherever it's moved. */
 const FOLDER_ID = "openpolyFolderId";
+/** On a document: when Open Poly last moved it between folders (ms). Drive
+ *  merges appProperties on PATCH, so setting it leaves the others alone. */
+const MOVED_AT = "openpolyMovedAt";
 const FOLDER_MIME = "application/vnd.google-apps.folder";
 const FOLDER_NAME = "Open Poly";
 const FIELDS = "id,name,version,modifiedTime,appProperties,size,thumbnailLink,parents";
@@ -35,6 +38,9 @@ export interface RemoteDoc {
   thumbnailUrl?: string;
   /** The Drive folder it's in (its first parent). */
   parentId?: string;
+  /** When Open Poly last filed it in a folder (ms; our own appProperty, so
+   *  absent for a move made in Drive itself). */
+  movedAt?: number;
   /** Not from Drive: the engine's annotation on a Drive-only document — the
    *  local folder its Drive folder mirrors, so a list can show where it is. */
   folderId?: string;
@@ -106,6 +112,7 @@ function toRemote(f: RawFile): RemoteDoc {
     docId: f.appProperties?.[DOC_ID],
     ...(f.thumbnailLink ? { thumbnailUrl: f.thumbnailLink } : {}),
     ...(f.parents?.[0] ? { parentId: f.parents[0] } : {}),
+    ...(Number(f.appProperties?.[MOVED_AT]) ? { movedAt: Number(f.appProperties![MOVED_AT]) } : {}),
   };
 }
 
@@ -365,7 +372,7 @@ export function createDriveApi(opts: DriveApiOptions) {
      *  moves on, which the caller records as its own change. */
     async patchMeta(
       fileId: string,
-      p: { name?: string; from?: string; to?: string; editedAt?: number },
+      p: { name?: string; from?: string; to?: string; editedAt?: number; movedAt?: number },
     ): Promise<{ version: string }> {
       const params = new URLSearchParams({ fields: FIELDS });
       if (p.to && p.to !== p.from) {
@@ -376,7 +383,11 @@ export function createDriveApi(opts: DriveApiOptions) {
         method: "PATCH",
         headers: { "content-type": "application/json" },
         // Keep a document's modifiedTime on its content's edit: filing isn't one.
-        body: JSON.stringify({ ...(p.name !== undefined ? { name: p.name } : {}), ...edited(p.editedAt) }),
+        body: JSON.stringify({
+          ...(p.name !== undefined ? { name: p.name } : {}),
+          ...(p.movedAt ? { appProperties: { [MOVED_AT]: String(p.movedAt) } } : {}),
+          ...edited(p.editedAt),
+        }),
       });
       return { version: String(((await res.json()) as RawFile).version) };
     },

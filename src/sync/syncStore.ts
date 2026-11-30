@@ -58,10 +58,6 @@ export interface FolderLink {
    *  sync — what tells "renamed / moved here" from "renamed / moved in Drive". */
   syncedName: string;
   syncedParent: string | null;
-  /** The Drive folder was deleted (trashed) while this device still held
-   *  something in it: the folder stays here until it's empty, and is created
-   *  in Drive afresh only if something in it is uploaded again. */
-  gone?: true;
 }
 
 let dbPromise: Promise<IDBDatabase> | null = null;

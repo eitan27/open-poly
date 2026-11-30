@@ -16,6 +16,7 @@ import {
 } from "./brokerClient";
 import { createDriveApi } from "./driveApi";
 import { connectNotice, RECENT_ON_CONNECT } from "./connectNotice";
+import { rescueNotice } from "./rescueNotice";
 import { SyncEngine, type OnboardingChoice, type Resolution, type SyncSnapshot } from "./engine";
 
 const EDIT_DELAY = 4000;
@@ -307,6 +308,15 @@ export function useDriveSync(p: UseDriveSyncParams): DriveSync {
     },
     [refreshConfig],
   );
+
+  // A folder deleted in Drive took things off this device's list of folders:
+  // say where whatever only this device had went. A warning, so it waits on
+  // the Drive button until dismissed (it never interrupts modelling).
+  const rescues = snapshot?.folderRescues;
+  useEffect(() => {
+    const n = rescues && rescueNotice(rescues);
+    if (n) setNotice(n);
+  }, [rescues]);
 
   // A dead grant shows up as status "reauth": the session cookie is useless,
   // so re-read config (it reports not-connected) to put the Connect UI back.
