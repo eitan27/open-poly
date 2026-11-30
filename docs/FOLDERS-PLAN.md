@@ -85,8 +85,10 @@ syncedName, syncedParent }`, and `syncedFolderId` on each document's
   (by last edit), at every level; a ▸/▾ disclosure per folder, children
   indented. A tree (not breadcrumbs) because dragging between levels needs
   both ends visible.
-- **Create:** "New folder" in the dialog header (top level) and on each folder
-  row (subfolder). The new row appears in rename mode.
+- **Create:** the dialog header's "＋ New ▾" (the topbar's New, exactly: the
+  main half makes a part; ▾ → Part / Assembly / — / Folder, a top-level
+  folder) and "New folder" on each folder row (a subfolder). The new row
+  appears in rename mode.
 - **Move:** drag a document or folder onto a folder row; drop it on the "Top
   level" strip (shown while dragging) to take it out of every folder. Each row
   also has **Move to…**, a folder picker that works by touch and keyboard

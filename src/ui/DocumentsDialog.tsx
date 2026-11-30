@@ -227,8 +227,6 @@ export function DocumentsDialog({
     const here = new Set(metas?.map((m) => m.id));
     return drive.cloudOnly.filter((r) => !r.docId || !here.has(r.docId));
   }, [drive, tab, metas]);
-  // The header's New makes what the tab shows.
-  const newKind: "part" | "assembly" = tab === "assemblies" ? "assembly" : "part";
   const [newMenuOpen, setNewMenuOpen] = useState(false);
   const newMenuRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -865,21 +863,21 @@ export function DocumentsDialog({
     >
       <div className="docs-header">
         <h2>Documents</h2>
-        {/* Like the topbar's New: the main half makes what the tab shows (a
-            part on All), ▾ picks the kind. */}
+        {/* The topbar's New, exactly: the main half makes a part; ▾ picks
+            Part or Assembly — and here, a folder too. */}
         <div className="split-btn docs-new" ref={newMenuRef}>
           <button
             className="text-btn"
             disabled={busy}
-            title={`Create and open a new empty ${newKind}`}
-            onClick={() => onNew(newKind)}
+            title="Create and open a new empty part document"
+            onClick={() => onNew("part")}
           >
-            ＋ New {newKind}
+            ＋ New
           </button>
           <button
             className="text-btn split-btn-caret"
             disabled={busy}
-            title="Create a new part or assembly"
+            title="Create a part, an assembly or a folder"
             aria-label="Choose what to create"
             aria-expanded={newMenuOpen}
             onClick={() => setNewMenuOpen((o) => !o)}
@@ -898,17 +896,20 @@ export function DocumentsDialog({
               >
                 Assembly
               </button>
+              <div className="mt-menu-rule" role="separator" />
+              <button
+                type="button"
+                title="A folder at the top level (to make one inside another, use that folder's New folder)"
+                onClick={() => {
+                  setNewMenuOpen(false);
+                  newFolder(null);
+                }}
+              >
+                Folder
+              </button>
             </div>
           )}
         </div>
-        <button
-          className="text-btn"
-          disabled={busy}
-          title="Make a folder at the top level"
-          onClick={() => newFolder(null)}
-        >
-          New folder
-        </button>
         <button
           className="text-btn"
           disabled={busy}

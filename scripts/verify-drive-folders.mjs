@@ -135,7 +135,8 @@ await row(desktop.page, "Bracket").locator(".text-btn", { hasText: "Move to…" 
 await desktop.page.locator(".docs-move-option", { hasText: "Top level" }).click();
 await desktop.page.waitForTimeout(300);
 check("desktop: Bracket at the top level", (await indent(row(desktop.page, "Bracket"))) === 0);
-await desktop.page.locator(".docs-header .text-btn", { hasText: "New folder" }).click();
+await desktop.page.locator(".docs-header .docs-new .split-btn-caret").click();
+await desktop.page.locator(".docs-header .docs-new .mt-menu button", { hasText: "Folder" }).click();
 await desktop.page.locator(".docs-dialog .docs-name-input").fill("Archive");
 await desktop.page.locator(".docs-dialog .docs-name-input").press("Enter");
 await folderRow(desktop.page, "Archive").waitFor();

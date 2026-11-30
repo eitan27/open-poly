@@ -48,7 +48,8 @@ const indent = async (locator) => locator.evaluate((el) => parseFloat(el.parentE
 await openDialog();
 
 // 1. New folder at the top level opens straight into rename.
-await page.locator(".docs-header .text-btn", { hasText: "New folder" }).click();
+await page.locator(".docs-header .docs-new .split-btn-caret").click();
+await page.locator(".docs-header .docs-new .mt-menu button", { hasText: "Folder" }).click();
 const input = page.locator(".docs-dialog .docs-name-input");
 await input.waitFor();
 check("a new folder starts in rename mode", (await input.inputValue()) === "New folder");
@@ -181,7 +182,8 @@ await page.waitForTimeout(500);
 check("Hinge keeps its thumbnail", !hadThumb || (await hingeThumb()) === 1, `had: ${hadThumb}`);
 
 // 9. An empty folder deletes at once.
-await page.locator(".docs-header .text-btn", { hasText: "New folder" }).click();
+await page.locator(".docs-header .docs-new .split-btn-caret").click();
+await page.locator(".docs-header .docs-new .mt-menu button", { hasText: "Folder" }).click();
 await input.waitFor();
 await input.fill("Scratch");
 await input.press("Enter");
@@ -297,7 +299,14 @@ check(
     (await empty.locator("button", { hasText: "New part" }).count()) === 0,
 );
 const headerNew = page.locator(".docs-header .docs-new > .text-btn").first();
-check("the header's New follows the tab", ((await headerNew.textContent()) ?? "").includes("New assembly"));
+check(
+  "the header's New reads just ＋ New, as in the topbar",
+  ((await headerNew.textContent()) ?? "").trim() === "＋ New",
+);
+await page.locator(".docs-header .docs-new .split-btn-caret").click();
+const menu = await page.locator(".docs-header .docs-new .mt-menu button").allTextContents();
+check("its menu: Part, Assembly, then Folder", menu.join("|") === "Part|Assembly|Folder", menu.join("|"));
+await page.locator(".docs-header .docs-new .split-btn-caret").click();
 await shot("empty-assemblies");
 const kinds = async () =>
   (await page.evaluate(() => window.__openpoly.read({ read: "documents" }))).map((d) => d.kind ?? "part");
