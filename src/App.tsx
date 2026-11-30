@@ -8003,6 +8003,7 @@ export default function App() {
                     onOpenCloud: async (fileId) => openDocument(await drive.engine!.download(fileId)),
                     onTrashCloud: (fileId) => drive.engine!.trashRemote(fileId),
                     onDeleteEverywhere: (id) => drive.engine!.deleteEverywhere(id),
+                    onRemoveFromDevice: (ids) => drive.engine!.removeFromDevice(ids),
                     onUpload: (id) => drive.engine!.upload(id),
                     onReview: () => {
                       setDocsDialogOpen(false);

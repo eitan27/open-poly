@@ -50,6 +50,19 @@ export type DocSyncState =
   | "nameCollision"
   | "remoteGone";
 
+/** A document `removeFromDevice` left in place, and why. */
+export interface KeptOnDevice {
+  id: string;
+  name: string;
+  why: "notInDrive" | "changed" | "needsDecision";
+}
+
+function keptWhy(state: DocSyncState | undefined): KeptOnDevice["why"] {
+  if (state === "conflict" || state === "nameCollision" || state === "remoteGone") return "needsDecision";
+  if (state === "synced" || state === "pending") return "changed";
+  return "notInDrive"; // unsynced, blank, localOnly, or not listed
+}
+
 export type SyncIssue =
   | {
       kind: "conflict";
@@ -956,6 +969,45 @@ export class SyncEngine {
       await this.host.deleteDocument(docId);
       this.touchedLocal();
       await this.pass();
+    });
+  }
+
+  /** Take documents off this device and leave them in Drive, where they show
+   *  as Drive-only, ready to open again. Syncs first, then removes ONLY copies
+   *  Drive holds exactly (no edits or rename since); everything else stays,
+   *  listed in `kept` with why: removing it would lose what Drive doesn't have. */
+  removeFromDevice(docIds: string[]): Promise<{ removed: string[]; kept: KeptOnDevice[] }> {
+    return this.run(async () => {
+      await this.pass();
+      const states = this.snapshot.docStates;
+      const metas = new Map((await listMeta()).map((m) => [m.id, m]));
+      const links = new Map((await listSyncLinks()).filter((l) => l.account === this.account).map((l) => [l.docId, l]));
+      const removed: string[] = [];
+      const kept: KeptOnDevice[] = [];
+      for (const id of docIds) {
+        const meta = metas.get(id);
+        if (!meta) continue;
+        const link = links.get(id);
+        const state = states[id];
+        // Checked again here, not only by the pass: an edit or rename that
+        // landed since (autosave) must keep the copy.
+        const exact =
+          state === "synced" &&
+          !!link?.fileId &&
+          meta.updatedAt === link.syncedUpdatedAt &&
+          meta.name === link.syncedName;
+        if (exact) {
+          await this.host.deleteDocument(id);
+          removed.push(id);
+        } else {
+          kept.push({ id, name: meta.name, why: keptWhy(state) });
+        }
+      }
+      if (removed.length) {
+        this.touchedLocal();
+        await this.pass(); // their Drive files become Drive-only rows
+      }
+      return { removed, kept };
     });
   }
 

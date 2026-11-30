@@ -30,7 +30,8 @@ import {
 import { createFolder, deleteFolderKeepContents, moveDocument, moveFolder, renameFolder } from "../storage/folderOps";
 import { timeAgo } from "../storage/docNames";
 import { CorruptDocError } from "../storage/docErrors";
-import type { DocSyncState } from "../sync/engine";
+import type { DocSyncState, KeptOnDevice } from "../sync/engine";
+import { keptMessage } from "../sync/keptNotice";
 import type { RemoteDoc } from "../sync/driveApi";
 import { Modal } from "./Modal";
 
@@ -50,6 +51,9 @@ export interface DocsDriveProps {
   onTrashCloud: (fileId: string) => Promise<void>;
   /** Delete here AND move the Drive file to Drive's trash. */
   onDeleteEverywhere: (id: string) => Promise<void>;
+  /** Delete the copies here, leaving them in Drive — but only copies Drive
+   *  holds exactly; the rest are kept and returned with why. */
+  onRemoveFromDevice: (ids: string[]) => Promise<{ kept: KeptOnDevice[] }>;
   onUpload: (id: string) => Promise<void>;
   /** Open the Drive dialog, where issues are resolved. */
   onReview: () => void;
@@ -182,6 +186,8 @@ export function DocumentsDialog({
   const [actionError, setActionError] = useState<
     { kind: "corrupted"; name: string } | { kind: "plain"; message: string } | null
   >(null);
+  // What "Remove from this device" left in place, and why.
+  const [keptNote, setKeptNote] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [tab, setTabState] = useState<DocsTab>(readTab);
   const setTab = (next: DocsTab) => {
@@ -299,6 +305,7 @@ export function DocumentsDialog({
     setMoving(null);
     setActionError(null);
     setImportError(null);
+    setKeptNote(null);
     try {
       await action();
       if (closeAfter) onClose();
@@ -355,6 +362,14 @@ export function DocumentsDialog({
   const contentsOf = (folderId: string) => folderContents(folders, metas ?? [], folderId);
   /** In Drive (so deleting it here also moves it to Drive's trash)? */
   const inDrive = (docId: string) => !!drive && IN_DRIVE.has(drive.states[docId]);
+
+  /** Take documents off this device, leaving them in Drive (Drive-only rows,
+   *  in the same folders). Whatever Drive doesn't hold exactly stays, and
+   *  the note above the list says which and why. */
+  const removeFromDevice = async (ids: string[]) => {
+    const { kept } = await drive!.onRemoveFromDevice(ids);
+    setKeptNote(keptMessage(kept));
+  };
 
   /** Delete a folder, every folder inside it and every document in them. A
    *  document in Drive goes to Drive's trash too — the confirm said so. */
@@ -576,6 +591,16 @@ export function DocumentsDialog({
                 >
                   Delete folder, keep documents
                 </button>
+                {trashed > 0 && (
+                  <button
+                    className="text-btn"
+                    disabled={busy}
+                    title="Delete the copies on this device. The folder and its documents stay in Google Drive and can be opened again. Anything Google Drive doesn't have stays here."
+                    onClick={() => void run(() => removeFromDevice(contents.docIds))}
+                  >
+                    Remove from this device
+                  </button>
+                )}
                 <button
                   className="text-btn docs-delete-confirm"
                   disabled={busy}
@@ -763,7 +788,7 @@ export function DocumentsDialog({
                   className="text-btn"
                   disabled={busy}
                   title="Delete the copy on this device. It stays in Google Drive and can be opened again."
-                  onClick={() => void run(() => onDelete(m.id))}
+                  onClick={() => void run(() => removeFromDevice([m.id]))}
                 >
                   Remove from this device
                 </button>
@@ -888,6 +913,7 @@ export function DocumentsDialog({
         </button>
       </div>
       {importError && <p className="docs-error">{importError}</p>}
+      {keptNote && <p className="docs-attention">{keptNote}</p>}
       {actionError && (
         <p className="docs-error">
           {actionError.kind === "corrupted" ? (

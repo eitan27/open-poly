@@ -1411,6 +1411,44 @@ describe("folders", () => {
     });
   });
 
+  it("Remove from this device keeps Drive's copies, in their folder, and only removes what Drive holds", async () => {
+    const a = device("a@example.com", undefined, true);
+    const b = device("a@example.com", undefined, true);
+    let f = "";
+    await on(a, async () => {
+      f = (await createFolder("Brackets", null)).id;
+      await putDoc(rec("d1", "Part", withVar("1")), { folderId: f });
+      await putDoc(rec("d2", "Lid", withVar("1")), { folderId: f });
+      await putDoc(rec("d3", "Draft", withVar("1")), { folderId: f });
+      await a.engine.keepLocalOnly("d3");
+      await a.engine.sync();
+    });
+    await on(b, async () => {
+      await b.engine.sync();
+      await b.engine.download(b.engine.snapshot.cloudOnly.find((r) => r.name === "Lid")!.fileId);
+      await edit("d2", "B");
+      await b.engine.sync();
+    });
+    await on(a, async () => {
+      await edit("d2", "A"); // edited in two places: Lid needs a decision first
+      await edit("d1", "2"); // edited here only: the removal syncs it first
+      const { removed, kept } = await a.engine.removeFromDevice(["d1", "d2", "d3"]);
+      expect(removed).toEqual(["d1"]);
+      expect(kept).toEqual([
+        { id: "d2", name: "Lid", why: "needsDecision" },
+        { id: "d3", name: "Draft", why: "notInDrive" },
+      ]);
+      expect((await listMeta()).map((m) => m.name).sort()).toEqual(["Draft", "Lid"]);
+      expect(driveVar("Part")).toBe("2"); // the edit made it to Drive before the copy went
+      // Part is a Drive-only row again, still in Brackets, and comes back there.
+      const part = a.engine.snapshot.cloudOnly.find((r) => r.name === "Part")!;
+      expect(drivePath("Part")).toEqual(["Brackets"]);
+      const id = await a.engine.download(part.fileId);
+      expect((await metaOf(id))?.folderId).toBe(f);
+      expect(await localVar(id)).toBe("2");
+    });
+  });
+
   it("a name clash only counts between documents in the same folder", async () => {
     const a = device();
     let f = "";
