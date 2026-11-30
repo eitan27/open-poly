@@ -44,8 +44,8 @@ const check = (label, ok, detail = "") => {
 // the app entirely — this simulates a bug or storage-layer bit-rot writing bad
 // `doc.features`, not something reachable through normal UI actions).
 await page.locator(".doc-title").click();
-await page.locator(".doc-title-input").fill("VictimDoc");
-await page.locator(".doc-title-input").press("Enter");
+await page.locator(".doc-title").fill("VictimDoc");
+await page.locator(".doc-title").press("Enter");
 await page.waitForTimeout(800); // let the autosave land before we corrupt it
 const victimId = await page.evaluate(() => localStorage.getItem("openpoly.activeDocId"));
 
