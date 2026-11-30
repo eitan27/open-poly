@@ -61,14 +61,37 @@ check("the folder is listed", (await folderRow("Brackets").count()) === 1);
 await row("Bracket").locator(".text-btn", { hasText: "Move to…" }).click();
 await page.locator(".docs-move-option", { hasText: "Brackets" }).click();
 await page.waitForTimeout(300);
-check("the folder now holds one item", /1 item/.test(await folderRow("Brackets").locator(".docs-sub").textContent()));
-const expandedAfterMove = await folderRow("Brackets").locator(".docs-disclosure").getAttribute("aria-expanded");
+check(
+  "the folder icon counts one item",
+  (await folderRow("Brackets").locator(".folder-glyph text").textContent()) === "1",
+);
+check("…with no second line repeating it", (await folderRow("Brackets").locator(".docs-sub").count()) === 0);
+const expandedAfterMove = await folderRow("Brackets").locator(".docs-folder-icon").getAttribute("aria-expanded");
 check("moving into a folder opens it", expandedAfterMove === "true");
 check("Bracket is indented under it", (await indent(row("Bracket"))) === 16);
-await folderRow("Brackets").locator(".docs-disclosure").click();
+await folderRow("Brackets").locator(".docs-folder-icon").click();
 check("collapsing hides what's inside", (await row("Bracket").count()) === 0);
-await folderRow("Brackets").locator(".docs-disclosure").click();
+await folderRow("Brackets").locator(".docs-folder-icon").click();
 check("expanding shows it again", (await row("Bracket").count()) === 1);
+// A click on the row's empty middle toggles too; a click on the name renames.
+const fr = folderRow("Brackets");
+const frBox = await fr.boundingBox();
+const nameBox = await fr.locator(".docs-name").boundingBox();
+check("the name is only as wide as the name", nameBox.width < frBox.width / 3, `${nameBox.width} of ${frBox.width}`);
+await fr.click({ position: { x: nameBox.x - frBox.x + nameBox.width + 40, y: frBox.height / 2 } });
+check("clicking the row collapses it", (await row("Bracket").count()) === 0);
+await fr.click({ position: { x: nameBox.x - frBox.x + nameBox.width + 40, y: frBox.height / 2 } });
+check("…and expands it", (await row("Bracket").count()) === 1);
+await fr.locator(".docs-name").click();
+const ib = await page.locator(".docs-dialog .docs-name-input").boundingBox();
+check("the rename box is about the name's width", ib.width < frBox.width / 3, `${ib.width}`);
+await page.keyboard.press("Escape");
+check(
+  "Escape cancels the rename and keeps the dialog open",
+  (await page.locator(".docs-dialog").count()) === 1 &&
+    (await page.locator(".docs-dialog .docs-name-input").count()) === 0,
+);
+await openDialog();
 
 // 3. A subfolder, then drag Hinge into it.
 await folderRow("Brackets").locator(".text-btn", { hasText: "New folder" }).click();
@@ -97,7 +120,7 @@ await page.waitForTimeout(300);
 check("dragging a folder into its own child does nothing", (await indent(folderRow("V2"))) === 16);
 
 // 5. Search: case-insensitive, across folders, with the path; Show reveals.
-await folderRow("Brackets").locator(".docs-disclosure").click(); // collapse
+await folderRow("Brackets").locator(".docs-folder-icon").click(); // collapse
 await page.locator(".docs-search").fill("HINGE");
 await page.waitForTimeout(200);
 const results = page.locator(".docs-dialog .docs-row");
@@ -146,12 +169,16 @@ check(
   (await folderRow("V2").locator(".docs-delete-confirm").textContent()).includes("1 document"),
 );
 await shot("delete-confirm");
+const hingeThumb = () => row("Hinge").locator("img.docs-thumb").count();
+const hadThumb = (await hingeThumb()) === 1;
 await keep.click();
 await folderRow("V2")
   .waitFor({ state: "detached", timeout: 5000 })
   .catch(() => {});
 check("V2 is gone", (await folderRow("V2").count()) === 0);
 check("Hinge moved up into Brackets", (await indent(row("Hinge"))) === 16);
+await page.waitForTimeout(500);
+check("Hinge keeps its thumbnail", !hadThumb || (await hingeThumb()) === 1, `had: ${hadThumb}`);
 
 // 9. An empty folder deletes at once.
 await page.locator(".docs-header .text-btn", { hasText: "New folder" }).click();

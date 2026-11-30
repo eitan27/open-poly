@@ -23,6 +23,9 @@ export function Modal({ onClose, ariaLabel, className, children, escapeCapture, 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== "Escape") return;
+      // A field inside that takes Escape itself (a rename box: Escape
+      // cancels the rename) keeps the dialog open; it stops the event there.
+      if (e.target instanceof Element && e.target.closest("[data-own-escape]")) return;
       if (escapeCapture) e.stopPropagation();
       onClose();
     };

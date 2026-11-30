@@ -83,7 +83,7 @@ const folderRow = (page, name) =>
   });
 const indent = (loc) => loc.first().evaluate((el) => parseFloat(el.parentElement.style.marginLeft || "0"));
 const expand = async (page, name) => {
-  const btn = folderRow(page, name).locator(".docs-disclosure");
+  const btn = folderRow(page, name).locator(".docs-folder-icon");
   if ((await btn.getAttribute("aria-expanded")) !== "true") await btn.click();
 };
 
@@ -146,7 +146,10 @@ check("laptop synced", await syncNow(laptop));
 await openDocs(laptop.page);
 check("laptop: Archive arrived", (await folderRow(laptop.page, "Archive").count()) === 1);
 check("laptop: Bracket moved to the top level", (await indent(row(laptop.page, "Bracket"))) === 0);
-check("laptop: Brackets is empty now", /Empty/.test(await folderRow(laptop.page, "Brackets").textContent()));
+check(
+  "laptop: Brackets is empty now",
+  (await folderRow(laptop.page, "Brackets").locator(".folder-glyph text").count()) === 0,
+);
 
 // --- laptop deletes the emptied folder; desktop follows --------------------------
 await folderRow(laptop.page, "Brackets").locator(".text-btn", { hasText: "Delete" }).click();

@@ -61,19 +61,13 @@
   border-color: var(--accent-border);
 }
 
-/* A folder row: disclosure, then the folder icon in the thumbnail slot. */
-.docs-disclosure {
-  background: none;
-  border: none;
-  color: var(--text-6);
-  font-size: 11px;
-  width: 14px;
-  padding: 0;
-  margin-right: -6px;
+/* A folder row: the folder icon fills the thumbnail slot (open or closed
+   shows whether it's expanded); a click on the row toggles it. */
+.docs-row.docs-folder,
+.docs-row.docs-folder[draggable="true"] {
   cursor: pointer;
-  flex: 0 0 auto;
 }
-.docs-folder-icon {
+.docs-row .docs-folder-icon {
   display: flex;
   align-items: center;
   justify-content: center;
@@ -82,6 +76,9 @@
   cursor: pointer;
   color: var(--text-5);
   background: transparent;
+}
+.docs-row .docs-folder-icon:hover {
+  color: var(--text-3);
 }
 .docs-folder .docs-name {
   font-weight: 600;
@@ -163,4 +160,17 @@
 }
 .docs-move-here {
   font-size: 11px;
+}
+
+/* The name (and its rename box) is only as wide as the name, so the rest of
+   the row stays free to click and drag. */
+.docs-dialog .docs-name {
+  align-self: flex-start;
+  padding-right: 8px;
+}
+.docs-dialog .docs-name-input {
+  align-self: flex-start;
+  field-sizing: content;
+  min-width: 4ch;
+  max-width: 100%;
 }

@@ -442,8 +442,11 @@ export function DocumentsDialog({
     renaming?.kind === kind && renaming.id === id ? (
       <input
         className="docs-name-input"
+        data-own-escape
         autoFocus
         value={renaming.draft}
+        // As wide as the name (CSS field-sizing where supported; this else).
+        size={Math.max(renaming.draft.length, 4) + 1}
         onChange={(e) => setRenaming({ kind, id, draft: e.target.value })}
         onFocus={(e) => e.target.select()}
         onBlur={commitRename}
@@ -483,23 +486,26 @@ export function DocumentsDialog({
     const isSearchResult = opts.path !== undefined;
     return (
       <li key={"f:" + f.id} data-row-id={f.id} style={{ marginLeft: depth * INDENT }}>
-        <div className={rowClass("docs-row docs-folder", f.id, item)} {...dragProps(item)} {...dropProps(f.id, f.id)}>
-          {!isSearchResult && (
-            <button
-              className="docs-disclosure"
-              aria-label={opts.expanded ? `Collapse ${f.name}` : `Expand ${f.name}`}
-              aria-expanded={opts.expanded}
-              onClick={() => toggle(f.id)}
-            >
-              {opts.expanded ? "▾" : "▸"}
-            </button>
-          )}
+        <div
+          className={rowClass("docs-row docs-folder", f.id, item)}
+          {...dragProps(item)}
+          {...dropProps(f.id, f.id)}
+          // A click anywhere but a control opens or closes the folder (in
+          // search results: shows it in the tree). A drag never clicks.
+          onClick={(e) => {
+            if ((e.target as HTMLElement).closest("button, input, a")) return;
+            if (isSearchResult) reveal(item);
+            else toggle(f.id);
+          }}
+        >
           <button
             className="docs-thumb docs-folder-icon"
             title={isSearchResult ? "Show in the list" : opts.expanded ? "Collapse" : "Expand"}
+            aria-label={isSearchResult ? `Show ${f.name}` : opts.expanded ? `Collapse ${f.name}` : `Expand ${f.name}`}
+            aria-expanded={isSearchResult ? undefined : !!opts.expanded}
             onClick={() => (isSearchResult ? reveal(item) : toggle(f.id))}
           >
-            <FolderGlyph size={30} count={opts.childCount} />
+            <FolderGlyph size={50} count={opts.childCount} open={!!opts.expanded} />
           </button>
           <div className="docs-row-main">
             {nameEditor("folder", f.id) ?? (
@@ -511,20 +517,18 @@ export function DocumentsDialog({
                 <span className="docs-name-text">{f.name}</span>
               </button>
             )}
-            <span className="docs-sub">
-              <span>{opts.childCount === 0 ? "Empty" : plural(opts.childCount, "item")}</span>
-              {isSearchResult && opts.path!.length > 0 && (
-                <>
-                  {" · "}
-                  <span>in {opts.path!.join(" › ")}</span>
-                </>
-              )}
-              {usedIn.length > 0 && (
-                <span className="docs-used">
-                  {" · "}⚠ Parts in it are used in {usedIn.join(", ")}
-                </span>
-              )}
-            </span>
+            {/* The icon carries the count; only where it is (in search) and
+                a delete warning need a second line. */}
+            {((isSearchResult && opts.path!.length > 0) || usedIn.length > 0) && (
+              <span className="docs-sub">
+                {isSearchResult && opts.path!.length > 0 && <span>in {opts.path!.join(" › ")}</span>}
+                {usedIn.length > 0 && (
+                  <span className="docs-used">
+                    {isSearchResult && opts.path!.length > 0 && " · "}⚠ Parts in it are used in {usedIn.join(", ")}
+                  </span>
+                )}
+              </span>
+            )}
           </div>
           <div className="docs-row-actions">
             {confirming && contents ? (
@@ -616,10 +620,9 @@ export function DocumentsDialog({
           {...(path === undefined ? dropProps(folder, "doc:" + m.id) : {})}
         >
           {m.thumb || !drive?.driveThumbs[m.id] ? (
-            <Thumb thumb={m.thumb} />
+            <Thumb thumb={m.thumb} onStale={reload} />
           ) : (
-            // Keyed by the link: a refreshed one gets a fresh try.
-            <CloudThumb key={drive.driveThumbs[m.id]} url={drive.driveThumbs[m.id]} glyph="" />
+            <CloudThumb url={drive.driveThumbs[m.id]} glyph="" />
           )}
           <div className="docs-row-main">
             {nameEditor("doc", m.id) ?? (
@@ -767,7 +770,7 @@ export function DocumentsDialog({
     drive && (
       <li key={"c:" + r.fileId} data-row-id={r.fileId} style={{ marginLeft: depth * INDENT }}>
         <div className="docs-row cloud-only">
-          <CloudThumb key={r.thumbnailUrl} url={r.thumbnailUrl} />
+          <CloudThumb url={r.thumbnailUrl} />
           <div className="docs-row-main">
             <span className="docs-name docs-name--static">
               <span className="docs-name-text">{r.name}</span>
@@ -968,33 +971,71 @@ function describeContents(docs: number, subfolders: number): string {
 
 /** A folder outline (inline SVG, so it follows the theme's text colour), with
  *  how many items it holds written on it when `count` is given. */
-export function FolderGlyph({ size, count }: { size: number; count?: number }) {
+export function FolderGlyph({ size, count, open = false }: { size: number; count?: number; open?: boolean }) {
+  const label = count !== undefined && count > 0 ? (count > 99 ? "99+" : String(count)) : null;
+  const line = { stroke: "currentColor", strokeWidth: 1.5, strokeLinejoin: "round" as const };
   return (
     <svg className="folder-glyph" width={size} height={size * 0.8} viewBox="0 0 30 24" aria-hidden="true">
-      <path
-        d="M2 4.5A2.5 2.5 0 0 1 4.5 2h6.2l2.6 3h12.2A2.5 2.5 0 0 1 28 7.5v12A2.5 2.5 0 0 1 25.5 22h-21A2.5 2.5 0 0 1 2 19.5z"
-        fill="currentColor"
-        fillOpacity="0.14"
-        stroke="currentColor"
-        strokeWidth="1.5"
-        strokeLinejoin="round"
-      />
-      {count !== undefined && count > 0 && (
-        <text x="15" y="17.5" textAnchor="middle" fontSize="9" fontWeight="600" fill="currentColor">
-          {count > 99 ? "99+" : count}
+      {open ? (
+        <>
+          {/* Back panel, then the front flap tipped forward. */}
+          <path
+            d="M3 19.5V4.5A2.5 2.5 0 0 1 5.5 2h5.2l2.6 3h9.2A2.5 2.5 0 0 1 25 7.5V10"
+            fill="currentColor"
+            fillOpacity="0.08"
+            {...line}
+          />
+          <path
+            d="M3.2 20.6L7 11.6A2 2 0 0 1 8.8 10.3h18.4a1.3 1.3 0 0 1 1.2 1.8l-3.8 8.6A2 2 0 0 1 22.8 22H4.4a1.3 1.3 0 0 1-1.2-1.4z"
+            fill="currentColor"
+            fillOpacity="0.14"
+            {...line}
+          />
+        </>
+      ) : (
+        <path
+          d="M2 4.5A2.5 2.5 0 0 1 4.5 2h6.2l2.6 3h12.2A2.5 2.5 0 0 1 28 7.5v12A2.5 2.5 0 0 1 25.5 22h-21A2.5 2.5 0 0 1 2 19.5z"
+          fill="currentColor"
+          fillOpacity="0.14"
+          {...line}
+        />
+      )}
+      {label && (
+        <text
+          x={open ? 16 : 15}
+          y={open ? 18.6 : 17.5}
+          textAnchor="middle"
+          fontSize="8"
+          fontWeight="600"
+          fill="currentColor"
+        >
+          {label}
         </text>
       )}
     </svg>
   );
 }
 
-/** A Drive-only document's preview, from Drive's thumbnail link. Those links
- *  are short-lived and Google may refuse one, so any failure falls back to the
- *  cloud placeholder rather than a broken image. */
+/** A document's preview from Drive's thumbnail link. Those links are
+ *  short-lived, every sync pass hands out fresh ones, and Google may refuse
+ *  one (it rate-limits them): a new link is tried off-screen and swapped in
+ *  only once it loads, so a refused refresh keeps the picture already shown.
+ *  With nothing to show, the cloud placeholder rather than a broken image. */
 function CloudThumb({ url, glyph = "☁" }: { url?: string; glyph?: string }) {
-  const [failed, setFailed] = useState(false);
-  if (!url || failed) return <div className="docs-thumb placeholder">{glyph}</div>;
-  return <img className="docs-thumb" src={url} alt="" referrerPolicy="no-referrer" onError={() => setFailed(true)} />;
+  const [shown, setShown] = useState<string | null>(null);
+  useEffect(() => {
+    if (!url) return;
+    let live = true;
+    const img = new Image();
+    img.referrerPolicy = "no-referrer";
+    img.onload = () => live && setShown(url);
+    img.src = url;
+    return () => {
+      live = false;
+    };
+  }, [url]);
+  if (!shown) return <div className="docs-thumb placeholder">{glyph}</div>;
+  return <img className="docs-thumb" src={shown} alt="" referrerPolicy="no-referrer" />;
 }
 
 /** Thumbnail Blob → data: URL. Not an object URL: the list re-reads its rows
@@ -1003,8 +1044,9 @@ function CloudThumb({ url, glyph = "☁" }: { url?: string; glyph?: string }) {
  *  still showed it flashed a broken image. A data URL can't be revoked, and
  *  the old picture stays up until the new one is read (a few KB). A document
  *  that has not been captured yet has no blob: the empty placeholder. */
-export function Thumb({ thumb }: { thumb?: Blob }) {
+export function Thumb({ thumb, onStale }: { thumb?: Blob; onStale?: () => void }) {
   const [url, setUrl] = useState<string | null>(null);
+  const retried = useRef(false); // once: a picture that stays unreadable isn't worth a loop
   useEffect(() => {
     if (!thumb) {
       setUrl(null);
@@ -1015,10 +1057,18 @@ export function Thumb({ thumb }: { thumb?: Blob }) {
     reader.onload = () => {
       if (live && typeof reader.result === "string") setUrl(reader.result);
     };
+    // A Blob read from IndexedDB can stop being readable once its record is
+    // rewritten (a move, a sync): keep whatever is shown and re-read the list,
+    // which hands out a fresh Blob.
+    reader.onerror = () => {
+      if (!live || retried.current) return;
+      retried.current = true;
+      onStale?.();
+    };
     reader.readAsDataURL(thumb);
     return () => {
       live = false;
     };
-  }, [thumb]);
+  }, [thumb, onStale]);
   return url ? <img className="docs-thumb" src={url} alt="" /> : <div className="docs-thumb placeholder" />;
 }
