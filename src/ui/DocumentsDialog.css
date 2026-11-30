@@ -45,6 +45,20 @@
   margin-bottom: 0;
   flex: 0 0 250px;
 }
+.docs-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 4px 0 8px;
+}
+.docs-empty .hint {
+  margin: 0;
+}
+.docs-empty-actions {
+  display: flex;
+  gap: 6px;
+}
 .docs-search {
   flex: 1;
   min-width: 0;

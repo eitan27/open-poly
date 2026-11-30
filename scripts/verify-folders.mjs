@@ -279,6 +279,47 @@ check(
   (await folderRow("Inner").getAttribute("class")).includes("revealed") && (await row("Gear plate").count()) === 1,
 );
 
+// 13. New in the header makes what the tab shows (▾ picks the kind); a tab
+//     with nothing of its kind says so — folders or not — with a button.
+await page.keyboard.press("Escape");
+await page.locator(".docs-btn").click();
+await page.getByRole("tab", { name: "Assemblies" }).click();
+const empty = page.locator(".docs-dialog .docs-empty");
+await empty.waitFor({ timeout: 5000 }).catch(() => {});
+check(
+  "an empty Assemblies tab explains itself, even with folders listed",
+  /No assemblies yet/.test((await empty.textContent().catch(() => "")) ?? "") &&
+    (await page.locator(".docs-dialog .docs-folder").count()) > 0,
+);
+check(
+  "…with an inline New assembly, and no New part",
+  (await empty.locator("button", { hasText: "New assembly" }).count()) === 1 &&
+    (await empty.locator("button", { hasText: "New part" }).count()) === 0,
+);
+const headerNew = page.locator(".docs-header .docs-new > .text-btn").first();
+check("the header's New follows the tab", ((await headerNew.textContent()) ?? "").includes("New assembly"));
+await shot("empty-assemblies");
+const kinds = async () =>
+  (await page.evaluate(() => window.__openpoly.read({ read: "documents" }))).map((d) => d.kind ?? "part");
+const parts = (ks) => ks.filter((k) => k === "part").length;
+const before = await kinds();
+await page.locator(".docs-header .docs-new .split-btn-caret").click();
+await page.locator(".docs-header .docs-new .mt-menu button", { hasText: "Part" }).click();
+await op.waitIdle();
+check("New ▾ → Part closes the list", (await page.locator(".docs-dialog").count()) === 0);
+const afterPart = await kinds();
+check("…and makes a part", parts(afterPart) === parts(before) + 1, afterPart.join(","));
+await page.locator(".docs-btn").click();
+await empty.waitFor();
+await empty.locator("button", { hasText: "New assembly" }).click();
+await op.waitIdle();
+const afterAsm = await kinds();
+check("the inline button makes an assembly", afterAsm.filter((k) => k === "assembly").length === 1, afterAsm.join(","));
+await page.locator(".docs-btn").click();
+await page.locator(".docs-dialog .docs-list").first().waitFor();
+check("with one, the Assemblies tab stops saying none", (await empty.count()) === 0);
+await page.keyboard.press("Escape");
+
 // The Drive config endpoint isn't served without `npm run dev:api`: its 502s
 // are environment noise.
 const real = errors.filter((e) => !/502|Bad Gateway/.test(e));

@@ -7759,7 +7759,7 @@ export default function App() {
                       void newDocument("part");
                     }}
                   >
-                    Parts
+                    Part
                   </button>
                   <button
                     type="button"
@@ -7975,6 +7975,11 @@ export default function App() {
           <DocumentsDialog
             activeId={activeId}
             focusFolder={docsFocusFolder}
+            onNew={(kind) => {
+              setDocsDialogOpen(false);
+              setDocsFocusFolder(null);
+              void newDocument(kind);
+            }}
             onClose={() => {
               setDocsDialogOpen(false);
               setDocsFocusFolder(null);

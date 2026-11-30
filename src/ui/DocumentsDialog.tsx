@@ -104,6 +104,8 @@ interface Props {
   focusFolder?: string | null;
   onClose: () => void;
   onOpen: (id: string) => Promise<void>;
+  /** Create and open a new, empty document of this kind (closes the list). */
+  onNew: (kind: "part" | "assembly") => void;
   onDuplicate: (id: string) => Promise<void>;
   onDelete: (id: string) => Promise<void>;
   onRename: (id: string, name: string) => Promise<void>;
@@ -120,6 +122,7 @@ export function DocumentsDialog({
   focusFolder,
   onClose,
   onOpen,
+  onNew,
   onDuplicate,
   onDelete,
   onRename,
@@ -224,6 +227,21 @@ export function DocumentsDialog({
     const here = new Set(metas?.map((m) => m.id));
     return drive.cloudOnly.filter((r) => !r.docId || !here.has(r.docId));
   }, [drive, tab, metas]);
+  // The header's New makes what the tab shows.
+  const newKind: "part" | "assembly" = tab === "assemblies" ? "assembly" : "part";
+  const [newMenuOpen, setNewMenuOpen] = useState(false);
+  const newMenuRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!newMenuOpen) return;
+    const onDown = (e: PointerEvent) => {
+      if (!newMenuRef.current?.contains(e.target as Node)) setNewMenuOpen(false);
+    };
+    window.addEventListener("pointerdown", onDown);
+    return () => window.removeEventListener("pointerdown", onDown);
+  }, [newMenuOpen]);
+  // Nothing of the tab's kind (folders may still be listed): say so, with a
+  // button to make one right there.
+  const noneOfKind = !!metas && !metas.some((m) => inTab(m, tab)) && cloudDocs.length === 0;
   const rows = useMemo(
     () => (metas ? buildTree(folders, metas, expanded, (m) => inTab(m, tab), cloudDocs) : null),
     [folders, metas, expanded, tab, cloudDocs],
@@ -847,6 +865,42 @@ export function DocumentsDialog({
     >
       <div className="docs-header">
         <h2>Documents</h2>
+        {/* Like the topbar's New: the main half makes what the tab shows (a
+            part on All), ▾ picks the kind. */}
+        <div className="split-btn docs-new" ref={newMenuRef}>
+          <button
+            className="text-btn"
+            disabled={busy}
+            title={`Create and open a new empty ${newKind}`}
+            onClick={() => onNew(newKind)}
+          >
+            ＋ New {newKind}
+          </button>
+          <button
+            className="text-btn split-btn-caret"
+            disabled={busy}
+            title="Create a new part or assembly"
+            aria-label="Choose what to create"
+            aria-expanded={newMenuOpen}
+            onClick={() => setNewMenuOpen((o) => !o)}
+          >
+            ▾
+          </button>
+          {newMenuOpen && (
+            <div className="mt-menu">
+              <button type="button" title="A document you model parts in" onClick={() => onNew("part")}>
+                Part
+              </button>
+              <button
+                type="button"
+                title="A document that places parts from other documents and joins them with mates"
+                onClick={() => onNew("assembly")}
+              >
+                Assembly
+              </button>
+            </div>
+          )}
+        </div>
         <button
           className="text-btn"
           disabled={busy}
@@ -945,34 +999,53 @@ export function DocumentsDialog({
             {results.cloud.map((r) => renderCloudRow(r, 0, folderPath(folders, r.folderId)))}
           </ul>
         )
-      ) : rows.length === 0 ? (
-        <p className="hint">
-          {tab === "assemblies"
-            ? "No assemblies yet. Make one with New ▾ → Assembly."
-            : tab === "parts"
-              ? "No part documents yet."
-              : "No documents yet."}
-        </p>
       ) : (
-        <ul className="docs-list">
-          {dragging && parentOf(dragging) !== null && (
-            <li>
-              <div
-                className={"docs-drop-top" + (dropTarget === "__top" ? " drop-target" : "")}
-                {...dropProps(null, "__top")}
-              >
-                Drop here to move to the top level
+        <>
+          {noneOfKind && (
+            <div className="docs-empty">
+              <p className="hint">
+                {tab === "assemblies"
+                  ? "No assemblies yet. An assembly places parts from your other documents and joins them with mates."
+                  : tab === "parts"
+                    ? "No parts yet. A part is where you sketch and model."
+                    : "No documents yet."}
+              </p>
+              <div className="docs-empty-actions">
+                {tab !== "assemblies" && (
+                  <button className="text-btn" disabled={busy} onClick={() => onNew("part")}>
+                    ＋ New part
+                  </button>
+                )}
+                {tab !== "parts" && (
+                  <button className="text-btn" disabled={busy} onClick={() => onNew("assembly")}>
+                    ＋ New assembly
+                  </button>
+                )}
               </div>
-            </li>
+            </div>
           )}
-          {rows.map((r) =>
-            r.kind === "folder"
-              ? renderFolderRow(r.folder, r.depth, { expanded: r.expanded, childCount: r.childCount })
-              : r.kind === "doc"
-                ? renderDocRow(r.meta, r.depth)
-                : renderCloudRow(r.remote, r.depth),
+          {rows.length > 0 && (
+            <ul className="docs-list">
+              {dragging && parentOf(dragging) !== null && (
+                <li>
+                  <div
+                    className={"docs-drop-top" + (dropTarget === "__top" ? " drop-target" : "")}
+                    {...dropProps(null, "__top")}
+                  >
+                    Drop here to move to the top level
+                  </div>
+                </li>
+              )}
+              {rows.map((r) =>
+                r.kind === "folder"
+                  ? renderFolderRow(r.folder, r.depth, { expanded: r.expanded, childCount: r.childCount })
+                  : r.kind === "doc"
+                    ? renderDocRow(r.meta, r.depth)
+                    : renderCloudRow(r.remote, r.depth),
+              )}
+            </ul>
           )}
-        </ul>
+        </>
       )}
     </Modal>
   );
