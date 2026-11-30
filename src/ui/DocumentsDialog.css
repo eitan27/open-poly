@@ -24,3 +24,167 @@
   padding: 14px 16px;
   box-shadow: 0 12px 40px var(--shadow-strong);
 }
+
+/* --- Folders (docs/FOLDERS-PLAN.md) --- */
+
+/* Wider than the Drive dialog that shares .docs-dialog: nested rows lose
+   their indent's width to the name, and the row actions can't shrink. */
+.docs-browser {
+  width: min(780px, calc(100vw - 48px));
+  max-height: 80vh;
+}
+
+/* Tabs on the left, search filling the rest. */
+.docs-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 10px;
+}
+.docs-toolbar .docs-tabs {
+  margin-bottom: 0;
+  flex: 0 0 250px;
+}
+.docs-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 4px 0 8px;
+}
+.docs-empty .hint {
+  margin: 0;
+}
+.docs-empty-actions {
+  display: flex;
+  gap: 6px;
+}
+.docs-search {
+  flex: 1;
+  min-width: 0;
+  font-size: 12px;
+  font-family: inherit;
+  color: var(--text-2);
+  background: var(--bg-raised);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 4px 8px;
+  outline: none;
+}
+.docs-search:focus {
+  border-color: var(--accent-border);
+}
+
+/* A folder row: the folder icon fills the thumbnail slot (open or closed
+   shows whether it's expanded); a click on the row toggles it. */
+.docs-row.docs-folder,
+.docs-row.docs-folder[draggable="true"] {
+  cursor: pointer;
+}
+.docs-row .docs-folder-icon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: none;
+  padding: 0;
+  cursor: pointer;
+  color: var(--text-5);
+  background: transparent;
+}
+.docs-row .docs-folder-icon:hover {
+  color: var(--text-3);
+}
+.docs-folder .docs-name {
+  font-weight: 600;
+}
+
+/* Drag and drop. */
+.docs-row[draggable="true"] {
+  cursor: grab;
+}
+.docs-row.dragging {
+  opacity: 0.45;
+}
+.docs-row.drop-target,
+.docs-drop-top.drop-target {
+  border-color: var(--accent-border);
+  background: var(--accent-surface-2);
+}
+.docs-drop-top {
+  border: 1px dashed var(--border);
+  border-radius: 8px;
+  padding: 8px;
+  font-size: 11px;
+  color: var(--text-7);
+  text-align: center;
+}
+
+/* A row "Show" (or a move, or a new folder) just pointed at. */
+.docs-row.revealed {
+  border-color: var(--accent-border);
+  box-shadow: 0 0 0 2px var(--accent-surface-3);
+  transition: box-shadow 0.6s;
+}
+
+/* The "Move to…" folder picker, under its row. */
+.docs-move-picker {
+  margin: 4px 0 2px 24px;
+  padding: 6px 8px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 8px;
+  background: var(--bg-raised);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  align-items: flex-start;
+}
+.docs-move-title {
+  font-size: 11px;
+  color: var(--text-7);
+}
+.docs-move-picker ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  width: 100%;
+  max-height: 200px;
+  overflow-y: auto;
+}
+.docs-move-option {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  background: none;
+  border: none;
+  border-radius: 4px;
+  color: var(--text-2);
+  font-size: 12px;
+  font-family: inherit;
+  text-align: left;
+  padding: 3px 8px;
+  cursor: pointer;
+}
+.docs-move-option:hover:not(:disabled) {
+  background: var(--bg-control-hover);
+}
+.docs-move-option:disabled {
+  color: var(--text-7);
+  cursor: default;
+}
+.docs-move-here {
+  font-size: 11px;
+}
+
+/* The name (and its rename box) is only as wide as the name, so the rest of
+   the row stays free to click and drag. */
+.docs-dialog .docs-name {
+  align-self: flex-start;
+  padding-right: 8px;
+}
+.docs-dialog .docs-name-input {
+  align-self: flex-start;
+  field-sizing: content;
+  min-width: 4ch;
+  max-width: 100%;
+}

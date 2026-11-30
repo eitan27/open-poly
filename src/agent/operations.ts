@@ -716,6 +716,13 @@ export const operationSchema = z.discriminatedUnion("op", [
   z.object({ op: z.literal("renameDocument"), id: z.string().optional(), name: z.string().min(1) }),
   /** id defaults to the active document; the copy opens as the working doc. */
   z.object({ op: z.literal("duplicateDocument"), id: z.string().optional() }),
+  /** Make a folder (inside `parentId`, else at the top level). A name already
+   *  used beside it gets " 2". Doesn't switch documents. */
+  z.object({ op: z.literal("createFolder"), name: z.string().min(1), parentId: z.string().nullable().optional() }),
+  /** File a document (id defaults to the active one) in a folder; null = top level. */
+  z.object({ op: z.literal("moveDocument"), id: z.string().optional(), folderId: z.string().nullable() }),
+  /** Move a folder, with everything in it, into another; null = top level. */
+  z.object({ op: z.literal("moveFolder"), id: z.string(), parentId: z.string().nullable() }),
   // --- Assembly ops: only while an assembly is open. Instance and connector
   // names come from get_scene_summary's `instances` and `parts`.
   /** Place a part document's parts (all, or `partIds`) into the open
@@ -851,6 +858,8 @@ export const readQuerySchema = z.discriminatedUnion("read", [
   z.object({ read: z.literal("selection") }),
   /** All stored documents (metadata only), most-recently-edited first. */
   z.object({ read: z.literal("documents") }),
+  /** Every folder (id, name, parentId, path from the top). */
+  z.object({ read: z.literal("folders") }),
   z.object({
     read: z.literal("screenshot"),
     /** Snap the camera to a standard view before capturing. */
@@ -936,6 +945,20 @@ export interface DocumentListing {
   mateCount?: number;
   /** True for the document currently open in the tab. */
   active: boolean;
+  /** The folder it's filed in (from list_folders), and that folder's path from
+   *  the top, e.g. ["Brackets", "V2"]. Both absent = top level. */
+  folderId?: string;
+  folderPath?: string[];
+}
+
+/** One folder, as returned by the `folders` read. */
+export interface FolderListing {
+  id: string;
+  name: string;
+  /** null = top level. */
+  parentId: string | null;
+  /** Names from the top down, including its own. */
+  path: string[];
 }
 
 /** Compact, LLM-first digest of the scene — the agent's primary planning input

@@ -33,7 +33,8 @@ const check = (label, ok, detail = "") => {
   if (!ok) failures++;
 };
 const title = async () => (await page.locator(".doc-title").inputValue())?.trim();
-const inAssembly = async () => (await page.locator(".panel h2", { hasText: "Instances" }).count()) === 1;
+// The assembly side panel (its ＋ Insert button only exists there).
+const inAssembly = async () => (await page.locator(".panel .asm-insert").count()) === 1;
 // The part toolbar (an assembly has its own). Counted with `> 0`: the bar keeps
 // a hidden measuring copy of its buttons.
 const toolbarShown = async () => (await page.locator(".model-toolbar button", { hasText: "Extrude" }).count()) > 0;
@@ -94,6 +95,7 @@ check("and still named Arm", (await title()) === "Arm", await title());
 
 // 5. Documents dialog tabs.
 await page.locator(".docs-btn").click();
+await page.locator(".docs-row .docs-name").first().waitFor(); // the list reads in after the dialog opens
 const rowNames = async () =>
   page.locator(".docs-row .docs-name").evaluateAll((els) => els.map((e) => e.textContent?.trim() ?? ""));
 const all = await rowNames();

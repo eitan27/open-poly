@@ -7,7 +7,12 @@
 // drop its link in the same transaction; the engine treats a link whose
 // document is gone as "removed from this device" and drops it then.
 
+import { FOLDER_LINKS, foldersDbTx } from "../storage/folders";
+
 const DB_NAME = "open-poly-sync";
+// Version 1, and it stays there: folders keep their Drive links in the
+// folders database instead (FOLDER_LINKS, storage/folders.ts), so a tab still
+// on a build from before folders keeps syncing alongside a newer one.
 const DB_VERSION = 1;
 const LINKS = "links";
 
@@ -36,14 +41,46 @@ export interface SyncLink {
   /** Byte size of the thumbnail Drive's copy carries (0 = none), standing in
    *  for its identity: a different local size means a newer capture to send. */
   thumbSize?: number;
+  /** The document's folder HERE at the last sync (null = top level), and its
+   *  parent IN DRIVE then (a Drive folder id). Kept apart because the two can
+   *  legitimately differ: a file the user dragged into a Drive folder of their
+   *  own shows at the top level here, and stays where they put it in Drive.
+   *  Both absent on links made before folders existed: the next pass records
+   *  them without moving anything. */
+  syncedFolderId?: string | null;
+  syncedParentFile?: string;
+}
+
+/** How one local folder relates to its Drive folder, under one account. */
+export interface FolderLink {
+  folderId: string;
+  account: string;
+  fileId: string;
+  /** Name and parent (an Open Poly folder id, null = top level) at the last
+   *  sync — what tells "renamed / moved here" from "renamed / moved in Drive". */
+  syncedName: string;
+  syncedParent: string | null;
 }
 
 let dbPromise: Promise<IDBDatabase> | null = null;
 
 function openDB(): Promise<IDBDatabase> {
   if (dbPromise) return dbPromise;
-  dbPromise = new Promise((resolve, reject) => {
-    const req = indexedDB.open(DB_NAME, DB_VERSION);
+  dbPromise = openAt(DB_VERSION).catch((e: unknown) => {
+    // Already at a HIGHER version (a later build, or an early build of the
+    // folders work that raised it to 2): open it as it is — the `links`
+    // store every version has is all this needs. Anything else: let the next
+    // call try again rather than keep the failure forever.
+    if (e instanceof DOMException && e.name === "VersionError") return openAt(undefined);
+    dbPromise = null;
+    throw e;
+  });
+  return dbPromise;
+}
+
+function openAt(version: number | undefined): Promise<IDBDatabase> {
+  return new Promise((resolve, reject) => {
+    const req = version === undefined ? indexedDB.open(DB_NAME) : indexedDB.open(DB_NAME, version);
     req.onupgradeneeded = () => {
       if (!req.result.objectStoreNames.contains(LINKS)) req.result.createObjectStore(LINKS, { keyPath: "docId" });
     };
@@ -59,7 +96,6 @@ function openDB(): Promise<IDBDatabase> {
     };
     req.onerror = () => reject(req.error);
   });
-  return dbPromise;
 }
 
 async function tx<T>(mode: IDBTransactionMode, fn: (s: IDBObjectStore) => IDBRequest<T> | void): Promise<T> {
@@ -87,6 +123,30 @@ export function deleteSyncLink(docId: string): Promise<void> {
   return tx<void>("readwrite", (s) => {
     s.delete(docId);
   });
+}
+
+export function listFolderLinks(): Promise<FolderLink[]> {
+  return foldersDbTx<FolderLink[]>("readonly", (s) => s.getAll(), FOLDER_LINKS);
+}
+
+export function putFolderLink(link: FolderLink): Promise<void> {
+  return foldersDbTx<void>(
+    "readwrite",
+    (s) => {
+      s.put(link);
+    },
+    FOLDER_LINKS,
+  );
+}
+
+export function deleteFolderLink(folderId: string): Promise<void> {
+  return foldersDbTx<void>(
+    "readwrite",
+    (s) => {
+      s.delete(folderId);
+    },
+    FOLDER_LINKS,
+  );
 }
 
 /** Test hook: drop the cached connection (see db.ts's twin). */

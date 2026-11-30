@@ -2,8 +2,32 @@
 // document from the cheap `meta` store — full records (feature trees + cached
 // meshes) are NEVER loaded just to browse. All mutations are owned by App
 // (which owns the switch flow); the dialog re-lists after each action settles.
-import { useCallback, useEffect, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type CSSProperties,
+  type DragEvent,
+  type ReactNode,
+} from "react";
 import { listMeta, onThumbChanged, type DocMeta } from "../storage/db";
+import {
+  ancestorsOf,
+  buildTree,
+  compareNames,
+  deleteFolder,
+  effectiveParent,
+  folderContents,
+  folderPath,
+  listFolders,
+  matchesQuery,
+  wouldCycle,
+  type Folder,
+} from "../storage/folders";
+import { createFolder, deleteFolderKeepContents, moveDocument, moveFolder, renameFolder } from "../storage/folderOps";
 import { timeAgo } from "../storage/docNames";
 import { CorruptDocError } from "../storage/docErrors";
 import type { DocSyncState } from "../sync/engine";
@@ -65,11 +89,34 @@ function inTab(m: DocMeta, tab: DocsTab): boolean {
 }
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
 
+/** Which folders are open in the tree — per browser, not synced. */
+const EXPANDED_KEY = "openpoly.docsExpanded";
+function readExpanded(): Set<string> {
+  try {
+    const v = JSON.parse(localStorage.getItem(EXPANDED_KEY) ?? "[]");
+    return new Set(Array.isArray(v) ? v.filter((x) => typeof x === "string") : []);
+  } catch {
+    return new Set();
+  }
+}
+
+/** What a row in the tree is: a document or a folder. */
+type Item = { kind: "doc" | "folder"; id: string };
+const DRAG_TYPE = "application/x-openpoly-item";
+/** Indent per tree level, in px. */
+const INDENT = 16;
+
 interface Props {
   /** The document currently open in this tab (highlighted; can't be Opened). */
   activeId: string | null;
+  /** Open on this folder (a breadcrumb was clicked): the All tab, the
+   *  folder and everything above it expanded, scrolled to and highlighted. */
+  focusFolder?: string | null;
   onClose: () => void;
   onOpen: (id: string) => Promise<void>;
+  /** Create and open a new, empty document of this kind (closes the list),
+   *  filed in `folderId` when given (null/absent = top level). */
+  onNew: (kind: "part" | "assembly", folderId?: string | null) => void;
   onDuplicate: (id: string) => Promise<void>;
   onDelete: (id: string) => Promise<void>;
   onRename: (id: string, name: string) => Promise<void>;
@@ -83,8 +130,10 @@ interface Props {
 
 export function DocumentsDialog({
   activeId,
+  focusFolder,
   onClose,
   onOpen,
+  onNew,
   onDuplicate,
   onDelete,
   onRename,
@@ -93,10 +142,36 @@ export function DocumentsDialog({
   drive,
 }: Props) {
   const [metas, setMetas] = useState<DocMeta[] | null>(null); // null = loading
-  const [renaming, setRenaming] = useState<{ id: string; draft: string } | null>(null);
+  const [folders, setFolders] = useState<Folder[]>([]);
+  const [renaming, setRenaming] = useState<{ kind: Item["kind"]; id: string; draft: string } | null>(null);
   // Two-step delete: first click arms this row, second confirms; any other
-  // action (or re-listing) disarms.
+  // action (or re-listing) disarms. Holds a document id, a folder id or (for a
+  // Drive-only row) a Drive file id — ids never collide across the three.
   const [confirmDelete, setConfirmDelete] = useState<string | null>(null);
+  // The row whose "Move to…" folder picker is open.
+  const [moving, setMoving] = useState<Item | null>(null);
+  // Drag-and-drop: what's being dragged, and the folder (or "top") under it.
+  const [dragging, setDragging] = useState<Item | null>(null);
+  const [dropTarget, setDropTarget] = useState<string | null>(null);
+  const hoverOpenRef = useRef<{ id: string; timer: ReturnType<typeof setTimeout> } | null>(null);
+  const [query, setQuery] = useState("");
+  const searchRef = useRef<HTMLInputElement>(null);
+  // A row "Show" just revealed: highlighted briefly and scrolled to.
+  const [revealed, setRevealed] = useState<string | null>(null);
+  const [expanded, setExpandedState] = useState<Set<string>>(readExpanded);
+  const setExpanded = (next: Set<string>) => {
+    setExpandedState(next);
+    try {
+      localStorage.setItem(EXPANDED_KEY, JSON.stringify([...next]));
+    } catch {
+      /* best-effort */
+    }
+  };
+  const toggle = (id: string) => {
+    const next = new Set(expanded);
+    if (!next.delete(id)) next.add(id);
+    setExpanded(next);
+  };
   const [busy, setBusy] = useState(false);
   const [importError, setImportError] = useState<string | null>(null);
   // Set when Open/Duplicate/Rename/Delete/Export throws (most commonly: the
@@ -117,16 +192,101 @@ export function DocumentsDialog({
       /* best-effort */
     }
   };
-  const shown = metas?.filter((m) => inTab(m, tab)) ?? null;
 
+  // Reads of the two databases can finish out of order (one may queue behind
+  // a write the other doesn't), so only the latest reload may land: an older
+  // one would put back a folder that was just deleted.
+  const reloadSeq = useRef(0);
   const reload = useCallback(() => {
-    listMeta()
-      .then(setMetas)
-      .catch(() => setMetas([]));
+    const seq = ++reloadSeq.current;
+    Promise.all([listMeta(), listFolders()])
+      .then(([m, f]) => {
+        if (seq !== reloadSeq.current) return;
+        setMetas(m);
+        setFolders(f);
+      })
+      .catch(() => seq === reloadSeq.current && setMetas([]));
   }, []);
   const driveRevision = drive?.revision ?? 0;
   useEffect(reload, [reload, driveRevision]);
   useEffect(() => onThumbChanged(reload), [reload]);
+
+  // "/" or ⌘F/Ctrl+F jumps to search while the dialog is open ("/" only when
+  // not already typing somewhere).
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const typing = e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement;
+      const find = (e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "f";
+      if (!find && !(e.key === "/" && !typing)) return;
+      e.preventDefault();
+      e.stopPropagation();
+      searchRef.current?.focus();
+      searchRef.current?.select();
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, []);
+
+  const folderById = useMemo(() => new Map(folders.map((f) => [f.id, f])), [folders]);
+  const searching = query.trim().length > 0;
+  // A Drive-only document's kind isn't known until it's downloaded, so only
+  // the All tab lists them — in their folders, beside the local ones.
+  // Sync's Drive-only list is only refreshed at the end of a pass, so a
+  // document it has just brought down is briefly in both: hide the stale one.
+  const cloudDocs = useMemo(() => {
+    if (!drive || tab !== "all") return [];
+    const here = new Set(metas?.map((m) => m.id));
+    return drive.cloudOnly.filter((r) => !r.docId || !here.has(r.docId));
+  }, [drive, tab, metas]);
+  // Nothing of the tab's kind (folders may still be listed): say so, with a
+  // button to make one right there.
+  const noneOfKind = !!metas && !metas.some((m) => inTab(m, tab)) && cloudDocs.length === 0;
+  const rows = useMemo(
+    () => (metas ? buildTree(folders, metas, expanded, (m) => inTab(m, tab), cloudDocs) : null),
+    [folders, metas, expanded, tab, cloudDocs],
+  );
+  const results = useMemo(() => {
+    if (!searching || !metas) return null;
+    return {
+      folders: folders.filter((f) => matchesQuery(f.name, query)).sort((a, b) => compareNames(a.name, b.name)),
+      docs: metas.filter((m) => inTab(m, tab) && matchesQuery(m.name, query)),
+      cloud: cloudDocs.filter((r) => matchesQuery(r.name, query)),
+    };
+  }, [searching, metas, folders, query, tab, cloudDocs]);
+
+  // Scroll a revealed row into view once it has rendered, then let the
+  // highlight fade.
+  useEffect(() => {
+    if (!revealed) return;
+    document.querySelector(`[data-row-id="${CSS.escape(revealed)}"]`)?.scrollIntoView({ block: "nearest" });
+    const t = setTimeout(() => setRevealed(null), 2000);
+    return () => clearTimeout(t);
+  }, [revealed]);
+
+  // Opened from a breadcrumb: once the folders have loaded, show that one —
+  // in All, whatever tab was last used (a folder holds both kinds).
+  const focusDone = useRef(false);
+  useEffect(() => {
+    if (focusDone.current || !focusFolder || !folderById.has(focusFolder)) return;
+    focusDone.current = true;
+    setTabState("all");
+    const next = new Set(expanded);
+    for (const id of ancestorsOf(folders, focusFolder)) next.add(id);
+    setExpanded(next);
+    setRevealed(focusFolder);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once, when the folders arrive
+  }, [focusFolder, folderById]);
+
+  /** Leave search and show `item` in the tree: open every folder above it. */
+  const reveal = (item: Item) => {
+    const parent =
+      item.kind === "doc" ? metas?.find((m) => m.id === item.id)?.folderId : folderById.get(item.id)?.parentId;
+    const next = new Set(expanded);
+    for (const id of ancestorsOf(folders, parent)) next.add(id);
+    setExpanded(next);
+    setQuery("");
+    setRevealed(item.id);
+  };
 
   // Run an action with the list disarmed + refreshed afterwards. Actions that
   // switch the active document also close the dialog (via `closeAfter`). A
@@ -136,6 +296,7 @@ export function DocumentsDialog({
   const run = async (action: () => Promise<void>, closeAfter = false) => {
     setBusy(true);
     setConfirmDelete(null);
+    setMoving(null);
     setActionError(null);
     setImportError(null);
     try {
@@ -157,10 +318,102 @@ export function DocumentsDialog({
   const commitRename = () => {
     if (!renaming) return;
     const name = renaming.draft.trim();
-    const id = renaming.id;
+    const { id, kind } = renaming;
     setRenaming(null);
-    if (name) void run(() => onRename(id, name));
+    if (name) void run(() => (kind === "doc" ? onRename(id, name) : renameFolder(id, name)));
   };
+
+  /** Make a folder (inside `parentId`) and put its name straight into edit. */
+  const newFolder = (parentId: string | null) =>
+    void run(async () => {
+      const f = await createFolder("New folder", parentId);
+      if (parentId) setExpanded(new Set(expanded).add(parentId));
+      setRenaming({ kind: "folder", id: f.id, draft: f.name });
+      setRevealed(f.id);
+    });
+
+  /** Where an item currently is (its folder, or null for top level). */
+  const parentOf = (item: Item): string | null =>
+    item.kind === "doc"
+      ? effectiveParent(metas?.find((m) => m.id === item.id)?.folderId, folderById)
+      : effectiveParent(folderById.get(item.id)?.parentId, folderById);
+
+  /** Can `item` go into `target` (null = top level)? Not where it already is,
+   *  and a folder never into itself or its own subfolder. */
+  const canMoveTo = (item: Item, target: string | null): boolean =>
+    parentOf(item) !== target && !(item.kind === "folder" && wouldCycle(folders, item.id, target));
+
+  const moveTo = (item: Item, target: string | null) =>
+    void run(async () => {
+      if (item.kind === "doc") await moveDocument(item.id, target);
+      else await moveFolder(item.id, target);
+      if (target) setExpanded(new Set(expanded).add(target));
+      setRevealed(item.id);
+    });
+
+  // --- Folder delete ----------------------------------------------------------
+  const contentsOf = (folderId: string) => folderContents(folders, metas ?? [], folderId);
+  /** In Drive (so deleting it here also moves it to Drive's trash)? */
+  const inDrive = (docId: string) => !!drive && IN_DRIVE.has(drive.states[docId]);
+
+  /** Delete a folder, every folder inside it and every document in them. A
+   *  document in Drive goes to Drive's trash too — the confirm said so. */
+  const deleteFolderAndContents = (folderId: string) =>
+    run(async () => {
+      const { folderIds, docIds } = contentsOf(folderId);
+      for (const id of docIds) {
+        if (inDrive(id)) await drive!.onDeleteEverywhere(id);
+        else await onDelete(id);
+      }
+      for (const id of [...folderIds, folderId]) await deleteFolder(id);
+    });
+
+  // --- Drag and drop -----------------------------------------------------------
+  const dragProps = (item: Item) => ({
+    draggable: !renaming && !busy,
+    onDragStart: (e: DragEvent) => {
+      e.dataTransfer.setData(DRAG_TYPE, JSON.stringify(item));
+      e.dataTransfer.effectAllowed = "move";
+      // Defer: changing the DOM inside dragstart can cancel the drag.
+      setTimeout(() => setDragging(item), 0);
+    },
+    onDragEnd: () => {
+      setDragging(null);
+      setDropTarget(null);
+      if (hoverOpenRef.current) clearTimeout(hoverOpenRef.current.timer);
+      hoverOpenRef.current = null;
+    },
+  });
+  /** Handlers that make a row (or the top-level strip) a drop target for
+   *  `target` (a folder id, or null = top level). Hovering a closed folder
+   *  for a moment opens it, so a drag can reach deeper levels. */
+  const dropProps = (target: string | null, key: string) => ({
+    onDragOver: (e: DragEvent) => {
+      if (!dragging || !canMoveTo(dragging, target)) return;
+      e.preventDefault();
+      e.stopPropagation();
+      e.dataTransfer.dropEffect = "move";
+      if (dropTarget !== key) setDropTarget(key);
+      if (target && !expanded.has(target) && hoverOpenRef.current?.id !== target) {
+        if (hoverOpenRef.current) clearTimeout(hoverOpenRef.current.timer);
+        hoverOpenRef.current = {
+          id: target,
+          timer: setTimeout(() => setExpanded(new Set(readExpanded()).add(target)), 700),
+        };
+      }
+    },
+    onDragLeave: () => {
+      if (dropTarget === key) setDropTarget(null);
+    },
+    onDrop: (e: DragEvent) => {
+      e.preventDefault();
+      e.stopPropagation(); // not a file drop for import
+      const item = dragging;
+      setDragging(null);
+      setDropTarget(null);
+      if (item && canMoveTo(item, target)) moveTo(item, target);
+    },
+  });
 
   // Import a picked/dropped file. Success switches to the imported doc and
   // closes; failure keeps the dialog open with the (readable) error.
@@ -177,11 +430,427 @@ export function DocumentsDialog({
     }
   };
 
+  /** The "Move to…" picker under a row: every folder it may go into. */
+  const renderMovePicker = (item: Item) => {
+    const options: { id: string | null; label: string; depth: number }[] = [{ id: null, label: "Top level", depth: 0 }];
+    const walk = (parent: string | null, depth: number) => {
+      for (const f of folders
+        .filter((x) => effectiveParent(x.parentId, folderById) === parent)
+        .sort((a, b) => compareNames(a.name, b.name))) {
+        // A folder can't go into its own subtree, so don't even list it.
+        if (item.kind === "folder" && f.id === item.id) continue;
+        options.push({ id: f.id, label: f.name, depth: depth + 1 });
+        walk(f.id, depth + 1);
+      }
+    };
+    walk(null, 0);
+    return (
+      <div className="docs-move-picker" role="group" aria-label="Move to">
+        <span className="docs-move-title">Move to:</span>
+        <ul>
+          {options.map((o) => {
+            const here = parentOf(item) === o.id;
+            return (
+              <li key={o.id ?? "__top"}>
+                <button
+                  className="docs-move-option"
+                  style={{ paddingLeft: 8 + o.depth * 14 }}
+                  disabled={busy || here}
+                  onClick={() => moveTo(item, o.id)}
+                >
+                  {o.id ? <FolderGlyph size={14} /> : null}
+                  <span>{o.label}</span>
+                  {here && <span className="docs-move-here">(here now)</span>}
+                </button>
+              </li>
+            );
+          })}
+        </ul>
+        <button className="text-btn" onClick={() => setMoving(null)}>
+          Cancel
+        </button>
+      </div>
+    );
+  };
+
+  const nameEditor = (kind: Item["kind"], id: string) =>
+    renaming?.kind === kind && renaming.id === id ? (
+      <input
+        className="docs-name-input"
+        data-own-escape
+        autoFocus
+        value={renaming.draft}
+        // As wide as the name (CSS field-sizing where supported; this else).
+        size={Math.max(renaming.draft.length, 4) + 1}
+        onChange={(e) => setRenaming({ kind, id, draft: e.target.value })}
+        onFocus={(e) => e.target.select()}
+        onBlur={commitRename}
+        onKeyDown={(e) => {
+          if (e.key === "Enter") (e.target as HTMLInputElement).blur();
+          else if (e.key === "Escape") {
+            e.stopPropagation(); // keep the dialog open
+            setRenaming(null);
+          }
+        }}
+      />
+    ) : null;
+
+  const rowClass = (base: string, dropKey: string, item: Item) =>
+    base +
+    (dropTarget === dropKey ? " drop-target" : "") +
+    (revealed === item.id ? " revealed" : "") +
+    (dragging?.id === item.id ? " dragging" : "");
+
+  const renderFolderRow = (
+    f: Folder,
+    depth: number,
+    opts: { expanded?: boolean; childCount: number; path?: string[] },
+  ): ReactNode => {
+    const item: Item = { kind: "folder", id: f.id };
+    const confirming = confirmDelete === f.id;
+    const contents = confirming ? contentsOf(f.id) : null;
+    const trashed = contents ? contents.docIds.filter(inDrive).length : 0;
+    // Assemblies outside the folder that place parts inside it.
+    const usedIn = contents
+      ? (metas ?? [])
+          .filter(
+            (x) => !contents.docIds.includes(x.id) && x.referencedDocIds?.some((r) => contents.docIds.includes(r)),
+          )
+          .map((x) => x.name)
+      : [];
+    const isSearchResult = opts.path !== undefined;
+    return (
+      <li key={"f:" + f.id} data-row-id={f.id} style={{ marginLeft: depth * INDENT }}>
+        <div
+          className={rowClass("docs-row docs-folder", f.id, item)}
+          {...dragProps(item)}
+          {...dropProps(f.id, f.id)}
+          // A click anywhere but a control opens or closes the folder (in
+          // search results: shows it in the tree). A drag never clicks.
+          onClick={(e) => {
+            if ((e.target as HTMLElement).closest("button, input, a")) return;
+            if (isSearchResult) reveal(item);
+            else toggle(f.id);
+          }}
+        >
+          <button
+            className="docs-thumb docs-folder-icon"
+            title={isSearchResult ? "Show in the list" : opts.expanded ? "Collapse" : "Expand"}
+            aria-label={isSearchResult ? `Show ${f.name}` : opts.expanded ? `Collapse ${f.name}` : `Expand ${f.name}`}
+            aria-expanded={isSearchResult ? undefined : !!opts.expanded}
+            onClick={() => (isSearchResult ? reveal(item) : toggle(f.id))}
+          >
+            <FolderGlyph size={50} count={opts.childCount} open={!!opts.expanded} />
+          </button>
+          <div className="docs-row-main">
+            {nameEditor("folder", f.id) ?? (
+              <button
+                className="docs-name"
+                title="Rename"
+                onClick={() => setRenaming({ kind: "folder", id: f.id, draft: f.name })}
+              >
+                <span className="docs-name-text">{f.name}</span>
+              </button>
+            )}
+            {/* The icon carries the count; only where it is (in search) and
+                a delete warning need a second line. */}
+            {((isSearchResult && opts.path!.length > 0) || usedIn.length > 0) && (
+              <span className="docs-sub">
+                {isSearchResult && opts.path!.length > 0 && <span>in {opts.path!.join(" › ")}</span>}
+                {usedIn.length > 0 && (
+                  <span className="docs-used">
+                    {isSearchResult && opts.path!.length > 0 && " · "}⚠ Parts in it are used in {usedIn.join(", ")}
+                  </span>
+                )}
+              </span>
+            )}
+          </div>
+          <div className="docs-row-actions">
+            {confirming && contents ? (
+              <>
+                <button
+                  className="text-btn"
+                  disabled={busy}
+                  title="Delete only the folder. What's in it moves up one level."
+                  onClick={() => void run(() => deleteFolderKeepContents(f.id))}
+                >
+                  Delete folder, keep documents
+                </button>
+                <button
+                  className="text-btn docs-delete-confirm"
+                  disabled={busy}
+                  title={
+                    trashed
+                      ? `${plural(trashed, "document")} in Google Drive will be moved to Drive's trash`
+                      : undefined
+                  }
+                  onClick={() => void deleteFolderAndContents(f.id)}
+                >
+                  Delete folder and {describeContents(contents.docIds.length, contents.folderIds.length)}
+                  {trashed > 0 && " (also in Drive)"}
+                </button>
+                <button className="text-btn" disabled={busy} onClick={() => setConfirmDelete(null)}>
+                  Cancel
+                </button>
+              </>
+            ) : (
+              <>
+                {isSearchResult && (
+                  <button className="text-btn" onClick={() => reveal(item)}>
+                    Show
+                  </button>
+                )}
+                <NewMenu
+                  disabled={busy}
+                  inside={f.name}
+                  onPick={(what) => (what === "folder" ? newFolder(f.id) : onNew(what, f.id))}
+                />
+                <button
+                  className="text-btn"
+                  disabled={busy}
+                  onClick={() => setMoving(moving?.id === f.id ? null : item)}
+                >
+                  Move to…
+                </button>
+                <button
+                  className="text-btn"
+                  disabled={busy}
+                  onClick={() => {
+                    const c = contentsOf(f.id);
+                    // An empty folder has nothing to lose: delete at once.
+                    if (!c.docIds.length && !c.folderIds.length) void run(() => deleteFolder(f.id));
+                    else setConfirmDelete(f.id);
+                  }}
+                >
+                  Delete
+                </button>
+              </>
+            )}
+          </div>
+        </div>
+        {moving?.kind === "folder" && moving.id === f.id && renderMovePicker(item)}
+      </li>
+    );
+  };
+
+  const renderDocRow = (m: DocMeta, depth: number, path?: string[]): ReactNode => {
+    const item: Item = { kind: "doc", id: m.id };
+    const active = m.id === activeId;
+    const folder = effectiveParent(m.folderId, folderById);
+    // Deleting a part an assembly uses leaves its instances with nothing
+    // to show, so the confirm step names who'd be affected.
+    const usedIn =
+      confirmDelete === m.id && m.kind !== "assembly"
+        ? (metas ?? []).filter((x) => x.referencedDocIds?.includes(m.id)).map((x) => x.name)
+        : [];
+    return (
+      <li key={"d:" + m.id} data-row-id={m.id} style={{ marginLeft: depth * INDENT }}>
+        <div
+          className={rowClass("docs-row" + (active ? " active" : ""), "doc:" + m.id, item)}
+          {...dragProps(item)}
+          // Dropping onto a document files the dragged item next to it.
+          {...(path === undefined ? dropProps(folder, "doc:" + m.id) : {})}
+        >
+          {m.thumb || !drive?.driveThumbs[m.id] ? (
+            <Thumb thumb={m.thumb} onStale={reload} />
+          ) : (
+            <CloudThumb url={drive.driveThumbs[m.id]} glyph="" />
+          )}
+          <div className="docs-row-main">
+            {nameEditor("doc", m.id) ?? (
+              <button
+                className="docs-name"
+                title="Rename"
+                onClick={() => setRenaming({ kind: "doc", id: m.id, draft: m.name })}
+              >
+                {/* The name truncates; its kind pill never does. */}
+                <span className="docs-name-text">{m.name}</span>
+                {m.kind === "assembly" ? (
+                  <span className="docs-kind">Assembly</span>
+                ) : (
+                  <span className="docs-kind docs-kind-part">Part</span>
+                )}
+              </button>
+            )}
+            <span className="docs-sub">
+              {/* Each fact wraps whole ("1 part", never "1 / part"). */}
+              <span>edited {timeAgo(m.updatedAt)}</span>
+              {" · "}
+              {m.kind === "assembly" ? (
+                // "4 parts · 3 mates", as a part's reads "1 feature · 1 part".
+                <>
+                  <span>{plural(m.instanceCount ?? 0, "part")}</span>
+                  {m.mateCount !== undefined && (
+                    <>
+                      {" · "}
+                      <span>{plural(m.mateCount, "mate")}</span>
+                    </>
+                  )}
+                </>
+              ) : (
+                <>
+                  <span>{plural(m.featureCount, "feature")}</span>
+                  {!m.unbuilt && (
+                    <>
+                      {" · "}
+                      <span>{plural(m.partCount, "part")}</span>
+                    </>
+                  )}
+                </>
+              )}
+              {path && path.length > 0 && (
+                <>
+                  {" · "}
+                  <span>in {path.join(" › ")}</span>
+                </>
+              )}
+              {usedIn.length > 0 && (
+                <span className="docs-used">
+                  {" · "}⚠ Used in {usedIn.join(", ")}
+                </span>
+              )}
+              {drive?.states[m.id] && (
+                <>
+                  {" · "}
+                  <span className={`docs-sync docs-sync--${drive.states[m.id]}`}>{SYNC_LABEL[drive.states[m.id]]}</span>
+                </>
+              )}
+            </span>
+          </div>
+          <div className="docs-row-actions">
+            {/* The open document can't be opened: its slot says it's the
+                current one instead (it used to trail the name, and was
+                the first thing a long name cut off). */}
+            {active ? (
+              <span className="docs-current">Current</span>
+            ) : (
+              <button className="text-btn" disabled={busy} onClick={() => void run(() => onOpen(m.id), true)}>
+                Open
+              </button>
+            )}
+            {path !== undefined && (
+              <button className="text-btn" onClick={() => reveal(item)}>
+                Show
+              </button>
+            )}
+            <button className="text-btn" disabled={busy} onClick={() => void run(() => onDuplicate(m.id), true)}>
+              Duplicate
+            </button>
+            <button className="text-btn" disabled={busy} onClick={() => setMoving(moving?.id === m.id ? null : item)}>
+              Move to…
+            </button>
+            <button
+              className="text-btn"
+              disabled={busy}
+              title="Save this document as an Open Poly .json file"
+              onClick={() => void run(() => onExport(m.id))}
+            >
+              Export as JSON
+            </button>
+            {drive && (drive.states[m.id] === "unsynced" || drive.states[m.id] === "localOnly") && (
+              <button
+                className="text-btn"
+                disabled={busy}
+                title="Put this document in your Google Drive"
+                onClick={() => void run(() => drive.onUpload(m.id))}
+              >
+                Put in Drive
+              </button>
+            )}
+            {confirmDelete === m.id && drive && IN_DRIVE.has(drive.states[m.id]) ? (
+              <>
+                <button
+                  className="text-btn"
+                  disabled={busy}
+                  title="Delete the copy on this device. It stays in Google Drive and can be opened again."
+                  onClick={() => void run(() => onDelete(m.id))}
+                >
+                  Remove from this device
+                </button>
+                <button
+                  className="text-btn docs-delete-confirm"
+                  disabled={busy}
+                  title="Delete it here and move it to Google Drive's trash"
+                  onClick={() => void run(() => drive.onDeleteEverywhere(m.id))}
+                >
+                  Delete everywhere
+                </button>
+              </>
+            ) : confirmDelete === m.id ? (
+              <button
+                className="text-btn docs-delete-confirm"
+                disabled={busy}
+                onClick={() => void run(() => onDelete(m.id))}
+              >
+                Really delete?
+              </button>
+            ) : (
+              <button className="text-btn" disabled={busy} onClick={() => setConfirmDelete(m.id)}>
+                Delete
+              </button>
+            )}
+          </div>
+        </div>
+        {moving?.kind === "doc" && moving.id === m.id && renderMovePicker(item)}
+      </li>
+    );
+  };
+
+  /** A document in Google Drive that isn't on this device. Not draggable:
+   *  filing it means downloading it first (Sync and Open). */
+  const renderCloudRow = (r: RemoteDoc, depth: number, path?: string[]): ReactNode =>
+    drive && (
+      <li key={"c:" + r.fileId} data-row-id={r.fileId} style={{ marginLeft: depth * INDENT }}>
+        <div className="docs-row cloud-only">
+          <CloudThumb url={r.thumbnailUrl} />
+          <div className="docs-row-main">
+            <span className="docs-name docs-name--static">
+              <span className="docs-name-text">{r.name}</span>
+            </span>
+            <span className="docs-sub">
+              <span>edited {timeAgo(Date.parse(r.modifiedTime))}</span>
+              {" · "}
+              <span>☁ in Google Drive, not on this device</span>
+              {path && path.length > 0 && (
+                <>
+                  {" · "}
+                  <span>in {path.join(" › ")}</span>
+                </>
+              )}
+            </span>
+          </div>
+          <div className="docs-row-actions">
+            <button
+              className="text-btn"
+              disabled={busy}
+              title="Bring it onto this device and keep it in sync with Google Drive"
+              onClick={() => void run(() => drive.onOpenCloud(r.fileId), true)}
+            >
+              Sync and Open
+            </button>
+            {confirmDelete === r.fileId ? (
+              <button
+                className="text-btn docs-delete-confirm"
+                disabled={busy}
+                onClick={() => void run(() => drive.onTrashCloud(r.fileId))}
+              >
+                Move to Drive's trash?
+              </button>
+            ) : (
+              <button className="text-btn" disabled={busy} onClick={() => setConfirmDelete(r.fileId)}>
+                Delete
+              </button>
+            )}
+          </div>
+        </div>
+      </li>
+    );
+
   return (
     <Modal
       onClose={onClose}
       ariaLabel="Documents"
-      className="docs-dialog"
+      className="docs-dialog docs-browser"
       escapeCapture
       onDragOver={(e) => e.preventDefault()}
       onDrop={(e) => {
@@ -192,6 +861,9 @@ export function DocumentsDialog({
     >
       <div className="docs-header">
         <h2>Documents</h2>
+        {/* The topbar's New, exactly (a part in one click; ▾ for the kind),
+            plus Folder. Each folder row has the same, making things in it. */}
+        <NewMenu disabled={busy} onPick={(what) => (what === "folder" ? newFolder(null) : onNew(what))} />
         <button
           className="text-btn"
           disabled={busy}
@@ -238,244 +910,271 @@ export function DocumentsDialog({
         </p>
       )}
 
-      <div className="ed-modes docs-tabs" role="tablist" aria-label="Show">
-        {TABS.map((t) => (
-          <button
-            key={t.id}
-            role="tab"
-            aria-selected={tab === t.id}
-            className={tab === t.id ? "active" : ""}
-            onClick={() => setTab(t.id)}
-          >
-            {t.label}
-          </button>
-        ))}
+      <div className="docs-toolbar">
+        <div className="ed-modes docs-tabs" role="tablist" aria-label="Show">
+          {TABS.map((t) => (
+            <button
+              key={t.id}
+              role="tab"
+              aria-selected={tab === t.id}
+              className={tab === t.id ? "active" : ""}
+              onClick={() => setTab(t.id)}
+            >
+              {t.label}
+            </button>
+          ))}
+        </div>
+        <input
+          ref={searchRef}
+          className="docs-search"
+          type="search"
+          placeholder="Search all folders  ( / )"
+          aria-label="Search documents and folders"
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+        />
       </div>
 
-      {shown === null ? (
+      {rows === null ? (
         <p className="hint">Loading…</p>
-      ) : shown.length === 0 ? (
-        <p className="hint">
-          {tab === "assemblies"
-            ? "No assemblies yet. Make one with New ▾ → Assembly."
-            : tab === "parts"
-              ? "No part documents yet."
-              : "No documents yet."}
-        </p>
-      ) : (
-        <ul className="docs-list">
-          {shown.map((m) => {
-            const active = m.id === activeId;
-            // Deleting a part an assembly uses leaves its instances with nothing
-            // to show, so the confirm step names who'd be affected.
-            const usedIn =
-              confirmDelete === m.id && m.kind !== "assembly"
-                ? (metas ?? []).filter((x) => x.referencedDocIds?.includes(m.id)).map((x) => x.name)
-                : [];
-            return (
-              <li key={m.id} className={"docs-row" + (active ? " active" : "")}>
-                {m.thumb || !drive?.driveThumbs[m.id] ? (
-                  <Thumb thumb={m.thumb} />
-                ) : (
-                  // Keyed by the link: a refreshed one gets a fresh try.
-                  <CloudThumb key={drive.driveThumbs[m.id]} url={drive.driveThumbs[m.id]} glyph="" />
-                )}
-                <div className="docs-row-main">
-                  {renaming?.id === m.id ? (
-                    <input
-                      className="docs-name-input"
-                      autoFocus
-                      value={renaming.draft}
-                      onChange={(e) => setRenaming({ id: m.id, draft: e.target.value })}
-                      onFocus={(e) => e.target.select()}
-                      onBlur={commitRename}
-                      onKeyDown={(e) => {
-                        if (e.key === "Enter") (e.target as HTMLInputElement).blur();
-                        else if (e.key === "Escape") {
-                          e.stopPropagation(); // keep the dialog open
-                          setRenaming(null);
-                        }
-                      }}
-                    />
-                  ) : (
-                    <button
-                      className="docs-name"
-                      title="Rename"
-                      onClick={() => setRenaming({ id: m.id, draft: m.name })}
-                    >
-                      {/* The name truncates; its kind pill never does. */}
-                      <span className="docs-name-text">{m.name}</span>
-                      {m.kind === "assembly" ? (
-                        <span className="docs-kind">Assembly</span>
-                      ) : (
-                        <span className="docs-kind docs-kind-part">Part</span>
-                      )}
-                    </button>
-                  )}
-                  <span className="docs-sub">
-                    {/* Each fact wraps whole ("1 part", never "1 / part"). */}
-                    <span>edited {timeAgo(m.updatedAt)}</span>
-                    {" · "}
-                    {m.kind === "assembly" ? (
-                      // "4 parts · 3 mates", as a part's reads "1 feature · 1 part".
-                      <>
-                        <span>{plural(m.instanceCount ?? 0, "part")}</span>
-                        {m.mateCount !== undefined && (
-                          <>
-                            {" · "}
-                            <span>{plural(m.mateCount, "mate")}</span>
-                          </>
-                        )}
-                      </>
-                    ) : (
-                      <>
-                        <span>{plural(m.featureCount, "feature")}</span>
-                        {!m.unbuilt && (
-                          <>
-                            {" · "}
-                            <span>{plural(m.partCount, "part")}</span>
-                          </>
-                        )}
-                      </>
-                    )}
-                    {usedIn.length > 0 && (
-                      <span className="docs-used">
-                        {" · "}⚠ Used in {usedIn.join(", ")}
-                      </span>
-                    )}
-                    {drive?.states[m.id] && (
-                      <>
-                        {" · "}
-                        <span className={`docs-sync docs-sync--${drive.states[m.id]}`}>
-                          {SYNC_LABEL[drive.states[m.id]]}
-                        </span>
-                      </>
-                    )}
-                  </span>
-                </div>
-                <div className="docs-row-actions">
-                  {/* The open document can't be opened: its slot says it's the
-                      current one instead (it used to trail the name, and was
-                      the first thing a long name cut off). */}
-                  {active ? (
-                    <span className="docs-current">Current</span>
-                  ) : (
-                    <button className="text-btn" disabled={busy} onClick={() => void run(() => onOpen(m.id), true)}>
-                      Open
-                    </button>
-                  )}
-                  <button className="text-btn" disabled={busy} onClick={() => void run(() => onDuplicate(m.id), true)}>
-                    Duplicate
-                  </button>
-                  <button
-                    className="text-btn"
-                    disabled={busy}
-                    title="Save this document as an Open Poly .json file"
-                    onClick={() => void run(() => onExport(m.id))}
-                  >
-                    Export as JSON
-                  </button>
-                  {drive && (drive.states[m.id] === "unsynced" || drive.states[m.id] === "localOnly") && (
-                    <button
-                      className="text-btn"
-                      disabled={busy}
-                      title="Put this document in your Google Drive"
-                      onClick={() => void run(() => drive.onUpload(m.id))}
-                    >
-                      Put in Drive
-                    </button>
-                  )}
-                  {confirmDelete === m.id && drive && IN_DRIVE.has(drive.states[m.id]) ? (
-                    <>
-                      <button
-                        className="text-btn"
-                        disabled={busy}
-                        title="Delete the copy on this device. It stays in Google Drive and can be opened again."
-                        onClick={() => void run(() => onDelete(m.id))}
-                      >
-                        Remove from this device
-                      </button>
-                      <button
-                        className="text-btn docs-delete-confirm"
-                        disabled={busy}
-                        title="Delete it here and move it to Google Drive's trash"
-                        onClick={() => void run(() => drive.onDeleteEverywhere(m.id))}
-                      >
-                        Delete everywhere
-                      </button>
-                    </>
-                  ) : confirmDelete === m.id ? (
-                    <button
-                      className="text-btn docs-delete-confirm"
-                      disabled={busy}
-                      onClick={() => void run(() => onDelete(m.id))}
-                    >
-                      Really delete?
-                    </button>
-                  ) : (
-                    <button className="text-btn" disabled={busy} onClick={() => setConfirmDelete(m.id)}>
-                      Delete
-                    </button>
-                  )}
-                </div>
-              </li>
-            );
-          })}
-        </ul>
-      )}
-
-      {/* A Drive-only document's kind isn't known until it's downloaded, so only
-          the All tab lists them. */}
-      {drive && tab === "all" && drive.cloudOnly.length > 0 && (
-        <>
-          <h3 className="docs-section-title">In Google Drive, not on this device</h3>
+      ) : results ? (
+        results.folders.length + results.docs.length + results.cloud.length === 0 ? (
+          <p className="hint">Nothing called "{query.trim()}".</p>
+        ) : (
           <ul className="docs-list">
-            {drive.cloudOnly.map((r) => (
-              <li key={r.fileId} className="docs-row cloud-only">
-                <CloudThumb key={r.thumbnailUrl} url={r.thumbnailUrl} />
-                <div className="docs-row-main">
-                  <span className="docs-name docs-name--static">{r.name}</span>
-                  <span className="docs-sub">edited {timeAgo(Date.parse(r.modifiedTime))} · in Google Drive</span>
-                </div>
-                <div className="docs-row-actions">
-                  <button
-                    className="text-btn"
-                    disabled={busy}
-                    title="Bring it onto this device and keep it in sync with Google Drive"
-                    onClick={() => void run(() => drive.onOpenCloud(r.fileId), true)}
-                  >
-                    Sync and Open
-                  </button>
-                  {confirmDelete === r.fileId ? (
-                    <button
-                      className="text-btn docs-delete-confirm"
-                      disabled={busy}
-                      onClick={() => void run(() => drive.onTrashCloud(r.fileId))}
-                    >
-                      Move to Drive's trash?
-                    </button>
-                  ) : (
-                    <button className="text-btn" disabled={busy} onClick={() => setConfirmDelete(r.fileId)}>
-                      Delete
-                    </button>
-                  )}
-                </div>
-              </li>
-            ))}
+            {results.folders.map((f) =>
+              renderFolderRow(f, 0, {
+                childCount:
+                  folders.filter((x) => effectiveParent(x.parentId, folderById) === f.id).length +
+                  (metas ?? []).filter((m) => inTab(m, tab) && effectiveParent(m.folderId, folderById) === f.id).length,
+                path: folderPath(folders, f.parentId),
+              }),
+            )}
+            {results.docs.map((m) => renderDocRow(m, 0, folderPath(folders, m.folderId)))}
+            {results.cloud.map((r) => renderCloudRow(r, 0, folderPath(folders, r.folderId)))}
           </ul>
+        )
+      ) : (
+        <>
+          {noneOfKind && (
+            <div className="docs-empty">
+              <p className="hint">
+                {tab === "assemblies"
+                  ? "No assemblies yet. An assembly places parts from your other documents and joins them with mates."
+                  : tab === "parts"
+                    ? "No parts yet. A part is where you sketch and model."
+                    : "No documents yet."}
+              </p>
+              <div className="docs-empty-actions">
+                {tab !== "assemblies" && (
+                  <button className="text-btn" disabled={busy} onClick={() => onNew("part")}>
+                    ＋ New part
+                  </button>
+                )}
+                {tab !== "parts" && (
+                  <button className="text-btn" disabled={busy} onClick={() => onNew("assembly")}>
+                    ＋ New assembly
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
+          {rows.length > 0 && (
+            <ul className="docs-list">
+              {dragging && parentOf(dragging) !== null && (
+                <li>
+                  <div
+                    className={"docs-drop-top" + (dropTarget === "__top" ? " drop-target" : "")}
+                    {...dropProps(null, "__top")}
+                  >
+                    Drop here to move to the top level
+                  </div>
+                </li>
+              )}
+              {rows.map((r) =>
+                r.kind === "folder"
+                  ? renderFolderRow(r.folder, r.depth, { expanded: r.expanded, childCount: r.childCount })
+                  : r.kind === "doc"
+                    ? renderDocRow(r.meta, r.depth)
+                    : renderCloudRow(r.remote, r.depth),
+              )}
+            </ul>
+          )}
         </>
       )}
     </Modal>
   );
 }
 
-/** A Drive-only document's preview, from Drive's thumbnail link. Those links
- *  are short-lived and Google may refuse one, so any failure falls back to the
- *  cloud placeholder rather than a broken image. */
+/** "3 documents", "1 subfolder and 2 documents", "2 subfolders". */
+function describeContents(docs: number, subfolders: number): string {
+  const parts = [
+    subfolders ? plural(subfolders, "subfolder") : "",
+    docs || !subfolders ? plural(docs, "document") : "",
+  ];
+  return parts.filter(Boolean).join(" and ");
+}
+
+/** A folder outline (inline SVG, so it follows the theme's text colour), with
+ *  how many items it holds written on it when `count` is given. */
+/** "＋ New ▾", as on the topbar: the main half makes a part, ▾ offers Part,
+ *  Assembly and (below a rule) Folder. `inside`: a folder row's — everything
+ *  is made in that folder, and the titles say so. */
+function NewMenu({
+  disabled,
+  inside,
+  onPick,
+}: {
+  disabled: boolean;
+  inside?: string;
+  onPick: (what: "part" | "assembly" | "folder") => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const ref = useRef<HTMLDivElement>(null);
+  // Placed against the window, not the row: the list scrolls, and a menu on
+  // a row near its bottom would otherwise hang past the end. Opens upward
+  // when there's no room below; scrolling closes it.
+  const [place, setPlace] = useState<CSSProperties | undefined>(undefined);
+  useLayoutEffect(() => {
+    if (!open || !ref.current) return;
+    const r = ref.current.getBoundingClientRect();
+    const below = window.innerHeight - r.bottom;
+    setPlace({
+      position: "fixed",
+      right: Math.max(8, window.innerWidth - r.right),
+      left: "auto",
+      ...(below < 160 ? { bottom: window.innerHeight - r.top + 4, top: "auto" } : { top: r.bottom + 4 }),
+    });
+  }, [open]);
+  useEffect(() => {
+    if (!open) return;
+    const onDown = (e: PointerEvent) => {
+      if (!ref.current?.contains(e.target as Node)) setOpen(false);
+    };
+    const onScroll = () => setOpen(false);
+    window.addEventListener("pointerdown", onDown);
+    window.addEventListener("scroll", onScroll, true);
+    return () => {
+      window.removeEventListener("pointerdown", onDown);
+      window.removeEventListener("scroll", onScroll, true);
+    };
+  }, [open]);
+  const where = inside ? ` in “${inside}”` : "";
+  const pick = (what: "part" | "assembly" | "folder") => {
+    setOpen(false);
+    onPick(what);
+  };
+  return (
+    <div className="split-btn docs-new" ref={ref}>
+      <button
+        className="text-btn"
+        disabled={disabled}
+        title={`Create and open a new empty part${where}`}
+        onClick={() => pick("part")}
+      >
+        ＋ New
+      </button>
+      <button
+        className="text-btn split-btn-caret"
+        disabled={disabled}
+        title={`Create a part, an assembly or a folder${where}`}
+        aria-label={`Choose what to create${where}`}
+        aria-expanded={open}
+        onClick={() => setOpen((o) => !o)}
+      >
+        ▾
+      </button>
+      {open && (
+        <div className="mt-menu" role="menu" style={place}>
+          <button type="button" title={`A document you model parts in${where}`} onClick={() => pick("part")}>
+            Part
+          </button>
+          <button
+            type="button"
+            title={`A document that places parts from other documents and joins them with mates${where}`}
+            onClick={() => pick("assembly")}
+          >
+            Assembly
+          </button>
+          <div className="mt-menu-rule" role="separator" />
+          <button
+            type="button"
+            title={inside ? `A folder inside “${inside}”` : "A folder at the top level"}
+            onClick={() => pick("folder")}
+          >
+            Folder
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+export function FolderGlyph({ size, count, open = false }: { size: number; count?: number; open?: boolean }) {
+  const label = count !== undefined && count > 0 ? (count > 99 ? "99+" : String(count)) : null;
+  const line = { stroke: "currentColor", strokeWidth: 1.5, strokeLinejoin: "round" as const };
+  return (
+    <svg className="folder-glyph" width={size} height={size * 0.8} viewBox="0 0 30 24" aria-hidden="true">
+      {open ? (
+        <>
+          {/* Back panel, then the front flap tipped forward. */}
+          <path
+            d="M3 19.5V4.5A2.5 2.5 0 0 1 5.5 2h5.2l2.6 3h9.2A2.5 2.5 0 0 1 25 7.5V10"
+            fill="currentColor"
+            fillOpacity="0.08"
+            {...line}
+          />
+          <path
+            d="M3.2 20.6L7 11.6A2 2 0 0 1 8.8 10.3h18.4a1.3 1.3 0 0 1 1.2 1.8l-3.8 8.6A2 2 0 0 1 22.8 22H4.4a1.3 1.3 0 0 1-1.2-1.4z"
+            fill="currentColor"
+            fillOpacity="0.14"
+            {...line}
+          />
+        </>
+      ) : (
+        <path
+          d="M2 4.5A2.5 2.5 0 0 1 4.5 2h6.2l2.6 3h12.2A2.5 2.5 0 0 1 28 7.5v12A2.5 2.5 0 0 1 25.5 22h-21A2.5 2.5 0 0 1 2 19.5z"
+          fill="currentColor"
+          fillOpacity="0.14"
+          {...line}
+        />
+      )}
+      {label && (
+        <text
+          x={open ? 16 : 15}
+          y={open ? 18.6 : 17.5}
+          textAnchor="middle"
+          fontSize="8"
+          fontWeight="600"
+          fill="currentColor"
+        >
+          {label}
+        </text>
+      )}
+    </svg>
+  );
+}
+
+/** A document's preview from Drive's thumbnail link. Those links are
+ *  short-lived, every sync pass hands out fresh ones, and Google may refuse
+ *  one (it rate-limits them): a new link is tried off-screen and swapped in
+ *  only once it loads, so a refused refresh keeps the picture already shown.
+ *  With nothing to show, the cloud placeholder rather than a broken image. */
 function CloudThumb({ url, glyph = "☁" }: { url?: string; glyph?: string }) {
-  const [failed, setFailed] = useState(false);
-  if (!url || failed) return <div className="docs-thumb placeholder">{glyph}</div>;
-  return <img className="docs-thumb" src={url} alt="" referrerPolicy="no-referrer" onError={() => setFailed(true)} />;
+  const [shown, setShown] = useState<string | null>(null);
+  useEffect(() => {
+    if (!url) return;
+    let live = true;
+    const img = new Image();
+    img.referrerPolicy = "no-referrer";
+    img.onload = () => live && setShown(url);
+    img.src = url;
+    return () => {
+      live = false;
+    };
+  }, [url]);
+  if (!shown) return <div className="docs-thumb placeholder">{glyph}</div>;
+  return <img className="docs-thumb" src={shown} alt="" referrerPolicy="no-referrer" />;
 }
 
 /** Thumbnail Blob → data: URL. Not an object URL: the list re-reads its rows
@@ -484,8 +1183,9 @@ function CloudThumb({ url, glyph = "☁" }: { url?: string; glyph?: string }) {
  *  still showed it flashed a broken image. A data URL can't be revoked, and
  *  the old picture stays up until the new one is read (a few KB). A document
  *  that has not been captured yet has no blob: the empty placeholder. */
-export function Thumb({ thumb }: { thumb?: Blob }) {
+export function Thumb({ thumb, onStale }: { thumb?: Blob; onStale?: () => void }) {
   const [url, setUrl] = useState<string | null>(null);
+  const retried = useRef(false); // once: a picture that stays unreadable isn't worth a loop
   useEffect(() => {
     if (!thumb) {
       setUrl(null);
@@ -496,10 +1196,18 @@ export function Thumb({ thumb }: { thumb?: Blob }) {
     reader.onload = () => {
       if (live && typeof reader.result === "string") setUrl(reader.result);
     };
+    // A Blob read from IndexedDB can stop being readable once its record is
+    // rewritten (a move, a sync): keep whatever is shown and re-read the list,
+    // which hands out a fresh Blob.
+    reader.onerror = () => {
+      if (!live || retried.current) return;
+      retried.current = true;
+      onStale?.();
+    };
     reader.readAsDataURL(thumb);
     return () => {
       live = false;
     };
-  }, [thumb]);
+  }, [thumb, onStale]);
   return url ? <img className="docs-thumb" src={url} alt="" /> : <div className="docs-thumb placeholder" />;
 }

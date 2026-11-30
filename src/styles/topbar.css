@@ -69,6 +69,42 @@
   text-overflow: ellipsis;
 }
 
+/* The open document's folder, before its title: dim, and the title's
+   neighbour (the topbar's gap would detach them). Each folder is a link. */
+.doc-folder-path {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  max-width: 260px;
+  margin-right: -14px;
+  padding-left: 4px;
+  color: var(--text-7);
+  font-size: 13px;
+  white-space: nowrap;
+  overflow: hidden;
+}
+.doc-folder-link {
+  background: none;
+  border: none;
+  color: inherit;
+  font: inherit;
+  padding: 2px 1px;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  cursor: pointer;
+  border-radius: 3px;
+}
+.doc-folder-link:hover {
+  color: var(--text-3);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.doc-folder-sep {
+  margin: 0 5px;
+  flex: 0 0 auto;
+}
+
 .doc-title:hover {
   border: 1px solid var(--border-hover);
   background: var(--bg-raised);

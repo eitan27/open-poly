@@ -1,4 +1,5 @@
 import {
+  Fragment,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -286,6 +287,8 @@ import { featureIdOf, sameSelection, type DatumId, type Selection, type Selectio
 import { REPO_URL } from "./lib/repo";
 import { previewName } from "./lib/site";
 import { isUntitled } from "./storage/docNames";
+import { listMeta } from "./storage/db";
+import { ancestorsOf, listFolders, onFoldersChanged } from "./storage/folders";
 import { Viewport } from "./viewport/Viewport";
 import type { AssemblyDoc } from "./assembly/types";
 import { AssemblyPanel } from "./assembly/AssemblyPanel";
@@ -2124,6 +2127,32 @@ export default function App() {
     deleteDocument,
   });
   const [driveDialogOpen, setDriveDialogOpen] = useState(false);
+
+  // The open document's folder, shown dimmed before its title. Re-read when the
+  // document changes, when the Documents dialog closes, when sync changed
+  // documents, and on any folder or filing write (the agent's, say:
+  // storage/folders.ts announces them).
+  const [docFolderPath, setDocFolderPath] = useState<{ id: string; name: string }[]>([]);
+  // A breadcrumb folder clicked: Documents opens on it (All, expanded, shown).
+  const [docsFocusFolder, setDocsFocusFolder] = useState<string | null>(null);
+  const syncRevision = drive.snapshot?.localRevision ?? 0;
+  const [foldersRevision, setFoldersRevision] = useState(0);
+  useEffect(() => onFoldersChanged(() => setFoldersRevision((n) => n + 1)), []);
+  useEffect(() => {
+    if (docsDialogOpen || !activeId) return;
+    let live = true;
+    Promise.all([listMeta(), listFolders()])
+      .then(([metas, folders]) => {
+        if (!live) return;
+        const names = new Map(folders.map((f) => [f.id, f.name]));
+        const at = metas.find((m) => m.id === activeId)?.folderId;
+        setDocFolderPath(ancestorsOf(folders, at).map((id) => ({ id, name: names.get(id)! })));
+      })
+      .catch(() => {});
+    return () => {
+      live = false;
+    };
+  }, [activeId, docsDialogOpen, syncRevision, foldersRevision]);
 
   // --- The assembly workspace (src/assembly/, docs/ASSEMBLY-PLAN.md) ---------
   // Builds a part document that has never been built on this device, through
@@ -7644,6 +7673,28 @@ export default function App() {
               preview · {PREVIEW}
             </span>
           )}
+          {docFolderPath.length > 0 && (
+            // Each folder is its own link: Documents opens on that folder.
+            <nav className="doc-folder-path" aria-label="Folder">
+              {docFolderPath.map((f) => (
+                <Fragment key={f.id}>
+                  <button
+                    className="doc-folder-link"
+                    title={`Show “${f.name}” in Documents`}
+                    onClick={() => {
+                      setDocsFocusFolder(f.id);
+                      setDocsDialogOpen(true);
+                    }}
+                  >
+                    {f.name}
+                  </button>
+                  <span className="doc-folder-sep" aria-hidden>
+                    ›
+                  </span>
+                </Fragment>
+              ))}
+            </nav>
+          )}
           {/* Always a live input, never a button that becomes one: the swap hid the
             affordance behind hover and resized the control under the pointer. */}
           <input
@@ -7710,7 +7761,7 @@ export default function App() {
                       void newDocument("part");
                     }}
                   >
-                    Parts
+                    Part
                   </button>
                   <button
                     type="button"
@@ -7925,7 +7976,16 @@ export default function App() {
         {docsDialogOpen && (
           <DocumentsDialog
             activeId={activeId}
-            onClose={() => setDocsDialogOpen(false)}
+            focusFolder={docsFocusFolder}
+            onNew={(kind, folderId) => {
+              setDocsDialogOpen(false);
+              setDocsFocusFolder(null);
+              void newDocument(kind, folderId);
+            }}
+            onClose={() => {
+              setDocsDialogOpen(false);
+              setDocsFocusFolder(null);
+            }}
             onOpen={openDocument}
             onDuplicate={duplicateDocument}
             onDelete={deleteDocument}

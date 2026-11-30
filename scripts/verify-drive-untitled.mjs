@@ -96,7 +96,7 @@ check("device B: undo history survived the rename", after === before - 1, `${bef
 
 await b.page.locator(".docs-btn").click();
 await b.page.waitForTimeout(800);
-const here = await b.page.locator(".docs-row:not(.cloud-only) .docs-name").allTextContents();
+const here = await b.page.locator(".docs-row:not(.cloud-only) .docs-name-text").allTextContents();
 check(
   "device B: A's Untitled came down at connect, beside B's own Untitled 2",
   here.some((n) => n.trim() === "Untitled") && here.some((n) => n.startsWith("Untitled 2")),
@@ -135,7 +135,7 @@ check(
   !(await c.page.locator(".drive-dialog").isVisible()),
 );
 await c.page.waitForTimeout(400);
-const local = await c.page.locator(".docs-row:not(.cloud-only) .docs-name").allTextContents();
+const local = await c.page.locator(".docs-row:not(.cloud-only) .docs-name-text").allTextContents();
 check(
   "device C: all three Drive documents came down, and the empty starter is gone",
   local.length === 3 && (await c.page.locator(".docs-row.cloud-only").count()) === 0,

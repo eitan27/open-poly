@@ -91,6 +91,8 @@ import type {
   Vec2,
 } from "../document/types";
 import { listMeta } from "../storage/db";
+import { effectiveParent, folderPath, listFolders } from "../storage/folders";
+import { createFolder, moveDocument, moveFolder } from "../storage/folderOps";
 import type { MeshedEdges, MeshedFaces, ShapeMeshPayload } from "../kernel/types";
 import type { SectionViewState } from "../document/sectionView";
 import type { Selection } from "../selection/types";
@@ -124,6 +126,7 @@ import {
   type DimensionSpec,
   type Operation,
   type DocumentListing,
+  type FolderListing,
   type AnimationFrames,
   type InterferenceFindings,
   type AssemblySummary,
@@ -659,6 +662,9 @@ const DOCUMENT_OPS: ReadonlySet<Operation["op"]> = new Set([
   "newDocument",
   "renameDocument",
   "duplicateDocument",
+  "createFolder",
+  "moveDocument",
+  "moveFolder",
 ]);
 
 /** The ops that edit an open assembly (agent/assemblyOps.ts). `delete` is
@@ -1631,6 +1637,46 @@ export async function applyOperation(ctx: AgentContext, op: Operation): Promise<
           warnings: warnings && Object.keys(warnings).length ? warnings : undefined,
         };
       }
+      // Folders: filing only — none of these touches the open document.
+      case "createFolder": {
+        if (op.parentId && !(await listFolders()).some((f) => f.id === op.parentId)) {
+          throw new OpError("not_found", `No folder "${op.parentId}" — get ids from list_folders.`);
+        }
+        const folder = await createFolder(op.name, op.parentId ?? null);
+        return { ok: true, createdId: folder.id };
+      }
+      case "moveDocument": {
+        const id = op.id ?? ctx.documents.info().id;
+        if (op.folderId && !(await listFolders()).some((f) => f.id === op.folderId)) {
+          throw new OpError("not_found", `No folder "${op.folderId}" — get ids from list_folders.`);
+        }
+        // moveDoc ignores a document with no saved row yet, so (unlike rename)
+        // the active document gets no exemption: one that hasn't autosaved
+        // yet can't move.
+        if (!(await listMeta()).some((m) => m.id === id)) {
+          throw new OpError(
+            "not_found",
+            id === ctx.documents.info().id
+              ? "The open document hasn't been saved yet — try again in a second."
+              : `No document "${id}".`,
+          );
+        }
+        await moveDocument(id, op.folderId);
+        return { ok: true, createdId: id };
+      }
+      case "moveFolder": {
+        const folders = await listFolders();
+        if (!folders.some((f) => f.id === op.id)) throw new OpError("not_found", `No folder "${op.id}".`);
+        if (op.parentId && !folders.some((f) => f.id === op.parentId)) {
+          throw new OpError("not_found", `No folder "${op.parentId}" — get ids from list_folders.`);
+        }
+        try {
+          await moveFolder(op.id, op.parentId);
+        } catch (err) {
+          throw new OpError("invalid_op", String((err as Error).message));
+        }
+        return { ok: true, createdId: op.id };
+      }
     }
 
     ctx.setDoc(next);
@@ -1843,7 +1889,8 @@ export function getSceneSummary(ctx: AgentContext): SceneSummary {
  *  active one flagged — the agent's entry point for "continue yesterday's X". */
 export async function listDocuments(ctx: AgentContext): Promise<DocumentListing[]> {
   const activeId = ctx.documents.info().id;
-  const metas = await listMeta();
+  const [metas, folders] = await Promise.all([listMeta(), listFolders()]);
+  const byId = new Map(folders.map((f) => [f.id, f]));
   return metas.map((m) => ({
     id: m.id,
     name: m.name,
@@ -1853,6 +1900,19 @@ export async function listDocuments(ctx: AgentContext): Promise<DocumentListing[
     partCount: m.partCount,
     ...(m.kind === "assembly" ? { instanceCount: m.instanceCount ?? 0, mateCount: m.mateCount ?? 0 } : {}),
     active: m.id === activeId,
+    ...(effectiveParent(m.folderId, byId) ? { folderId: m.folderId, folderPath: folderPath(folders, m.folderId) } : {}),
+  }));
+}
+
+/** Every folder, with its path from the top (the `folders` read). */
+export async function listFolderTree(): Promise<FolderListing[]> {
+  const folders = await listFolders();
+  const byId = new Map(folders.map((f) => [f.id, f]));
+  return folders.map((f) => ({
+    id: f.id,
+    name: f.name,
+    parentId: effectiveParent(f.parentId, byId),
+    path: folderPath(folders, f.id),
   }));
 }
 

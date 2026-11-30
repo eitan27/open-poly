@@ -10,12 +10,14 @@ import {
   duplicateDoc,
   listMeta,
   loadDoc,
+  moveDoc,
   putDoc,
   putMeshesIfUnchanged,
   renameDoc,
   type StoredDoc,
 } from "./db";
 import { createDocument } from "../document/document";
+import { __resetFoldersForTests } from "./folders";
 
 function record(id: string, name: string, overrides: Partial<StoredDoc> = {}): StoredDoc {
   return {
@@ -31,6 +33,7 @@ function record(id: string, name: string, overrides: Partial<StoredDoc> = {}): S
 beforeEach(() => {
   globalThis.indexedDB = new IDBFactory();
   __resetDBForTests();
+  __resetFoldersForTests();
 });
 
 describe("putDoc / loadDoc / listMeta", () => {
@@ -262,5 +265,66 @@ describe("putMeshesIfUnchanged", () => {
     // A corrupt assembly still gets a meta row (so it can be exported or deleted).
     await putDoc(record("b", "Broken", { assembly: { instances: [], mates: "nope", variables: [] } as never }));
     expect((await listMeta()).find((m) => m.id === "b")).toMatchObject({ mateCount: 0 });
+  });
+});
+
+describe("folderId (meta-only)", () => {
+  it("survives autosaves and mesh writes; moveDoc changes it without bumping updatedAt", async () => {
+    await putDoc(record("a", "Doc", { updatedAt: 5 }), { folderId: "f1" });
+    expect((await listMeta())[0].folderId).toBe("f1");
+    await putDoc(record("a", "Doc", { updatedAt: 6 })); // autosave knows nothing of folders
+    expect((await listMeta())[0].folderId).toBe("f1");
+    await putMeshesIfUnchanged("a", 6, []);
+    expect((await listMeta())[0].folderId).toBe("f1");
+    await moveDoc("a", "f2");
+    expect((await listMeta())[0]).toMatchObject({ folderId: "f2", updatedAt: 6 });
+    await moveDoc("a", null);
+    expect((await listMeta())[0]).not.toHaveProperty("folderId");
+    await putDoc(record("a", "Doc", { updatedAt: 7 }), { folderId: "f3" });
+    await putDoc(record("a", "Doc", { updatedAt: 8 }), { folderId: null });
+    expect((await listMeta())[0]).not.toHaveProperty("folderId");
+    // The full record never carries it.
+    expect(await loadDoc("a")).not.toHaveProperty("folderId");
+  });
+
+  it("a duplicate lands in its source's folder", async () => {
+    await putDoc(record("a", "Doc"), { folderId: "f1" });
+    await duplicateDoc("a", "b", "Copy of Doc");
+    expect((await listMeta()).find((x) => x.id === "b")?.folderId).toBe("f1");
+  });
+
+  it("a tab on a build from before folders rewriting the document's rows can't unfile it", async () => {
+    await putDoc(record("a", "Doc", { updatedAt: 5 }));
+    await moveDoc("a", "f1", 1234);
+    // What an old build's autosave does: put both rows back, knowing nothing
+    // of folders (its meta row has no folderId).
+    await new Promise<void>((resolve, reject) => {
+      const req = globalThis.indexedDB.open("open-poly");
+      req.onsuccess = () => {
+        const t = req.result.transaction(["documents", "meta"], "readwrite");
+        const rec = record("a", "Doc", { updatedAt: 9 });
+        t.objectStore("documents").put(rec);
+        t.objectStore("meta").put({ id: "a", name: "Doc", createdAt: 1, updatedAt: 9, featureCount: 0, partCount: 0 });
+        t.oncomplete = () => {
+          req.result.close();
+          resolve();
+        };
+        t.onerror = () => reject(t.error);
+      };
+      req.onerror = () => reject(req.error);
+    });
+    expect((await listMeta())[0]).toMatchObject({ updatedAt: 9, folderId: "f1", movedAt: 1234 });
+  });
+
+  it("deleting a document drops its placement", async () => {
+    await putDoc(record("a", "Doc"), { folderId: "f1" });
+    await deleteDoc("a");
+    await putDoc(record("a", "Doc")); // the same id again (an import of its file)
+    expect((await listMeta())[0]).not.toHaveProperty("folderId");
+  });
+
+  it("moveDoc on a missing document is a no-op", async () => {
+    await moveDoc("nope", "f1");
+    expect(await listMeta()).toEqual([]);
   });
 });

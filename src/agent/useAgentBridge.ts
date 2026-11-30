@@ -14,6 +14,7 @@ import {
   readSceneSummary,
   getSelection,
   listDocuments,
+  listFolderTree,
   screenshot,
   type AgentContext,
   type AgentMesh,
@@ -194,6 +195,8 @@ export function useAgentBridge(deps: BridgeDeps): AgentBridge {
           return getSelection(ctx);
         case "documents":
           return listDocuments(ctx); // async — the bridge awaits handler results
+        case "folders":
+          return listFolderTree(); // async
         case "screenshot":
           return screenshot(ctx, q.view ? { view: q.view } : undefined);
         case "animateMate":

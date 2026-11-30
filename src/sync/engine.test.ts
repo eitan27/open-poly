@@ -12,10 +12,13 @@ import {
   putDoc,
   renameDoc,
   deleteDoc,
+  moveDoc,
   setThumb,
   type StoredDoc,
 } from "../storage/db";
 import { addFeature, createDocument, seedDocument } from "../document/document";
+import { __resetFoldersForTests, listFolders, deleteFolder, type Folder } from "../storage/folders";
+import { createFolder, deleteFolderKeepContents, moveDocument, moveFolder, renameFolder } from "../storage/folderOps";
 import type { Document } from "../document/types";
 import { handleMockDrive } from "../../server/drive/mockDrive";
 import { memoryKV, type KVLike } from "../../server/drive/kv";
@@ -63,6 +66,7 @@ function switchTo(d: Device) {
   globalThis.indexedDB = d.idb;
   __resetDBForTests();
   __resetSyncStoreForTests();
+  __resetFoldersForTests();
   current = d;
 }
 async function on<T>(d: Device, fn: () => Promise<T>): Promise<T> {
@@ -936,5 +940,516 @@ describe("assemblies", () => {
     const doc = withVar("10");
     expect(await docHash("Bracket", doc)).toBe(await docHash("Bracket", doc, undefined));
     expect(await docHash("Bracket", doc, createAssembly())).not.toBe(await docHash("Bracket", doc));
+  });
+});
+
+// --- Folders (docs/FOLDERS-PLAN.md, F2) -------------------------------------
+
+/** Every file in the shared mock Drive (docs and folders), not trashed. */
+function driveAll() {
+  return [...kv.data.entries()]
+    .filter(([k]) => k.startsWith("mockdrive:"))
+    .map(
+      ([, v]) =>
+        JSON.parse(v) as {
+          id: string;
+          name: string;
+          trashed: boolean;
+          parents: string[];
+          mimeType: string;
+          appProperties: Record<string, string>;
+        },
+    )
+    .filter((f) => !f.trashed);
+}
+/** The Drive path of a live file by name: folder names from "Open Poly" down. */
+function drivePath(name: string): string[] {
+  const all = driveAll();
+  const byId = new Map(all.map((f) => [f.id, f]));
+  const f = all.find((x) => x.name === name || x.name === `${name}.openpoly.json`);
+  if (!f) return ["<missing>"];
+  const path: string[] = [];
+  for (let p = byId.get(f.parents[0]); p && p.name !== "Open Poly"; p = byId.get(p.parents[0])) path.unshift(p.name);
+  return path;
+}
+const metaOf = async (id: string) => (await listMeta()).find((m) => m.id === id);
+const folderNamed = async (name: string): Promise<Folder | undefined> =>
+  (await listFolders()).find((f) => f.name === name);
+
+describe("folders", () => {
+  it("a folder and the document filed in it reach Drive and another device, under the same ids", async () => {
+    const a = device();
+    let folderId = "";
+    await on(a, async () => {
+      folderId = (await createFolder("Brackets", null)).id;
+      await putDoc(rec("d1", "Hinge"), { folderId });
+      await a.engine.sync();
+      expect(drivePath("Hinge")).toEqual(["Brackets"]);
+      expect(driveAll().find((f) => f.name === "Brackets")?.appProperties.openpolyFolderId).toBe(folderId);
+    });
+    const b = device();
+    await on(b, async () => {
+      await b.engine.sync();
+      expect((await listFolders()).map((f) => [f.id, f.name])).toEqual([[folderId, "Brackets"]]);
+      expect(b.engine.snapshot.cloudOnly[0]).toMatchObject({ name: "Hinge", folderId });
+      const id = await b.engine.download(b.engine.snapshot.cloudOnly[0].fileId);
+      expect((await metaOf(id))?.folderId).toBe(folderId);
+    });
+  });
+
+  it("empty folders sync too, nested", async () => {
+    const a = device();
+    await on(a, async () => {
+      const top = await createFolder("Top", null);
+      await createFolder("Inner", top.id);
+      await a.engine.sync();
+      expect(drivePath("Inner")).toEqual(["Top"]);
+    });
+    const b = device();
+    await on(b, async () => {
+      await b.engine.sync();
+      const inner = await folderNamed("Inner");
+      expect(inner?.parentId).toBe((await folderNamed("Top"))?.id);
+    });
+  });
+
+  it("moves and renames travel both ways", async () => {
+    const a = device();
+    const b = device();
+    let x = "";
+    let y = "";
+    await on(a, async () => {
+      x = (await createFolder("X", null)).id;
+      y = (await createFolder("Y", null)).id;
+      await putDoc(rec("d1", "Part"), { folderId: x });
+      await a.engine.sync();
+    });
+    await on(b, async () => {
+      await b.engine.sync();
+      await b.engine.download(b.engine.snapshot.cloudOnly[0].fileId);
+      // B files the document in Y and renames X.
+      await moveDocument("d1", y);
+      await renameFolder(x, "X renamed");
+      await b.engine.sync();
+      expect(drivePath("Part")).toEqual(["Y"]);
+      expect(driveAll().some((f) => f.name === "X renamed")).toBe(true);
+    });
+    await on(a, async () => {
+      await a.engine.sync();
+      expect((await metaOf("d1"))?.folderId).toBe(y);
+      expect((await listFolders()).find((f) => f.id === x)?.name).toBe("X renamed");
+      // A moves folder Y inside X: B follows.
+      await moveFolder(y, x);
+      await a.engine.sync();
+      expect(drivePath("Part")).toEqual(["X renamed", "Y"]);
+    });
+    await on(b, async () => {
+      await b.engine.sync();
+      expect((await listFolders()).find((f) => f.id === y)?.parentId).toBe(x);
+    });
+  });
+
+  it("a move doesn't count as a content change (no download, no conflict)", async () => {
+    const a = device();
+    await on(a, async () => {
+      const f = await createFolder("F", null);
+      await putDoc(rec("d1", "Part", withVar("1")));
+      await a.engine.sync();
+      await moveDocument("d1", f.id);
+      await a.engine.sync();
+      await edit("d1", "2");
+      await a.engine.sync();
+      expect(a.engine.snapshot.docStates.d1).toBe("synced");
+      expect(a.engine.snapshot.issues).toEqual([]);
+      expect(driveVar("Part")).toBe("2");
+    });
+  });
+
+  it("a document the user filed in a Drive folder of their own shows at the top level and stays put in Drive", async () => {
+    const a = device();
+    await on(a, async () => {
+      const f = await createFolder("Ours", null);
+      await putDoc(rec("d1", "Part"), { folderId: f.id });
+      await a.engine.sync();
+    });
+    // The user drags the file into a Drive folder the app never made.
+    const file = driveAll().find((f) => f.name === "Part.openpoly.json")!;
+    const raw = [...kv.data].find(([, v]) => JSON.parse(v).id === file.id)!;
+    kv.data.set(raw[0], JSON.stringify({ ...JSON.parse(raw[1]), parents: ["users-own-folder"], version: "99" }));
+    await on(a, async () => {
+      await a.engine.sync();
+      expect((await metaOf("d1"))?.folderId).toBeUndefined();
+      await a.engine.sync();
+      const after = driveAll().find((f) => f.id === file.id)!;
+      expect(after.parents).toEqual(["users-own-folder"]); // not moved back
+    });
+  });
+
+  it("deleting a folder here (keep documents) trashes it in Drive and moves its documents up", async () => {
+    const a = device();
+    const b = device();
+    let f = "";
+    await on(a, async () => {
+      f = (await createFolder("Old", null)).id;
+      await putDoc(rec("d1", "Part"), { folderId: f });
+      await a.engine.sync();
+    });
+    await on(b, async () => {
+      await b.engine.sync();
+      await b.engine.download(b.engine.snapshot.cloudOnly[0].fileId);
+    });
+    await on(a, async () => {
+      await deleteFolderKeepContents(f);
+      await a.engine.sync();
+      expect(driveAll().some((x) => x.name === "Old")).toBe(false);
+      expect(drivePath("Part")).toEqual([]);
+      expect(driveVar("Part")).not.toBeUndefined(); // the document wasn't trashed with it
+    });
+    await on(b, async () => {
+      await b.engine.sync();
+      expect(await listFolders()).toEqual([]);
+      expect((await metaOf("d1"))?.folderId).toBeUndefined();
+      expect(b.engine.snapshot.issues).toEqual([]);
+    });
+  });
+
+  it("deleting a folder here never trashes a document in it this device didn't know about", async () => {
+    const a = device();
+    const b = device();
+    let f = "";
+    await on(a, async () => {
+      f = (await createFolder("Shared", null)).id;
+      await a.engine.sync();
+    });
+    await on(b, async () => {
+      await b.engine.sync();
+      await putDoc(rec("b1", "From B"), { folderId: f });
+      await b.engine.sync();
+      expect(drivePath("From B")).toEqual(["Shared"]);
+    });
+    await on(a, async () => {
+      // A hasn't synced since B's upload: it deletes the folder, thinking it empty.
+      await deleteFolder(f);
+      await a.engine.sync();
+      expect(driveAll().some((x) => x.name === "Shared")).toBe(false);
+      expect(drivePath("From B")).toEqual([]); // rescued to the top
+    });
+  });
+
+  it("a folder deleted in Drive goes here too: what Drive never had moves to the top and is reported, synced documents ask", async () => {
+    const a = device();
+    const b = device();
+    let f = "";
+    await on(a, async () => {
+      f = (await createFolder("Gone", null)).id;
+      await putDoc(rec("d1", "Synced"), { folderId: f });
+      await a.engine.sync();
+    });
+    await on(b, async () => {
+      await b.engine.sync();
+      await b.engine.download(b.engine.snapshot.cloudOnly[0].fileId);
+      await putDoc(rec("b2", "Private"), { folderId: f });
+      await b.engine.keepLocalOnly("b2");
+      // Not synced yet: a document and a folder Drive has never seen.
+      await putDoc(rec("b3", "Draft"), { folderId: f });
+      await createFolder("Sub", f);
+    });
+    // A deletes the folder with its document (Delete everywhere, then the folder).
+    await on(a, async () => {
+      await a.engine.deleteEverywhere("d1");
+      await deleteFolder(f);
+      await a.engine.sync();
+      expect(driveAll().some((x) => x.name === "Gone")).toBe(false);
+    });
+    await on(b, async () => {
+      await b.engine.sync();
+      expect((await listFolders()).map((x) => [x.name, x.parentId])).toEqual([["Sub", null]]);
+      expect((await metaOf("b2"))?.folderId).toBeUndefined();
+      expect((await metaOf("b3"))?.folderId).toBeUndefined();
+      expect(b.engine.snapshot.issues).toMatchObject([{ kind: "remoteGone", docId: "d1" }]);
+      const [r] = b.engine.snapshot.folderRescues;
+      expect(b.engine.snapshot.folderRescues).toHaveLength(1);
+      expect(r).toMatchObject({ folder: "Gone", to: null, folders: ["Sub"] });
+      expect([...r.docs].sort()).toEqual(["Draft", "Private"]); // not "Synced": it has its own question
+      expect(drivePath("Draft")).toEqual([]); // uploaded where it is now
+      expect(driveAll().some((x) => x.name === "Gone")).toBe(false); // never made again
+      await b.engine.sync();
+      expect(b.engine.snapshot.folderRescues).toEqual([]); // reported once
+    });
+  });
+
+  it("what a deleted folder held goes to the nearest folder that stays", async () => {
+    const a = device();
+    const b = device();
+    let outer = "";
+    let inner = "";
+    await on(a, async () => {
+      outer = (await createFolder("Outer", null)).id;
+      inner = (await createFolder("Inner", outer)).id;
+      await a.engine.sync();
+    });
+    await on(b, async () => {
+      await b.engine.sync();
+      await putDoc(rec("b1", "Draft"), { folderId: inner });
+    });
+    await on(a, async () => {
+      await deleteFolder(inner);
+      await a.engine.sync();
+    });
+    await on(b, async () => {
+      await b.engine.sync();
+      expect((await metaOf("b1"))?.folderId).toBe(outer);
+      expect(b.engine.snapshot.folderRescues).toMatchObject([{ folder: "Inner", to: "Outer", docs: ["Draft"] }]);
+      expect(drivePath("Draft")).toEqual(["Outer"]);
+    });
+  });
+
+  it("a document re-uploaded after its folder was deleted in Drive goes to the top level", async () => {
+    const a = device();
+    const b = device();
+    let f = "";
+    await on(a, async () => {
+      f = (await createFolder("Phoenix", null)).id;
+      await putDoc(rec("d1", "Part"), { folderId: f });
+      await a.engine.sync();
+    });
+    await on(b, async () => {
+      await b.engine.sync();
+      await b.engine.download(b.engine.snapshot.cloudOnly[0].fileId);
+    });
+    await on(a, async () => {
+      await a.engine.deleteEverywhere("d1");
+      await deleteFolder(f);
+      await a.engine.sync();
+    });
+    await on(b, async () => {
+      await b.engine.sync();
+      expect(b.engine.snapshot.folderRescues).toEqual([]); // synced: it asks instead
+      await b.engine.resolve("d1", { kind: "keepLocal" });
+      expect(drivePath("Part")).toEqual([]);
+      expect(driveAll().some((x) => x.name === "Phoenix")).toBe(false);
+    });
+  });
+
+  it("a document moved on both devices lands where it was moved last", async () => {
+    const a = device();
+    const b = device();
+    let x = "";
+    let y = "";
+    let z = "";
+    await on(a, async () => {
+      x = (await createFolder("X", null)).id;
+      y = (await createFolder("Y", null)).id;
+      z = (await createFolder("Z", null)).id;
+      await putDoc(rec("d1", "Part"), { folderId: x });
+      await a.engine.sync();
+    });
+    await on(b, async () => {
+      await b.engine.sync();
+      await b.engine.download(b.engine.snapshot.cloudOnly[0].fileId);
+    });
+    // Round 1: B moves first and syncs; A's move came later → A's wins.
+    await on(b, async () => {
+      await moveDoc("d1", y, 1_000);
+      await b.engine.sync();
+      expect(drivePath("Part")).toEqual(["Y"]);
+    });
+    await on(a, async () => {
+      await moveDoc("d1", z, 2_000);
+      await a.engine.sync();
+      expect(drivePath("Part")).toEqual(["Z"]);
+      expect((await metaOf("d1"))?.folderId).toBe(z);
+    });
+    await on(b, async () => {
+      await b.engine.sync();
+      expect((await metaOf("d1"))?.folderId).toBe(z);
+    });
+    // Round 2: B moves (later) and syncs; A's own move was earlier → B's wins.
+    await on(b, async () => {
+      await moveDoc("d1", y, 4_000);
+      await b.engine.sync();
+    });
+    await on(a, async () => {
+      await moveDoc("d1", x, 3_000);
+      await a.engine.sync();
+      expect(drivePath("Part")).toEqual(["Y"]);
+      expect((await metaOf("d1"))?.folderId).toBe(y);
+    });
+  });
+
+  it("links made before folders existed don't move anything", async () => {
+    const a = device();
+    await on(a, async () => {
+      await putDoc(rec("d1", "Part"));
+      await a.engine.sync();
+      // Strip the folder bookkeeping, as an older build would have written it.
+      const link = (await listSyncLinks()).find((l) => l.docId === "d1")!;
+      const { syncedFolderId: _f, syncedParentFile: _p, ...old } = link;
+      const { putSyncLink } = await import("./syncStore");
+      await putSyncLink(old);
+      await a.engine.sync();
+      expect(drivePath("Part")).toEqual([]);
+      expect((await metaOf("d1"))?.folderId).toBeUndefined();
+      expect(a.engine.snapshot.docStates.d1).toBe("synced");
+    });
+  });
+
+  it("a device that edited offline on a build from before folders keeps its edit and picks up the folder", async () => {
+    const a = device();
+    const b = device();
+    let f = "";
+    await on(a, async () => {
+      await putDoc(rec("d1", "Part", withVar("1")));
+      await a.engine.sync();
+    });
+    await on(b, async () => {
+      await b.engine.sync();
+      await b.engine.download(b.engine.snapshot.cloudOnly[0].fileId);
+      // B's link as a build from before folders wrote it…
+      const link = (await listSyncLinks()).find((l) => l.docId === "d1")!;
+      const { syncedFolderId: _f, syncedParentFile: _p, ...old } = link;
+      const { putSyncLink } = await import("./syncStore");
+      await putSyncLink(old);
+      // …and an edit made offline there.
+      await edit("d1", "2");
+    });
+    // Meanwhile A (on the new build) files the document in a folder.
+    await on(a, async () => {
+      f = (await createFolder("Brackets", null)).id;
+      await moveDocument("d1", f);
+      await a.engine.sync();
+      expect(drivePath("Part")).toEqual(["Brackets"]);
+    });
+    // B refreshes onto the new build and syncs: its edit goes up, unharmed,
+    // and the document is filed where A put it.
+    await on(b, async () => {
+      await b.engine.sync();
+      expect(b.engine.snapshot.issues).toEqual([]);
+      expect(driveVar("Part")).toBe("2");
+      expect(drivePath("Part")).toEqual(["Brackets"]);
+      expect((await metaOf("d1"))?.folderId).toBe(f);
+    });
+  });
+
+  it("a document downloaded outside a pass, in a folder made since, is filed there by the next pass", async () => {
+    const a = device();
+    const b = device();
+    let f = "";
+    await on(a, async () => {
+      await putDoc(rec("d1", "Part"));
+      await a.engine.sync();
+    });
+    await on(b, async () => {
+      await b.engine.sync(); // B now lists Part as Drive-only, at the top level
+    });
+    await on(a, async () => {
+      f = (await createFolder("Brackets", null)).id;
+      await moveDocument("d1", f);
+      await a.engine.sync();
+    });
+    await on(b, async () => {
+      // Sync and Open, from B's (stale) list: no pass has seen "Brackets" yet.
+      const id = await b.engine.download(b.engine.snapshot.cloudOnly[0].fileId);
+      await b.engine.sync();
+      expect((await metaOf(id))?.folderId).toBe(f);
+      expect(drivePath("Part")).toEqual(["Brackets"]);
+    });
+  });
+
+  it("Keep both puts the conflict copy next to the original", async () => {
+    const a = device();
+    const b = device();
+    let f = "";
+    await on(a, async () => {
+      f = (await createFolder("Brackets", null)).id;
+      await putDoc(rec("d1", "Part", withVar("0")), { folderId: f });
+      await a.engine.sync();
+    });
+    await on(b, async () => {
+      await b.engine.sync();
+      await b.engine.download(b.engine.snapshot.cloudOnly[0].fileId);
+    });
+    await on(a, async () => {
+      await edit("d1", "A");
+      await a.engine.sync();
+    });
+    await on(b, async () => {
+      await edit("d1", "B");
+      await b.engine.sync();
+      await b.engine.resolve("d1", { kind: "keepBoth" });
+      const copy = (await listMeta()).find((m) => m.name === "Part (conflict copy)");
+      expect(copy?.folderId).toBe(f);
+      expect(drivePath("Part (conflict copy)")).toEqual(["Brackets"]);
+    });
+  });
+
+  it("the report of what a deleted folder held survives a pass that fails after it", async () => {
+    const a = device();
+    const b = device();
+    let f = "";
+    await on(a, async () => {
+      f = (await createFolder("Scratch", null)).id;
+      await a.engine.sync();
+    });
+    await on(b, async () => {
+      await b.engine.sync();
+      await putDoc(rec("b1", "Draft"), { folderId: f });
+      await b.engine.keepLocalOnly("b1");
+    });
+    await on(a, async () => {
+      await deleteFolder(f);
+      await a.engine.sync();
+    });
+    await on(b, async () => {
+      // The pass gets as far as folders, then Drive's document listing fails.
+      const api = (b.engine as unknown as { api: { listDocs: () => Promise<unknown> } }).api;
+      const listDocs = api.listDocs;
+      api.listDocs = () => Promise.reject(new Error("offline"));
+      await b.engine.sync().catch(() => {});
+      api.listDocs = listDocs;
+      expect(b.engine.snapshot.folderRescues).toMatchObject([{ folder: "Scratch", docs: ["Draft"] }]);
+    });
+  });
+
+  it("a name clash only counts between documents in the same folder", async () => {
+    const a = device();
+    let f = "";
+    await on(a, async () => {
+      f = (await createFolder("V1", null)).id;
+      await putDoc(rec("a1", "Bracket", withVar("1")), { folderId: f });
+      await a.engine.sync();
+    });
+    const b = device(undefined, undefined, true);
+    await on(b, async () => {
+      await putDoc(rec("b1", "Bracket", withVar("2"))); // top level: no clash with V1/Bracket
+      await b.engine.sync();
+      expect(b.engine.snapshot.issues).toEqual([]);
+      expect(b.engine.snapshot.docStates.b1).toBe("synced");
+    });
+  });
+
+  it("both devices moving the same folder into each other doesn't loop", async () => {
+    const a = device();
+    const b = device();
+    let p = "";
+    let q = "";
+    await on(a, async () => {
+      p = (await createFolder("P", null)).id;
+      q = (await createFolder("Q", null)).id;
+      await a.engine.sync();
+    });
+    await on(b, async () => {
+      await b.engine.sync();
+      await moveFolder(p, q); // B: P inside Q
+      await b.engine.sync();
+    });
+    await on(a, async () => {
+      await moveFolder(q, p); // A (not synced yet): Q inside P
+      await a.engine.sync();
+      const fs = await listFolders();
+      const byId = new Map(fs.map((x) => [x.id, x]));
+      // Whatever won, there's no cycle.
+      expect(!(byId.get(p)!.parentId === q && byId.get(q)!.parentId === p)).toBe(true);
+    });
   });
 });

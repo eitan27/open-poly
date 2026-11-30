@@ -93,7 +93,8 @@ export interface UsePersistedDocumentsResult {
   setDocRecoveryBanner: (banner: DocRecoveryBanner) => void;
   openDocument: (id: string) => Promise<void>;
   /** Defaults to a part. */
-  newDocument: (kind?: "part" | "assembly") => Promise<void>;
+  /** `folderId`: file it there (Documents' New on a folder row). */
+  newDocument: (kind?: "part" | "assembly", folderId?: string | null) => Promise<void>;
   duplicateDocument: (id: string) => Promise<void>;
   deleteDocument: (id: string) => Promise<void>;
   renameDocument: (id: string, name: string) => Promise<void>;
@@ -440,7 +441,7 @@ export function usePersistedDocuments({
   );
 
   const newDocument = useCallback(
-    async (kind: "part" | "assembly" = "part") => {
+    async (kind: "part" | "assembly" = "part", folderId: string | null = null) => {
       captureThumb(docIdRef.current!);
       await flushSave();
       const metas = await listMeta();
@@ -453,7 +454,7 @@ export function usePersistedDocuments({
         createdAt: now,
         updatedAt: now,
       };
-      await putDoc(record); // exists in the list before it's ever edited
+      await putDoc(record, folderId ? { folderId } : {}); // exists in the list before it's ever edited
       adoptRecord(record);
     },
     [flushSave, adoptRecord, captureThumb],
