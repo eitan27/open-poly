@@ -1,5 +1,14 @@
 [
   {
+    "date": "2026-11-30",
+    "items": [
+      "Folders: sort your documents into folders and subfolders, and drag things between them",
+      "With Google Drive sync on, your folders show up in Drive too"
+    ],
+    "bold": ["Folders"],
+    "try": "Press the “Open…” button and pick “Folder” from the ＋ New ▾ menu"
+  },
+  {
     "date": "2026-11-29",
     "items": ["Grouped toolbar: related tools now sit behind dropdown ▾ menus, so every tool fits on a laptop screen"],
     "bold": ["Grouped toolbar"],
