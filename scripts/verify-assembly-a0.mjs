@@ -95,6 +95,7 @@ check("and still named Arm", (await title()) === "Arm", await title());
 
 // 5. Documents dialog tabs.
 await page.locator(".docs-btn").click();
+await page.locator(".docs-row .docs-name").first().waitFor(); // the list reads in after the dialog opens
 const rowNames = async () =>
   page.locator(".docs-row .docs-name").evaluateAll((els) => els.map((e) => e.textContent?.trim() ?? ""));
 const all = await rowNames();

@@ -7,12 +7,14 @@
 // drop its link in the same transaction; the engine treats a link whose
 // document is gone as "removed from this device" and drops it then.
 
+import { FOLDER_LINKS, foldersDbTx } from "../storage/folders";
+
 const DB_NAME = "open-poly-sync";
-// v2 adds `folderLinks`. Safe to bump: every build that opens this database
-// closes its connection on `versionchange` (below), unlike "open-poly".
-const DB_VERSION = 2;
+// Version 1, and it stays there: folders keep their Drive links in the
+// folders database instead (FOLDER_LINKS, storage/folders.ts), so a tab still
+// on a build from before folders keeps syncing alongside a newer one.
+const DB_VERSION = 1;
 const LINKS = "links";
-const FOLDER_LINKS = "folderLinks";
 
 /** How one local document relates to Google Drive, under one Google account
  *  (`account` = the email it was linked under; links made under another
@@ -68,9 +70,6 @@ function openDB(): Promise<IDBDatabase> {
     const req = indexedDB.open(DB_NAME, DB_VERSION);
     req.onupgradeneeded = () => {
       if (!req.result.objectStoreNames.contains(LINKS)) req.result.createObjectStore(LINKS, { keyPath: "docId" });
-      if (!req.result.objectStoreNames.contains(FOLDER_LINKS)) {
-        req.result.createObjectStore(FOLDER_LINKS, { keyPath: "folderId" });
-      }
     };
     req.onsuccess = () => {
       const db = req.result;
@@ -87,15 +86,11 @@ function openDB(): Promise<IDBDatabase> {
   return dbPromise;
 }
 
-async function tx<T>(
-  mode: IDBTransactionMode,
-  fn: (s: IDBObjectStore) => IDBRequest<T> | void,
-  store: string = LINKS,
-): Promise<T> {
+async function tx<T>(mode: IDBTransactionMode, fn: (s: IDBObjectStore) => IDBRequest<T> | void): Promise<T> {
   const db = await openDB();
   return new Promise<T>((resolve, reject) => {
-    const t = db.transaction(store, mode);
-    const req = fn(t.objectStore(store));
+    const t = db.transaction(LINKS, mode);
+    const req = fn(t.objectStore(LINKS));
     t.oncomplete = () => resolve(req ? req.result : (undefined as T));
     t.onerror = () => reject(t.error);
     t.onabort = () => reject(t.error);
@@ -119,11 +114,11 @@ export function deleteSyncLink(docId: string): Promise<void> {
 }
 
 export function listFolderLinks(): Promise<FolderLink[]> {
-  return tx<FolderLink[]>("readonly", (s) => s.getAll(), FOLDER_LINKS);
+  return foldersDbTx<FolderLink[]>("readonly", (s) => s.getAll(), FOLDER_LINKS);
 }
 
 export function putFolderLink(link: FolderLink): Promise<void> {
-  return tx<void>(
+  return foldersDbTx<void>(
     "readwrite",
     (s) => {
       s.put(link);
@@ -133,7 +128,7 @@ export function putFolderLink(link: FolderLink): Promise<void> {
 }
 
 export function deleteFolderLink(folderId: string): Promise<void> {
-  return tx<void>(
+  return foldersDbTx<void>(
     "readwrite",
     (s) => {
       s.delete(folderId);

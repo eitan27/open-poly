@@ -133,8 +133,17 @@ SHOTS && (await desktop.page.screenshot({ path: `${SHOTS}/drive-folders-desktop.
 // --- desktop: move the document out, make a folder ------------------------------
 await row(desktop.page, "Bracket").locator(".text-btn", { hasText: "Move to…" }).click();
 await desktop.page.locator(".docs-move-option", { hasText: "Top level" }).click();
-await desktop.page.waitForTimeout(300);
-check("desktop: Bracket at the top level", (await indent(row(desktop.page, "Bracket"))) === 0);
+// The list re-reads after the move (and a sync pass may re-read it again):
+// wait for the row to settle rather than reading it once.
+const atTop = async () => {
+  for (let i = 0; i < 40; i++) {
+    if ((await row(desktop.page, "Bracket").count()) === 1 && (await indent(row(desktop.page, "Bracket"))) === 0)
+      return true;
+    await desktop.page.waitForTimeout(150);
+  }
+  return false;
+};
+check("desktop: Bracket at the top level", await atTop());
 await desktop.page.locator(".docs-header .docs-new .split-btn-caret").click();
 await desktop.page.locator(".docs-header .docs-new .mt-menu button", { hasText: "Folder" }).click();
 await desktop.page.locator(".docs-dialog .docs-name-input").fill("Archive");

@@ -95,7 +95,9 @@ check(
 await openDialog();
 
 // 3. A subfolder, then drag Hinge into it.
-await folderRow("Brackets").locator(".text-btn", { hasText: "New folder" }).click();
+await folderRow("Brackets").locator(".docs-new .split-btn-caret").click();
+await shot("row-new-menu");
+await folderRow("Brackets").locator(".docs-new .mt-menu button", { hasText: "Folder" }).click();
 await input.waitFor();
 await input.fill("V2");
 await input.press("Enter");
@@ -328,6 +330,38 @@ await page.locator(".docs-btn").click();
 await page.locator(".docs-dialog .docs-list").first().waitFor();
 check("with one, the Assemblies tab stops saying none", (await empty.count()) === 0);
 await page.keyboard.press("Escape");
+
+// 14. A folder row's own ＋ New makes the document inside that folder.
+await page.locator(".docs-btn").click();
+await page.getByRole("tab", { name: "All" }).click();
+await folderRow("Inner").locator(".docs-new > .text-btn").first().click();
+await op.waitIdle();
+await page
+  .waitForFunction(() => document.querySelector(".doc-folder-path")?.textContent?.includes("Inner"), null, {
+    timeout: 5000,
+  })
+  .catch(() => {});
+check(
+  "a folder row's ＋ New files the new part in that folder (the topbar says so)",
+  (
+    (await page
+      .locator(".doc-folder-path")
+      .textContent()
+      .catch(() => "")) ?? ""
+  ).includes("From agent›Inner"),
+);
+await page.locator(".docs-btn").click();
+await folderRow("Inner").locator(".docs-new .split-btn-caret").click();
+await folderRow("Inner").locator(".docs-new .mt-menu button", { hasText: "Assembly" }).click();
+await op.waitIdle();
+const asm = (await page.evaluate(() => window.__openpoly.read({ read: "documents" }))).filter(
+  (d) => d.kind === "assembly",
+);
+check(
+  "…and ▾ → Assembly does too",
+  asm.some((d) => JSON.stringify(d.folderPath) === '["From agent","Inner"]'),
+  JSON.stringify(asm.map((d) => d.folderPath)),
+);
 
 // The Drive config endpoint isn't served without `npm run dev:api`: its 502s
 // are environment noise.

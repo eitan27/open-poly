@@ -155,7 +155,7 @@ check(
 const row = page.locator(".docs-row", { hasText: "VictimDoc" });
 await row.locator(".text-btn", { hasText: "Delete" }).click();
 await row.locator(".text-btn", { hasText: "Really delete?" }).click();
-await page.waitForTimeout(300);
+await row.waitFor({ state: "detached", timeout: 5000 }).catch(() => {});
 check("corrupt doc is gone after delete", (await page.locator(".docs-row", { hasText: "VictimDoc" }).count()) === 0);
 
 await page.screenshot({ path: "/tmp/openshape-corrupt-recovery.png" });

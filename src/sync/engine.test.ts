@@ -1294,6 +1294,43 @@ describe("folders", () => {
     });
   });
 
+  it("a device that edited offline on a build from before folders keeps its edit and picks up the folder", async () => {
+    const a = device();
+    const b = device();
+    let f = "";
+    await on(a, async () => {
+      await putDoc(rec("d1", "Part", withVar("1")));
+      await a.engine.sync();
+    });
+    await on(b, async () => {
+      await b.engine.sync();
+      await b.engine.download(b.engine.snapshot.cloudOnly[0].fileId);
+      // B's link as a build from before folders wrote it…
+      const link = (await listSyncLinks()).find((l) => l.docId === "d1")!;
+      const { syncedFolderId: _f, syncedParentFile: _p, ...old } = link;
+      const { putSyncLink } = await import("./syncStore");
+      await putSyncLink(old);
+      // …and an edit made offline there.
+      await edit("d1", "2");
+    });
+    // Meanwhile A (on the new build) files the document in a folder.
+    await on(a, async () => {
+      f = (await createFolder("Brackets", null)).id;
+      await moveDocument("d1", f);
+      await a.engine.sync();
+      expect(drivePath("Part")).toEqual(["Brackets"]);
+    });
+    // B refreshes onto the new build and syncs: its edit goes up, unharmed,
+    // and the document is filed where A put it.
+    await on(b, async () => {
+      await b.engine.sync();
+      expect(b.engine.snapshot.issues).toEqual([]);
+      expect(driveVar("Part")).toBe("2");
+      expect(drivePath("Part")).toEqual(["Brackets"]);
+      expect((await metaOf("d1"))?.folderId).toBe(f);
+    });
+  });
+
   it("a name clash only counts between documents in the same folder", async () => {
     const a = device();
     let f = "";

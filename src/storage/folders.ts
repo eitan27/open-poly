@@ -1,7 +1,14 @@
 // Folders for the Documents manager (docs/FOLDERS-PLAN.md).
 //
-// A folder is a record with its own id; documents point at it through
-// `DocMeta.folderId` (db.ts). Folder records live in their OWN IndexedDB
+// A folder is a record with its own id. Which folder a document is in is a
+// PLACEMENT record here too ({docId, folderId}), never a field written to the
+// document's own rows: a tab still running a build from before folders keeps
+// autosaving those rows without knowing about folders, and would quietly put
+// the document back at the top level (and sync would carry that to Drive).
+// Nothing old ever opens this database. `listMeta` (db.ts) joins placements
+// in as `DocMeta.folderId` / `movedAt`, so readers see one row.
+//
+// Folder records live in their OWN IndexedDB
 // database rather than a new store in "open-poly": a new store means bumping
 // that database's version, and a tab still running an older build (which has
 // no `versionchange` handler) would hang the freshly loaded tab at boot — the
@@ -24,8 +31,27 @@ export interface Folder {
 }
 
 const DB_NAME = "open-poly-folders";
-const DB_VERSION = 1;
+// v2 adds `placements` and `folderLinks`. Safe to bump: every build that opens
+// this database closes its connection on `versionchange` (below), and no
+// build from before folders opens it at all.
+const DB_VERSION = 2;
 const FOLDERS = "folders";
+const PLACEMENTS = "placements";
+/** Google Drive's side of each folder (sync/syncStore.ts's FolderLink). Kept
+ *  here rather than in "open-poly-sync" so that database's version never
+ *  moves: a tab still on a build from before folders keeps syncing (with an
+ *  upgraded sync database it would fail until refreshed). */
+export const FOLDER_LINKS = "folderLinks";
+
+/** Where one document is filed. */
+export interface Placement {
+  docId: string;
+  /** null = top level. */
+  folderId: string | null;
+  /** When it was last moved by the user (ms; 0 = moved for them, e.g. out of
+   *  a folder deleted elsewhere). Sync's "later move wins" compares it. */
+  movedAt?: number;
+}
 
 let dbPromise: Promise<IDBDatabase> | null = null;
 
@@ -35,6 +61,12 @@ function openDB(): Promise<IDBDatabase> {
     const req = indexedDB.open(DB_NAME, DB_VERSION);
     req.onupgradeneeded = () => {
       if (!req.result.objectStoreNames.contains(FOLDERS)) req.result.createObjectStore(FOLDERS, { keyPath: "id" });
+      if (!req.result.objectStoreNames.contains(PLACEMENTS)) {
+        req.result.createObjectStore(PLACEMENTS, { keyPath: "docId" });
+      }
+      if (!req.result.objectStoreNames.contains(FOLDER_LINKS)) {
+        req.result.createObjectStore(FOLDER_LINKS, { keyPath: "folderId" });
+      }
     };
     req.onsuccess = () => {
       const db = req.result;
@@ -50,11 +82,25 @@ function openDB(): Promise<IDBDatabase> {
   return dbPromise;
 }
 
-async function tx<T>(mode: IDBTransactionMode, fn: (s: IDBObjectStore) => IDBRequest<T> | void): Promise<T> {
+/** One transaction on one store of this database (also used by syncStore.ts
+ *  for FOLDER_LINKS). */
+export async function foldersDbTx<T>(
+  mode: IDBTransactionMode,
+  fn: (s: IDBObjectStore) => IDBRequest<T> | void,
+  store: string = FOLDERS,
+): Promise<T> {
+  return tx(mode, fn, store);
+}
+
+async function tx<T>(
+  mode: IDBTransactionMode,
+  fn: (s: IDBObjectStore) => IDBRequest<T> | void,
+  store: string = FOLDERS,
+): Promise<T> {
   const db = await openDB();
   return new Promise<T>((resolve, reject) => {
-    const t = db.transaction(FOLDERS, mode);
-    const req = fn(t.objectStore(FOLDERS));
+    const t = db.transaction(store, mode);
+    const req = fn(t.objectStore(store));
     t.oncomplete = () => resolve(req ? req.result : (undefined as T));
     t.onerror = () => reject(t.error);
     t.onabort = () => reject(t.error);
@@ -77,6 +123,34 @@ export function deleteFolder(id: string): Promise<void> {
   return tx<void>("readwrite", (s) => {
     s.delete(id);
   });
+}
+
+export function listPlacements(): Promise<Placement[]> {
+  return tx<Placement[]>("readonly", (s) => s.getAll(), PLACEMENTS);
+}
+
+export function getPlacement(docId: string): Promise<Placement | undefined> {
+  return tx<Placement | undefined>("readonly", (s) => s.get(docId), PLACEMENTS);
+}
+
+export function putPlacement(p: Placement): Promise<void> {
+  return tx<void>(
+    "readwrite",
+    (s) => {
+      s.put(p);
+    },
+    PLACEMENTS,
+  );
+}
+
+export function deletePlacement(docId: string): Promise<void> {
+  return tx<void>(
+    "readwrite",
+    (s) => {
+      s.delete(docId);
+    },
+    PLACEMENTS,
+  );
 }
 
 /** Test hook: drop the cached connection (see db.ts's twin). */

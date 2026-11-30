@@ -2,7 +2,17 @@
 // document from the cheap `meta` store — full records (feature trees + cached
 // meshes) are NEVER loaded just to browse. All mutations are owned by App
 // (which owns the switch flow); the dialog re-lists after each action settles.
-import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent, type ReactNode } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type CSSProperties,
+  type DragEvent,
+  type ReactNode,
+} from "react";
 import { listMeta, onThumbChanged, type DocMeta } from "../storage/db";
 import {
   ancestorsOf,
@@ -104,8 +114,9 @@ interface Props {
   focusFolder?: string | null;
   onClose: () => void;
   onOpen: (id: string) => Promise<void>;
-  /** Create and open a new, empty document of this kind (closes the list). */
-  onNew: (kind: "part" | "assembly") => void;
+  /** Create and open a new, empty document of this kind (closes the list),
+   *  filed in `folderId` when given (null/absent = top level). */
+  onNew: (kind: "part" | "assembly", folderId?: string | null) => void;
   onDuplicate: (id: string) => Promise<void>;
   onDelete: (id: string) => Promise<void>;
   onRename: (id: string, name: string) => Promise<void>;
@@ -227,16 +238,6 @@ export function DocumentsDialog({
     const here = new Set(metas?.map((m) => m.id));
     return drive.cloudOnly.filter((r) => !r.docId || !here.has(r.docId));
   }, [drive, tab, metas]);
-  const [newMenuOpen, setNewMenuOpen] = useState(false);
-  const newMenuRef = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    if (!newMenuOpen) return;
-    const onDown = (e: PointerEvent) => {
-      if (!newMenuRef.current?.contains(e.target as Node)) setNewMenuOpen(false);
-    };
-    window.addEventListener("pointerdown", onDown);
-    return () => window.removeEventListener("pointerdown", onDown);
-  }, [newMenuOpen]);
   // Nothing of the tab's kind (folders may still be listed): say so, with a
   // button to make one right there.
   const noneOfKind = !!metas && !metas.some((m) => inTab(m, tab)) && cloudDocs.length === 0;
@@ -599,14 +600,11 @@ export function DocumentsDialog({
                     Show
                   </button>
                 )}
-                <button
-                  className="text-btn"
+                <NewMenu
                   disabled={busy}
-                  title="Make a folder inside this one"
-                  onClick={() => newFolder(f.id)}
-                >
-                  New folder
-                </button>
+                  inside={f.name}
+                  onPick={(what) => (what === "folder" ? newFolder(f.id) : onNew(what, f.id))}
+                />
                 <button
                   className="text-btn"
                   disabled={busy}
@@ -863,53 +861,9 @@ export function DocumentsDialog({
     >
       <div className="docs-header">
         <h2>Documents</h2>
-        {/* The topbar's New, exactly: the main half makes a part; ▾ picks
-            Part or Assembly — and here, a folder too. */}
-        <div className="split-btn docs-new" ref={newMenuRef}>
-          <button
-            className="text-btn"
-            disabled={busy}
-            title="Create and open a new empty part document"
-            onClick={() => onNew("part")}
-          >
-            ＋ New
-          </button>
-          <button
-            className="text-btn split-btn-caret"
-            disabled={busy}
-            title="Create a part, an assembly or a folder"
-            aria-label="Choose what to create"
-            aria-expanded={newMenuOpen}
-            onClick={() => setNewMenuOpen((o) => !o)}
-          >
-            ▾
-          </button>
-          {newMenuOpen && (
-            <div className="mt-menu">
-              <button type="button" title="A document you model parts in" onClick={() => onNew("part")}>
-                Part
-              </button>
-              <button
-                type="button"
-                title="A document that places parts from other documents and joins them with mates"
-                onClick={() => onNew("assembly")}
-              >
-                Assembly
-              </button>
-              <div className="mt-menu-rule" role="separator" />
-              <button
-                type="button"
-                title="A folder at the top level (to make one inside another, use that folder's New folder)"
-                onClick={() => {
-                  setNewMenuOpen(false);
-                  newFolder(null);
-                }}
-              >
-                Folder
-              </button>
-            </div>
-          )}
-        </div>
+        {/* The topbar's New, exactly (a part in one click; ▾ for the kind),
+            plus Folder. Each folder row has the same, making things in it. */}
+        <NewMenu disabled={busy} onPick={(what) => (what === "folder" ? newFolder(null) : onNew(what))} />
         <button
           className="text-btn"
           disabled={busy}
@@ -1063,6 +1017,99 @@ function describeContents(docs: number, subfolders: number): string {
 
 /** A folder outline (inline SVG, so it follows the theme's text colour), with
  *  how many items it holds written on it when `count` is given. */
+/** "＋ New ▾", as on the topbar: the main half makes a part, ▾ offers Part,
+ *  Assembly and (below a rule) Folder. `inside`: a folder row's — everything
+ *  is made in that folder, and the titles say so. */
+function NewMenu({
+  disabled,
+  inside,
+  onPick,
+}: {
+  disabled: boolean;
+  inside?: string;
+  onPick: (what: "part" | "assembly" | "folder") => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const ref = useRef<HTMLDivElement>(null);
+  // Placed against the window, not the row: the list scrolls, and a menu on
+  // a row near its bottom would otherwise hang past the end. Opens upward
+  // when there's no room below; scrolling closes it.
+  const [place, setPlace] = useState<CSSProperties | undefined>(undefined);
+  useLayoutEffect(() => {
+    if (!open || !ref.current) return;
+    const r = ref.current.getBoundingClientRect();
+    const below = window.innerHeight - r.bottom;
+    setPlace({
+      position: "fixed",
+      right: Math.max(8, window.innerWidth - r.right),
+      left: "auto",
+      ...(below < 160 ? { bottom: window.innerHeight - r.top + 4, top: "auto" } : { top: r.bottom + 4 }),
+    });
+  }, [open]);
+  useEffect(() => {
+    if (!open) return;
+    const onDown = (e: PointerEvent) => {
+      if (!ref.current?.contains(e.target as Node)) setOpen(false);
+    };
+    const onScroll = () => setOpen(false);
+    window.addEventListener("pointerdown", onDown);
+    window.addEventListener("scroll", onScroll, true);
+    return () => {
+      window.removeEventListener("pointerdown", onDown);
+      window.removeEventListener("scroll", onScroll, true);
+    };
+  }, [open]);
+  const where = inside ? ` in “${inside}”` : "";
+  const pick = (what: "part" | "assembly" | "folder") => {
+    setOpen(false);
+    onPick(what);
+  };
+  return (
+    <div className="split-btn docs-new" ref={ref}>
+      <button
+        className="text-btn"
+        disabled={disabled}
+        title={`Create and open a new empty part${where}`}
+        onClick={() => pick("part")}
+      >
+        ＋ New
+      </button>
+      <button
+        className="text-btn split-btn-caret"
+        disabled={disabled}
+        title={`Create a part, an assembly or a folder${where}`}
+        aria-label={`Choose what to create${where}`}
+        aria-expanded={open}
+        onClick={() => setOpen((o) => !o)}
+      >
+        ▾
+      </button>
+      {open && (
+        <div className="mt-menu" role="menu" style={place}>
+          <button type="button" title={`A document you model parts in${where}`} onClick={() => pick("part")}>
+            Part
+          </button>
+          <button
+            type="button"
+            title={`A document that places parts from other documents and joins them with mates${where}`}
+            onClick={() => pick("assembly")}
+          >
+            Assembly
+          </button>
+          <div className="mt-menu-rule" role="separator" />
+          <button
+            type="button"
+            title={inside ? `A folder inside “${inside}”` : "A folder at the top level"}
+            onClick={() => pick("folder")}
+          >
+            Folder
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}
+
 export function FolderGlyph({ size, count, open = false }: { size: number; count?: number; open?: boolean }) {
   const label = count !== undefined && count > 0 ? (count > 99 ? "99+" : String(count)) : null;
   const line = { stroke: "currentColor", strokeWidth: 1.5, strokeLinejoin: "round" as const };

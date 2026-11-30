@@ -7975,10 +7975,10 @@ export default function App() {
           <DocumentsDialog
             activeId={activeId}
             focusFolder={docsFocusFolder}
-            onNew={(kind) => {
+            onNew={(kind, folderId) => {
               setDocsDialogOpen(false);
               setDocsFocusFolder(null);
-              void newDocument(kind);
+              void newDocument(kind, folderId);
             }}
             onClose={() => {
               setDocsDialogOpen(false);

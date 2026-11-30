@@ -17,6 +17,7 @@ import {
   type StoredDoc,
 } from "./db";
 import { createDocument } from "../document/document";
+import { __resetFoldersForTests } from "./folders";
 
 function record(id: string, name: string, overrides: Partial<StoredDoc> = {}): StoredDoc {
   return {
@@ -32,6 +33,7 @@ function record(id: string, name: string, overrides: Partial<StoredDoc> = {}): S
 beforeEach(() => {
   globalThis.indexedDB = new IDBFactory();
   __resetDBForTests();
+  __resetFoldersForTests();
 });
 
 describe("putDoc / loadDoc / listMeta", () => {
@@ -289,6 +291,36 @@ describe("folderId (meta-only)", () => {
     await putDoc(record("a", "Doc"), { folderId: "f1" });
     await duplicateDoc("a", "b", "Copy of Doc");
     expect((await listMeta()).find((x) => x.id === "b")?.folderId).toBe("f1");
+  });
+
+  it("a tab on a build from before folders rewriting the document's rows can't unfile it", async () => {
+    await putDoc(record("a", "Doc", { updatedAt: 5 }));
+    await moveDoc("a", "f1", 1234);
+    // What an old build's autosave does: put both rows back, knowing nothing
+    // of folders (its meta row has no folderId).
+    await new Promise<void>((resolve, reject) => {
+      const req = globalThis.indexedDB.open("open-poly");
+      req.onsuccess = () => {
+        const t = req.result.transaction(["documents", "meta"], "readwrite");
+        const rec = record("a", "Doc", { updatedAt: 9 });
+        t.objectStore("documents").put(rec);
+        t.objectStore("meta").put({ id: "a", name: "Doc", createdAt: 1, updatedAt: 9, featureCount: 0, partCount: 0 });
+        t.oncomplete = () => {
+          req.result.close();
+          resolve();
+        };
+        t.onerror = () => reject(t.error);
+      };
+      req.onerror = () => reject(req.error);
+    });
+    expect((await listMeta())[0]).toMatchObject({ updatedAt: 9, folderId: "f1", movedAt: 1234 });
+  });
+
+  it("deleting a document drops its placement", async () => {
+    await putDoc(record("a", "Doc"), { folderId: "f1" });
+    await deleteDoc("a");
+    await putDoc(record("a", "Doc")); // the same id again (an import of its file)
+    expect((await listMeta())[0]).not.toHaveProperty("folderId");
   });
 
   it("moveDoc on a missing document is a no-op", async () => {

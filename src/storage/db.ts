@@ -13,6 +13,7 @@ import type { Document } from "../document/types";
 import type { ShapeMeshPayload } from "../kernel/types";
 import type { SectionViewState } from "../document/sectionView";
 import type { AssemblyDoc } from "../assembly/types";
+import { deletePlacement, getPlacement, listPlacements, putPlacement } from "./folders";
 
 const DB_NAME = "open-poly";
 const DB_VERSION = 2;
@@ -74,15 +75,15 @@ export interface DocMeta {
    *  thumbnail capture in usePersistedDocuments. */
   thumb?: Blob;
   /** The folder this document is filed in (storage/folders.ts); absent = top
-   *  level. Lives on the meta row ONLY: the full record never carries it, and
-   *  `putDoc` keeps whatever the row already says (like `thumb`), so the many
-   *  paths that rewrite a record without knowing about folders (autosave, a
-   *  Drive pull, a mesh write) can't move a document back to the top level. A
-   *  `folderId` naming a folder that no longer exists means top level. */
+   *  level. NOT stored on this row: `listMeta` joins it in from the folders
+   *  database's placements, where no code path that rewrites documents (an
+   *  autosave — including one from a tab still on a build from before
+   *  folders — a Drive pull, a mesh write) can reach it. A `folderId` naming a
+   *  folder that no longer exists means top level. */
   folderId?: string;
-  /** When the document was last filed by `moveDoc` (ms). Sync compares it with
-   *  Drive's record of a move made elsewhere: when both devices moved the
-   *  same document, the later move wins. Preserved like `folderId`. */
+  /** When the document was last filed by `moveDoc` (ms), joined in like
+   *  `folderId`. Sync compares it with Drive's record of a move made
+   *  elsewhere: when both devices moved the same document, the later wins. */
   movedAt?: number;
 }
 
@@ -183,28 +184,21 @@ export function putDoc(record: StoredDoc, opts: { folderId?: string | null } = {
       const prev = get.result as DocMeta | undefined;
       if (prev?.createdAt) row.createdAt = prev.createdAt;
       if (prev?.thumb) row.thumb = prev.thumb;
-      // Folder: explicit (null = top level) or else whatever the row had.
-      const folderId = opts.folderId === undefined ? prev?.folderId : opts.folderId;
-      if (folderId) row.folderId = folderId;
-      if (prev?.movedAt) row.movedAt = prev.movedAt;
       meta.put(row);
     };
-  });
+  }).then(() =>
+    // Filed on creation (a download, New in a folder). Otherwise the
+    // placement, kept apart, is simply left as it is.
+    opts.folderId === undefined ? undefined : putPlacement({ docId: record.id, folderId: opts.folderId }),
+  );
 }
 
 /** File a document in a folder (`null` = top level). Meta only, and like a
  *  rename it does NOT bump `updatedAt`; it stamps `movedAt` (`at`, default
  *  now). No-op if the document is gone. */
-export function moveDoc(id: string, folderId: string | null, at: number = Date.now()): Promise<void> {
-  return dualTx((_docs, meta) => {
-    const get = meta.get(id);
-    get.onsuccess = () => {
-      const row = get.result as DocMeta | undefined;
-      if (!row) return;
-      const { folderId: _old, ...rest } = row;
-      meta.put(folderId ? { ...rest, folderId, movedAt: at } : { ...rest, movedAt: at });
-    };
-  });
+export async function moveDoc(id: string, folderId: string | null, at: number = Date.now()): Promise<void> {
+  if (!(await readTx<DocMeta | undefined>(META, (s) => s.get(id)))) return;
+  await putPlacement({ docId: id, folderId, movedAt: at });
 }
 
 /** Rename in both stores. Deliberately does NOT bump `updatedAt` — the model's
@@ -235,13 +229,11 @@ export async function duplicateDoc(sourceId: string, newId: string, name: string
   const copy: StoredDoc = { ...src, id: newId, name, createdAt: now, updatedAt: now };
   await dualTx((docs, meta) => {
     docs.put(copy);
-    // The copy lands next to its source.
-    const get = meta.get(sourceId);
-    get.onsuccess = () => {
-      const folderId = (get.result as DocMeta | undefined)?.folderId;
-      meta.put(folderId ? { ...metaOf(copy), folderId } : metaOf(copy));
-    };
+    meta.put(metaOf(copy));
   });
+  // The copy lands next to its source.
+  const at = await getPlacement(sourceId);
+  if (at?.folderId) await putPlacement({ docId: newId, folderId: at.folderId });
   return copy;
 }
 
@@ -270,8 +262,6 @@ export async function putMeshesIfUnchanged(
         const row = metaOf(next);
         if (prev?.createdAt) row.createdAt = prev.createdAt;
         if (prev?.thumb) row.thumb = prev.thumb;
-        if (prev?.folderId) row.folderId = prev.folderId;
-        if (prev?.movedAt) row.movedAt = prev.movedAt;
         meta.put(row);
       };
       wrote = true;
@@ -312,18 +302,35 @@ export function loadDoc(id: string): Promise<StoredDoc | undefined> {
   return readTx<StoredDoc | undefined>(DOCS, (s) => s.get(id));
 }
 
-export function deleteDoc(id: string): Promise<void> {
-  return dualTx((docs, meta) => {
+export async function deleteDoc(id: string): Promise<void> {
+  await dualTx((docs, meta) => {
     docs.delete(id);
     meta.delete(id);
   });
+  // Best-effort: a placement left behind names a document that doesn't
+  // exist, which nothing lists.
+  await deletePlacement(id).catch(() => {});
 }
 
 /** All documents' metadata, most-recently-updated first — the ONLY list read
  *  (never load full records to browse). */
 export async function listMeta(): Promise<DocMeta[]> {
-  const all = await readTx<DocMeta[]>(META, (s) => s.getAll());
-  return all.sort((a, b) => b.updatedAt - a.updatedAt);
+  const [all, placements] = await Promise.all([readTx<DocMeta[]>(META, (s) => s.getAll()), listPlacements()]);
+  const at = new Map(placements.map((p) => [p.docId, p]));
+  return all
+    .map((m) => {
+      // Rows never carry these (see DocMeta); drop any a build of this branch
+      // wrote there before placements, then join the real ones in.
+      const { folderId: _f, movedAt: _m, ...row } = m;
+      const p = at.get(m.id);
+      if (!p) return row;
+      return {
+        ...row,
+        ...(p.folderId ? { folderId: p.folderId } : {}),
+        ...(p.movedAt !== undefined ? { movedAt: p.movedAt } : {}),
+      };
+    })
+    .sort((a, b) => b.updatedAt - a.updatedAt);
 }
 
 // --- Active-document pointer (localStorage) --------------------------------
