@@ -1,0 +1,60 @@
+/* A delete dialog (DeleteDialog). Builds on
+   .confirm-dialog (ConfirmDialog.css): the choices stack, each a button with
+   its explanation inside it, so it fits any width. */
+.delete-choices {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+.delete-choice {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  width: 100%;
+  text-align: left;
+  padding: 9px 12px;
+  border-radius: 8px;
+  border: 1px solid var(--border-strong);
+  background: var(--bg-raised);
+  color: var(--text-2);
+  cursor: pointer;
+  font: inherit;
+}
+.delete-choice:hover:not(:disabled),
+.delete-choice:focus-visible {
+  border-color: var(--text-3);
+}
+.delete-choice:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.delete-choice-label {
+  font-size: 13px;
+  font-weight: 600;
+}
+.delete-choice-note {
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--text-3);
+}
+.delete-choice--danger {
+  border-color: var(--danger-border);
+}
+.delete-choice--danger .delete-choice-label {
+  color: var(--danger-pale);
+}
+.delete-choice--danger:hover:not(:disabled),
+.delete-choice--danger:focus-visible {
+  border-color: var(--danger-pale);
+}
+.delete-dialog-warning {
+  color: var(--warn-text);
+}
+.delete-dialog .ed-actions {
+  justify-content: flex-end;
+}
+.delete-dialog-body:focus {
+  outline: none;
+}

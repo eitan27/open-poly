@@ -1,4 +1,4 @@
-// Folders in the Documents dialog (docs/FOLDERS-PLAN.md, F1): create, rename,
+// Folders in the Documents dialog: create, rename,
 // Move to…, drag and drop, tree expand/indent, search + Show, the cycle guard,
 // survival across autosave + reload, and both kinds of folder delete.
 //
@@ -164,14 +164,34 @@ await page.keyboard.press("/");
 check("/ focuses the search box", await page.locator(".docs-search").evaluate((el) => el === document.activeElement));
 
 // 8. Delete V2, keeping its documents: Hinge moves up into Brackets.
+const delDialog = page.locator(".delete-dialog");
 await folderRow("V2").locator(".text-btn", { hasText: "Delete" }).click();
-const keep = folderRow("V2").locator(".text-btn", { hasText: "keep documents" });
-check("deleting a non-empty folder asks first", (await keep.count()) === 1);
+await delDialog.waitFor({ timeout: 5000 }).catch(() => {});
 check(
-  "the confirm names what goes with it",
-  (await folderRow("V2").locator(".docs-delete-confirm").textContent()).includes("1 document"),
+  "deleting a non-empty folder asks first, naming it",
+  (await delDialog.locator(".report-header").textContent())?.includes("Delete “V2”?"),
+);
+check(
+  "…and what it holds",
+  ((await delDialog.locator(".confirm-message").textContent()) ?? "").includes("It holds 1 document."),
+);
+check(
+  "…and where it goes",
+  ((await delDialog.locator(".delete-choice-note").first().textContent()) ?? "").includes(
+    "Its document moves up to “Brackets”.",
+  ),
 );
 await shot("delete-confirm");
+await page.keyboard.press("Escape");
+await page.waitForTimeout(200);
+check(
+  "Escape closes only the delete dialog",
+  (await delDialog.count()) === 0 &&
+    (await page.locator(".docs-dialog").count()) === 1 &&
+    (await folderRow("V2").count()) === 1,
+);
+await folderRow("V2").locator(".text-btn", { hasText: "Delete" }).click();
+const keep = delDialog.locator(".delete-choice", { hasText: "keep what's in it" });
 const hingeThumb = () => row("Hinge").locator("img.docs-thumb").count();
 const hadThumb = (await hingeThumb()) === 1;
 await keep.click();
@@ -195,11 +215,17 @@ check("an empty folder is deleted without asking", (await folderRow("Scratch").c
 
 // 10. Delete Brackets with everything in it (incl. the open document).
 await folderRow("Brackets").locator(".text-btn", { hasText: "Delete" }).click();
-await folderRow("Brackets").locator(".docs-delete-confirm").click();
+await delDialog.locator(".delete-choice--danger").click();
 await op.waitIdle();
 await page.waitForTimeout(300);
 await openDialog();
-const left = await page.locator(".docs-dialog .docs-name-text").allTextContents();
+// Deleting several documents (one of them open) takes a moment: poll.
+let left = [];
+for (let i = 0; i < 25; i++) {
+  left = await page.locator(".docs-dialog .docs-name-text").allTextContents();
+  if (left.join(",") === "Gear plate") break;
+  await page.waitForTimeout(200);
+}
 check(
   "deleting with contents removed the folder and its two documents",
   left.join(",") === "Gear plate",

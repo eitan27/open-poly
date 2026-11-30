@@ -1,4 +1,4 @@
-// Folders for the Documents manager (docs/FOLDERS-PLAN.md).
+// Folders for the Documents manager.
 //
 // A folder is a record with its own id. Which folder a document is in is a
 // PLACEMENT record here too ({docId, folderId}), never a field written to the

@@ -3,7 +3,7 @@
 // DraggableDialog is the separate primitive for panels the user can drag
 // around the viewport (Boolean, Edit) — a centered modal never moves, so it
 // doesn't need that machinery.
-import { useEffect, type DragEventHandler, type ReactNode } from "react";
+import { useEffect, useRef, type DragEventHandler, type ReactNode } from "react";
 
 interface ModalProps {
   onClose: () => void;
@@ -20,9 +20,14 @@ interface ModalProps {
 }
 
 export function Modal({ onClose, ariaLabel, className, children, escapeCapture, onDragOver, onDrop }: ModalProps) {
+  const overlay = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== "Escape") return;
+      // A dialog opened over this one (a confirm over Documents) takes the
+      // Escape: only the topmost overlay — the last in the page — closes.
+      const all = document.querySelectorAll(".modal-overlay");
+      if (all[all.length - 1] !== overlay.current) return;
       // A field inside that takes Escape itself (a rename box: Escape
       // cancels the rename) keeps the dialog open; it stops the event there.
       if (e.target instanceof Element && e.target.closest("[data-own-escape]")) return;
@@ -34,7 +39,7 @@ export function Modal({ onClose, ariaLabel, className, children, escapeCapture, 
   }, [onClose, escapeCapture]);
 
   return (
-    <div className="modal-overlay" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+    <div ref={overlay} className="modal-overlay" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
       <div className={className} role="dialog" aria-label={ariaLabel} onDragOver={onDragOver} onDrop={onDrop}>
         {children}
       </div>

@@ -489,8 +489,3 @@
 .docs-kind-part {
   color: var(--kind-part);
 }
-
-/* "Used in Arm" — shown while deleting a part an assembly places. */
-.docs-used {
-  color: var(--warn-text);
-}

@@ -1,10 +1,13 @@
-// Folder half of a sync pass (docs/FOLDERS-PLAN.md, F2). Each local folder
+// Folder half of a sync pass. Each local folder
 // (storage/folders.ts) is mirrored by a Drive folder inside the "Open Poly"
 // folder, tagged with the local folder's id so every device agrees which is
 // which. A pass:
 //
 //   1. adopts Drive folders this device hasn't seen (made on another device),
-//      creating them here under the SAME id;
+//      creating them here under the SAME id; a folder of this device's that
+//      Drive never had, with the same name and parent as one Drive has (both
+//      devices made "Brackets" before syncing), merges into Drive's
+//      (`mergeSameName`);
 //   2. for each linked pair, compares name and parent three ways (here, Drive,
 //      last sync): one side moved → copy it to the other; both → the newer
 //      edit wins (a rename is never worth asking about);
@@ -23,6 +26,7 @@
 // the same name is a different Drive folder with a different id, so it can't
 // be mistaken for the old one coming back.
 import { listMeta, moveDoc } from "../storage/db";
+import { dedupeName } from "../storage/docNames";
 import { deleteFolder, effectiveParent, listFolders, putFolder, wouldCycle, type Folder } from "../storage/folders";
 import type { DriveApi, RemoteFolder } from "./driveApi";
 import { deleteFolderLink, listFolderLinks, listSyncLinks, putFolderLink, type FolderLink } from "./syncStore";
@@ -41,6 +45,9 @@ export interface FolderRescue {
 export class FolderSync {
   private locals = new Map<string, Folder>();
   private links = new Map<string, FolderLink>();
+  /** Folders linked to Drive under ANY account: only a folder in none of
+   *  these was never uploaded, so only it may be merged away. */
+  private everLinked = new Set<string>();
   private readonly remoteByFile: Map<string, RemoteFolder>;
   /** Linked folders deleted on this device: trashed in Drive by `finish`. */
   private deletedHere: FolderLink[] = [];
@@ -69,9 +76,9 @@ export class FolderSync {
 
   private async reread() {
     this.locals = new Map((await listFolders()).map((f) => [f.id, f]));
-    this.links = new Map(
-      (await listFolderLinks()).filter((l) => l.account === this.account).map((l) => [l.folderId, l]),
-    );
+    const all = await listFolderLinks();
+    this.everLinked = new Set(all.map((l) => l.folderId));
+    this.links = new Map(all.filter((l) => l.account === this.account).map((l) => [l.folderId, l]));
   }
 
   /** A local folder id as readers see it: a folder that doesn't exist is the
@@ -159,6 +166,7 @@ export class FolderSync {
       }
       await putFolderLink(l);
     }
+    await this.mergeSameName();
 
     // 2. Linked pairs: three-way name and parent.
     const deletedThere: FolderLink[] = [];
@@ -181,6 +189,67 @@ export class FolderSync {
       await this.threeWay(l, local, remote);
     }
     await this.dropDeletedThere(deletedThere);
+  }
+
+  /** Two sibling folders with one name can only come from sync: this app
+   *  dedupes names on every create, rename and move. When one of them was
+   *  never in Drive (this device made it before it saw the other's), it
+   *  merges into the one Drive has: its documents and subfolders move in —
+   *  a subfolder meeting a namesake there merges the same way — and it is
+   *  deleted. Nothing about it ever left this device, so every device ends
+   *  with the same single folder. Two folders BOTH in Drive (one renamed in
+   *  Drive to match, or two devices uploading at the same moment) are left
+   *  alone: merging those would mean moving files under other devices, and a
+   *  drag merges them by hand. */
+  private async mergeSameName(): Promise<void> {
+    const siblings = (parent: string | null, except: string) =>
+      [...this.locals.values()].filter((f) => f.id !== except && this.localFolderOf(f.parentId) === parent);
+    // Merge only into a folder Drive still has: one deleted there is about
+    // to be dropped here (step 2), and would take the merged one with it.
+    const inDrive = (id: string) => {
+      const l = this.links.get(id);
+      return !!l && this.remoteByFile.has(l.fileId);
+    };
+    for (;;) {
+      let pair: [Folder, Folder] | undefined;
+      for (const u of this.locals.values()) {
+        // Linked under any account (another Google account's folder too):
+        // not ours to merge away.
+        if (this.links.has(u.id) || this.everLinked.has(u.id)) continue;
+        const into = siblings(this.localFolderOf(u.parentId), u.id).find((f) => f.name === u.name && inDrive(f.id));
+        if (into) {
+          pair = [u, into];
+          break;
+        }
+      }
+      if (!pair) return;
+      const [u, into] = pair;
+      for (const m of await listMeta()) {
+        // Keeps the document's own move stamp: filing it here isn't a move
+        // the user made, and mustn't win or lose against one.
+        if (this.localFolderOf(m.folderId) === u.id) await moveDoc(m.id, into.id, m.movedAt ?? 0);
+      }
+      for (const f of [...this.locals.values()]) {
+        if (this.localFolderOf(f.parentId) !== u.id) continue;
+        // A namesake there that Drive has: this merges into it on the next
+        // round. One that Drive doesn't: a plain clash, renamed " 2".
+        const there = siblings(into.id, f.id);
+        const name = there.some(
+          (s) => s.name === f.name && inDrive(s.id) && !this.links.has(f.id) && !this.everLinked.has(f.id),
+        )
+          ? f.name
+          : dedupeName(
+              f.name,
+              there.map((s) => s.name),
+            );
+        const next = { ...f, parentId: into.id, name };
+        await putFolder(next);
+        this.locals.set(f.id, next);
+      }
+      await deleteFolder(u.id);
+      this.locals.delete(u.id);
+      this.touchedLocal();
+    }
   }
 
   /** Folders deleted in Drive (on another device, or in Drive itself) are

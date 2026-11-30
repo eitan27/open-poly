@@ -229,12 +229,14 @@ await page.locator(".docs-btn").click();
 await page.locator(".docs-tabs button", { hasText: "All" }).click();
 const bracketRow = page.locator(".docs-row", { hasText: "Bracket" }).first();
 await bracketRow.locator(".text-btn", { hasText: "Delete" }).click();
-const used = await bracketRow
-  .locator(".docs-used")
+const used = await page
+  .locator(".delete-dialog .delete-dialog-warning")
   .textContent()
   .catch(() => "");
-check("deleting a part an assembly uses names the assembly", /Used in Arm/.test(used ?? ""), used ?? "");
-await page.keyboard.press("Escape");
+check("deleting a part an assembly uses names the assembly", /used in “Arm”/.test(used ?? ""), used ?? "");
+await page.keyboard.press("Escape"); // the delete dialog
+await page.waitForTimeout(150);
+await page.keyboard.press("Escape"); // Documents
 
 // --- Unbuilt source: a part document with no saved build -------------------
 // Strip the Pair record's meshes, as a document downloaded from Drive has

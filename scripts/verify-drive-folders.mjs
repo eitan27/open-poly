@@ -1,4 +1,4 @@
-// Folders over Google Drive sync (docs/FOLDERS-PLAN.md, F2), end to end
+// Folders over Google Drive sync, end to end
 // against the MOCK Google: two browser contexts are two devices of one user.
 //   laptop files a document in a folder, connects → desktop connects and gets
 //   the folder with the document in it (topbar shows it) → desktop moves the
@@ -222,6 +222,87 @@ await desktop.page.locator(".drive-btn").click();
 await desktop.page.getByRole("button", { name: "Dismiss" }).click();
 await desktop.page.keyboard.press("Escape");
 check("Dismiss clears the badge", (await desktop.page.locator(".drive-btn--attention").count()) === 0);
+
+// --- A folder's delete dialog with Drive on; Remove from this device ---------
+// Shelf holds Spare (in Drive) and Loose (made with uploads off: only here).
+const shelf = await apply(laptop.page, { op: "createFolder", name: "Shelf" });
+await apply(laptop.page, { op: "newDocument", name: "Spare" });
+await apply(laptop.page, { op: "addPrimitive", kind: "box" });
+await laptop.page.waitForTimeout(800);
+await apply(laptop.page, { op: "moveDocument", folderId: shelf.createdId });
+check("laptop synced Spare", await syncNow(laptop));
+await laptop.page.locator(".drive-btn").click();
+await laptop.page.locator(".drive-toggle input").uncheck();
+await laptop.page.keyboard.press("Escape");
+await apply(laptop.page, { op: "newDocument", name: "Loose" });
+await apply(laptop.page, { op: "addPrimitive", kind: "box" });
+await laptop.page.waitForTimeout(800);
+await apply(laptop.page, { op: "moveDocument", folderId: shelf.createdId });
+await apply(laptop.page, { op: "newDocument", name: "Elsewhere" }); // the open document is outside Shelf
+await laptop.page.waitForTimeout(800);
+await openDocs(laptop.page);
+await expand(laptop.page, "Shelf");
+await folderRow(laptop.page, "Shelf").locator(".text-btn", { hasText: "Delete" }).click();
+const del = laptop.page.locator(".delete-dialog");
+await del.waitFor({ timeout: 5000 }).catch(() => {});
+check(
+  "folder delete says what Drive does, and what isn't in Drive",
+  ((await del.locator(".delete-choice--danger").textContent()) ?? "").includes(
+    "Also moves them to Google Drive's trash. 1 of them isn't in Google Drive and is deleted for good.",
+  ),
+);
+SHOTS && (await laptop.page.screenshot({ path: `${SHOTS}/drive-folders-delete-dialog.png` }));
+await laptop.page.keyboard.press("Escape");
+await del.waitFor({ state: "detached", timeout: 5000 }).catch(() => {});
+// Loose (only here): just Delete. Spare (in Drive): Remove from this device.
+await row(laptop.page, "Loose")
+  .locator(".text-btn", { hasText: /^Delete$/ })
+  .click();
+await del.waitFor({ timeout: 5000 }).catch(() => {});
+check(
+  "Loose, only here: just Delete, which can't be undone",
+  (await del.locator(".delete-choice").count()) === 1 &&
+    ((await del.locator(".delete-choice").textContent()) ?? "").includes("This can't be undone."),
+);
+await laptop.page.keyboard.press("Escape");
+await del.waitFor({ state: "detached", timeout: 5000 }).catch(() => {});
+await row(laptop.page, "Spare")
+  .locator(".text-btn", { hasText: /^Delete$/ })
+  .click();
+await del.locator(".delete-choice", { hasText: "Remove from this device" }).click();
+const cloudRow = (name) =>
+  laptop.page.locator(".docs-dialog .docs-row.cloud-only", {
+    has: laptop.page.locator(".docs-name-text", { hasText: new RegExp(`^${name}$`) }),
+  });
+await cloudRow("Spare")
+  .waitFor({ timeout: 20000 })
+  .catch(() => {});
+check("Shelf is still there", (await folderRow(laptop.page, "Shelf").count()) === 1);
+check("Spare is a Drive-only row now", (await cloudRow("Spare").count()) === 1);
+check("…inside Shelf", (await indent(cloudRow("Spare"))) === 16);
+check("Loose is still on this device, in Shelf", (await indent(row(laptop.page, "Loose"))) === 16);
+SHOTS && (await laptop.page.screenshot({ path: `${SHOTS}/drive-folders-remove.png` }));
+// Shelf's delete counts the Drive-only Spare it lists (Loose + Spare = 2).
+await folderRow(laptop.page, "Shelf").locator(".text-btn", { hasText: "Delete" }).click();
+await del.waitFor({ timeout: 5000 }).catch(() => {});
+check(
+  "a folder's delete counts its Drive-only documents too",
+  ((await del.locator(".confirm-message").textContent()) ?? "").includes("It holds 2 documents."),
+);
+await laptop.page.keyboard.press("Escape");
+await del.waitFor({ state: "detached", timeout: 5000 }).catch(() => {});
+await cloudRow("Spare").locator(".text-btn", { hasText: "Sync and Open" }).click();
+await laptop.page.locator(".docs-dialog").waitFor({ state: "detached", timeout: 20000 });
+check("Sync and Open brings Spare back", (await laptop.page.locator(".doc-title").inputValue()) === "Spare");
+check(
+  "…into Shelf",
+  (
+    await laptop.page
+      .locator(".doc-folder-path")
+      .textContent()
+      .catch(() => "")
+  )?.includes("Shelf") ?? false,
+);
 
 await browser.close();
 done();

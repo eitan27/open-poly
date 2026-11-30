@@ -30,9 +30,12 @@ import {
 import { createFolder, deleteFolderKeepContents, moveDocument, moveFolder, renameFolder } from "../storage/folderOps";
 import { timeAgo } from "../storage/docNames";
 import { CorruptDocError } from "../storage/docErrors";
-import type { DocSyncState } from "../sync/engine";
+import type { DocSyncState, KeptOnDevice } from "../sync/engine";
+import { keptMessage } from "../sync/keptNotice";
 import type { RemoteDoc } from "../sync/driveApi";
 import { Modal } from "./Modal";
+import { DeleteDialog } from "./DeleteDialog";
+import { cloudDeleteCopy, docDeleteCopy, folderDeleteCopy } from "./deleteCopy";
 
 /** Google Drive's view of the list, present only while Drive is connected. */
 export interface DocsDriveProps {
@@ -50,6 +53,9 @@ export interface DocsDriveProps {
   onTrashCloud: (fileId: string) => Promise<void>;
   /** Delete here AND move the Drive file to Drive's trash. */
   onDeleteEverywhere: (id: string) => Promise<void>;
+  /** Delete the copies here, leaving them in Drive — but only copies Drive
+   *  holds exactly; the rest are kept and returned with why. */
+  onRemoveFromDevice: (ids: string[]) => Promise<{ kept: KeptOnDevice[] }>;
   onUpload: (id: string) => Promise<void>;
   /** Open the Drive dialog, where issues are resolved. */
   onReview: () => void;
@@ -144,10 +150,6 @@ export function DocumentsDialog({
   const [metas, setMetas] = useState<DocMeta[] | null>(null); // null = loading
   const [folders, setFolders] = useState<Folder[]>([]);
   const [renaming, setRenaming] = useState<{ kind: Item["kind"]; id: string; draft: string } | null>(null);
-  // Two-step delete: first click arms this row, second confirms; any other
-  // action (or re-listing) disarms. Holds a document id, a folder id or (for a
-  // Drive-only row) a Drive file id — ids never collide across the three.
-  const [confirmDelete, setConfirmDelete] = useState<string | null>(null);
   // The row whose "Move to…" folder picker is open.
   const [moving, setMoving] = useState<Item | null>(null);
   // Drag-and-drop: what's being dragged, and the folder (or "top") under it.
@@ -182,6 +184,10 @@ export function DocumentsDialog({
   const [actionError, setActionError] = useState<
     { kind: "corrupted"; name: string } | { kind: "plain"; message: string } | null
   >(null);
+  // What the open delete dialog is about (a Drive-only row: by its file id).
+  const [deleting, setDeleting] = useState<{ kind: "doc" | "folder" | "cloud"; id: string } | null>(null);
+  // What "Remove from this device" left in place, and why.
+  const [keptNote, setKeptNote] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [tab, setTabState] = useState<DocsTab>(readTab);
   const setTab = (next: DocsTab) => {
@@ -218,6 +224,7 @@ export function DocumentsDialog({
       const typing = e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement;
       const find = (e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "f";
       if (!find && !(e.key === "/" && !typing)) return;
+      if (document.querySelector(".delete-dialog")) return; // a dialog over the list has the keys
       e.preventDefault();
       e.stopPropagation();
       searchRef.current?.focus();
@@ -295,10 +302,10 @@ export function DocumentsDialog({
   // (Export as JSON still works on a corrupt doc; Delete always does).
   const run = async (action: () => Promise<void>, closeAfter = false) => {
     setBusy(true);
-    setConfirmDelete(null);
     setMoving(null);
     setActionError(null);
     setImportError(null);
+    setKeptNote(null);
     try {
       await action();
       if (closeAfter) onClose();
@@ -353,8 +360,28 @@ export function DocumentsDialog({
 
   // --- Folder delete ----------------------------------------------------------
   const contentsOf = (folderId: string) => folderContents(folders, metas ?? [], folderId);
+  /** Drive-only documents filed in a folder or anywhere under it (listed in
+   *  it, so a delete must count them; on any tab). */
+  const cloudIn = (folderId: string): RemoteDoc[] => {
+    if (!drive) return [];
+    const under = new Set([folderId, ...contentsOf(folderId).folderIds]);
+    const here = new Set(metas?.map((m) => m.id));
+    return drive.cloudOnly.filter((r) => {
+      if (r.docId && here.has(r.docId)) return false; // just brought down
+      const at = effectiveParent(r.folderId, folderById);
+      return at !== null && under.has(at);
+    });
+  };
   /** In Drive (so deleting it here also moves it to Drive's trash)? */
   const inDrive = (docId: string) => !!drive && IN_DRIVE.has(drive.states[docId]);
+
+  /** Take documents off this device, leaving them in Drive (Drive-only rows,
+   *  in the same folders). Whatever Drive doesn't hold exactly stays, and
+   *  the note above the list says which and why. */
+  const removeFromDevice = async (ids: string[]) => {
+    const { kept } = await drive!.onRemoveFromDevice(ids);
+    setKeptNote(keptMessage(kept));
+  };
 
   /** Delete a folder, every folder inside it and every document in them. A
    *  document in Drive goes to Drive's trash too — the confirm said so. */
@@ -365,8 +392,101 @@ export function DocumentsDialog({
         if (inDrive(id)) await drive!.onDeleteEverywhere(id);
         else await onDelete(id);
       }
+      for (const r of cloudIn(folderId)) await drive!.onTrashCloud(r.fileId);
       for (const id of [...folderIds, folderId]) await deleteFolder(id);
     });
+
+  /** The open delete dialog: a document, a non-empty folder, or a document
+   *  only in Drive. */
+  // The dialog's target can vanish under it (a sync pass, another tab): drop
+  // it then, so it can't reappear by itself if the same id comes back.
+  const deletingGone =
+    !!deleting &&
+    (deleting.kind === "folder"
+      ? !folderById.has(deleting.id)
+      : deleting.kind === "cloud"
+        ? !drive?.cloudOnly.some((x) => x.fileId === deleting.id)
+        : !!metas && !metas.some((x) => x.id === deleting.id));
+  useEffect(() => {
+    if (deletingGone) setDeleting(null);
+  }, [deletingGone]);
+
+  const renderDeleteDialog = (d: NonNullable<typeof deleting>): ReactNode => {
+    const close = () => setDeleting(null);
+    if (d.kind === "folder") {
+      const f = folderById.get(d.id);
+      if (!f) return null;
+      const { docIds, folderIds } = contentsOf(d.id);
+      const cloud = cloudIn(d.id).length;
+      const parent = effectiveParent(f.parentId, folderById);
+      return (
+        <DeleteDialog
+          copy={folderDeleteCopy({
+            name: f.name,
+            parentName: parent ? (folderById.get(parent)?.name ?? null) : null,
+            docs: docIds.length + cloud,
+            folders: folderIds.length,
+            drive: !!drive,
+            inDrive: docIds.filter(inDrive).length + cloud,
+            // Assemblies outside the folder that place parts inside it.
+            usedIn: (metas ?? [])
+              .filter((x) => !docIds.includes(x.id) && x.referencedDocIds?.some((r) => docIds.includes(r)))
+              .map((x) => x.name),
+          })}
+          busy={busy}
+          onCancel={close}
+          onPick={(k) => {
+            close();
+            if (k === "keep") void run(() => deleteFolderKeepContents(d.id));
+            else void deleteFolderAndContents(d.id);
+          }}
+        />
+      );
+    }
+    if (d.kind === "cloud") {
+      const r = drive?.cloudOnly.find((x) => x.fileId === d.id);
+      if (!r || !drive) return null;
+      return (
+        <DeleteDialog
+          copy={cloudDeleteCopy(r.name)}
+          busy={busy}
+          onCancel={close}
+          onPick={() => {
+            close();
+            void run(() => drive.onTrashCloud(r.fileId));
+          }}
+        />
+      );
+    }
+    const m = metas?.find((x) => x.id === d.id);
+    if (!m) return null;
+    return (
+      <DeleteDialog
+        copy={docDeleteCopy({
+          name: m.name,
+          inDrive: inDrive(m.id),
+          // A part an assembly places: deleting it leaves those instances
+          // with nothing to show.
+          usedIn:
+            m.kind === "assembly"
+              ? []
+              : (metas ?? []).filter((x) => x.referencedDocIds?.includes(m.id)).map((x) => x.name),
+        })}
+        busy={busy}
+        onCancel={close}
+        onPick={(k) => {
+          close();
+          void run(() =>
+            k === "remove"
+              ? removeFromDevice([m.id])
+              : k === "everywhere"
+                ? drive!.onDeleteEverywhere(m.id)
+                : onDelete(m.id),
+          );
+        }}
+      />
+    );
+  };
 
   // --- Drag and drop -----------------------------------------------------------
   const dragProps = (item: Item) => ({
@@ -507,17 +627,6 @@ export function DocumentsDialog({
     opts: { expanded?: boolean; childCount: number; path?: string[] },
   ): ReactNode => {
     const item: Item = { kind: "folder", id: f.id };
-    const confirming = confirmDelete === f.id;
-    const contents = confirming ? contentsOf(f.id) : null;
-    const trashed = contents ? contents.docIds.filter(inDrive).length : 0;
-    // Assemblies outside the folder that place parts inside it.
-    const usedIn = contents
-      ? (metas ?? [])
-          .filter(
-            (x) => !contents.docIds.includes(x.id) && x.referencedDocIds?.some((r) => contents.docIds.includes(r)),
-          )
-          .map((x) => x.name)
-      : [];
     const isSearchResult = opts.path !== undefined;
     return (
       <li key={"f:" + f.id} data-row-id={f.id} style={{ marginLeft: depth * INDENT }}>
@@ -552,80 +661,43 @@ export function DocumentsDialog({
                 <span className="docs-name-text">{f.name}</span>
               </button>
             )}
-            {/* The icon carries the count; only where it is (in search) and
-                a delete warning need a second line. */}
-            {((isSearchResult && opts.path!.length > 0) || usedIn.length > 0) && (
+            {/* The icon carries the count; only where it is (in search) needs
+                a second line. */}
+            {isSearchResult && opts.path!.length > 0 && (
               <span className="docs-sub">
-                {isSearchResult && opts.path!.length > 0 && <span>in {opts.path!.join(" › ")}</span>}
-                {usedIn.length > 0 && (
-                  <span className="docs-used">
-                    {isSearchResult && opts.path!.length > 0 && " · "}⚠ Parts in it are used in {usedIn.join(", ")}
-                  </span>
-                )}
+                <span>in {opts.path!.join(" › ")}</span>
               </span>
             )}
           </div>
           <div className="docs-row-actions">
-            {confirming && contents ? (
-              <>
-                <button
-                  className="text-btn"
-                  disabled={busy}
-                  title="Delete only the folder. What's in it moves up one level."
-                  onClick={() => void run(() => deleteFolderKeepContents(f.id))}
-                >
-                  Delete folder, keep documents
+            <>
+              {isSearchResult && (
+                <button className="text-btn" onClick={() => reveal(item)}>
+                  Show
                 </button>
-                <button
-                  className="text-btn docs-delete-confirm"
-                  disabled={busy}
-                  title={
-                    trashed
-                      ? `${plural(trashed, "document")} in Google Drive will be moved to Drive's trash`
-                      : undefined
-                  }
-                  onClick={() => void deleteFolderAndContents(f.id)}
-                >
-                  Delete folder and {describeContents(contents.docIds.length, contents.folderIds.length)}
-                  {trashed > 0 && " (also in Drive)"}
-                </button>
-                <button className="text-btn" disabled={busy} onClick={() => setConfirmDelete(null)}>
-                  Cancel
-                </button>
-              </>
-            ) : (
-              <>
-                {isSearchResult && (
-                  <button className="text-btn" onClick={() => reveal(item)}>
-                    Show
-                  </button>
-                )}
-                <NewMenu
-                  disabled={busy}
-                  inside={f.name}
-                  onPick={(what) => (what === "folder" ? newFolder(f.id) : onNew(what, f.id))}
-                />
-                <button
-                  className="text-btn"
-                  disabled={busy}
-                  onClick={() => setMoving(moving?.id === f.id ? null : item)}
-                >
-                  Move to…
-                </button>
-                <button
-                  className="text-btn"
-                  disabled={busy}
-                  onClick={() => {
-                    const c = contentsOf(f.id);
-                    // An empty folder has nothing to lose: delete at once.
-                    if (!c.docIds.length && !c.folderIds.length) void run(() => deleteFolder(f.id));
-                    else setConfirmDelete(f.id);
-                  }}
-                >
-                  Delete
-                </button>
-              </>
-            )}
+              )}
+              <NewMenu
+                disabled={busy}
+                inside={f.name}
+                onPick={(what) => (what === "folder" ? newFolder(f.id) : onNew(what, f.id))}
+              />
+              <button className="text-btn" disabled={busy} onClick={() => setMoving(moving?.id === f.id ? null : item)}>
+                Move to…
+              </button>
+              <button
+                className="text-btn"
+                disabled={busy}
+                onClick={() => {
+                  const c = contentsOf(f.id);
+                  // An empty folder has nothing to lose: delete at once.
+                  if (!c.docIds.length && !c.folderIds.length && !cloudIn(f.id).length)
+                    void run(() => deleteFolder(f.id));
+                  else setDeleting({ kind: "folder", id: f.id });
+                }}
+              >
+                Delete
+              </button>
+            </>
           </div>
         </div>
         {moving?.kind === "folder" && moving.id === f.id && renderMovePicker(item)}
@@ -637,12 +709,6 @@ export function DocumentsDialog({
     const item: Item = { kind: "doc", id: m.id };
     const active = m.id === activeId;
     const folder = effectiveParent(m.folderId, folderById);
-    // Deleting a part an assembly uses leaves its instances with nothing
-    // to show, so the confirm step names who'd be affected.
-    const usedIn =
-      confirmDelete === m.id && m.kind !== "assembly"
-        ? (metas ?? []).filter((x) => x.referencedDocIds?.includes(m.id)).map((x) => x.name)
-        : [];
     return (
       <li key={"d:" + m.id} data-row-id={m.id} style={{ marginLeft: depth * INDENT }}>
         <div
@@ -704,11 +770,6 @@ export function DocumentsDialog({
                   <span>in {path.join(" › ")}</span>
                 </>
               )}
-              {usedIn.length > 0 && (
-                <span className="docs-used">
-                  {" · "}⚠ Used in {usedIn.join(", ")}
-                </span>
-              )}
               {drive?.states[m.id] && (
                 <>
                   {" · "}
@@ -757,38 +818,9 @@ export function DocumentsDialog({
                 Put in Drive
               </button>
             )}
-            {confirmDelete === m.id && drive && IN_DRIVE.has(drive.states[m.id]) ? (
-              <>
-                <button
-                  className="text-btn"
-                  disabled={busy}
-                  title="Delete the copy on this device. It stays in Google Drive and can be opened again."
-                  onClick={() => void run(() => onDelete(m.id))}
-                >
-                  Remove from this device
-                </button>
-                <button
-                  className="text-btn docs-delete-confirm"
-                  disabled={busy}
-                  title="Delete it here and move it to Google Drive's trash"
-                  onClick={() => void run(() => drive.onDeleteEverywhere(m.id))}
-                >
-                  Delete everywhere
-                </button>
-              </>
-            ) : confirmDelete === m.id ? (
-              <button
-                className="text-btn docs-delete-confirm"
-                disabled={busy}
-                onClick={() => void run(() => onDelete(m.id))}
-              >
-                Really delete?
-              </button>
-            ) : (
-              <button className="text-btn" disabled={busy} onClick={() => setConfirmDelete(m.id)}>
-                Delete
-              </button>
-            )}
+            <button className="text-btn" disabled={busy} onClick={() => setDeleting({ kind: "doc", id: m.id })}>
+              Delete
+            </button>
           </div>
         </div>
         {moving?.kind === "doc" && moving.id === m.id && renderMovePicker(item)}
@@ -828,19 +860,9 @@ export function DocumentsDialog({
             >
               Sync and Open
             </button>
-            {confirmDelete === r.fileId ? (
-              <button
-                className="text-btn docs-delete-confirm"
-                disabled={busy}
-                onClick={() => void run(() => drive.onTrashCloud(r.fileId))}
-              >
-                Move to Drive's trash?
-              </button>
-            ) : (
-              <button className="text-btn" disabled={busy} onClick={() => setConfirmDelete(r.fileId)}>
-                Delete
-              </button>
-            )}
+            <button className="text-btn" disabled={busy} onClick={() => setDeleting({ kind: "cloud", id: r.fileId })}>
+              Delete
+            </button>
           </div>
         </div>
       </li>
@@ -888,6 +910,7 @@ export function DocumentsDialog({
         </button>
       </div>
       {importError && <p className="docs-error">{importError}</p>}
+      {keptNote && <p className="docs-attention">{keptNote}</p>}
       {actionError && (
         <p className="docs-error">
           {actionError.kind === "corrupted" ? (
@@ -1002,17 +1025,9 @@ export function DocumentsDialog({
           )}
         </>
       )}
+      {deleting && renderDeleteDialog(deleting)}
     </Modal>
   );
-}
-
-/** "3 documents", "1 subfolder and 2 documents", "2 subfolders". */
-function describeContents(docs: number, subfolders: number): string {
-  const parts = [
-    subfolders ? plural(subfolders, "subfolder") : "",
-    docs || !subfolders ? plural(docs, "document") : "",
-  ];
-  return parts.filter(Boolean).join(" and ");
 }
 
 /** A folder outline (inline SVG, so it follows the theme's text colour), with

@@ -82,7 +82,7 @@ check("copy has DocA's box", (await featureCount()) === 1);
 await page.locator(".docs-btn").click();
 const activeRow = page.locator(".docs-row.active");
 await activeRow.locator(".text-btn", { hasText: "Delete" }).click();
-await activeRow.locator(".text-btn", { hasText: "Really delete?" }).click();
+await page.locator(".delete-dialog .delete-choice--danger").click();
 await page.waitForTimeout(400);
 await page.locator(".docs-close").click();
 await waitIdle();
