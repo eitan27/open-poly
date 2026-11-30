@@ -154,7 +154,7 @@ check(
 // --- 5. Delete removes it cleanly.
 const row = page.locator(".docs-row", { hasText: "VictimDoc" });
 await row.locator(".text-btn", { hasText: "Delete" }).click();
-await row.locator(".text-btn", { hasText: "Really delete?" }).click();
+await page.locator(".delete-dialog .delete-choice--danger").click();
 await row.waitFor({ state: "detached", timeout: 5000 }).catch(() => {});
 check("corrupt doc is gone after delete", (await page.locator(".docs-row", { hasText: "VictimDoc" }).count()) === 0);
 

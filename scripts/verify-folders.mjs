@@ -164,7 +164,7 @@ await page.keyboard.press("/");
 check("/ focuses the search box", await page.locator(".docs-search").evaluate((el) => el === document.activeElement));
 
 // 8. Delete V2, keeping its documents: Hinge moves up into Brackets.
-const delDialog = page.locator(".folder-delete");
+const delDialog = page.locator(".delete-dialog");
 await folderRow("V2").locator(".text-btn", { hasText: "Delete" }).click();
 await delDialog.waitFor({ timeout: 5000 }).catch(() => {});
 check(
@@ -177,7 +177,7 @@ check(
 );
 check(
   "…and where it goes",
-  ((await delDialog.locator(".folder-delete-note").first().textContent()) ?? "").includes(
+  ((await delDialog.locator(".delete-choice-note").first().textContent()) ?? "").includes(
     "Its document moves up to “Brackets”.",
   ),
 );
@@ -191,7 +191,7 @@ check(
     (await folderRow("V2").count()) === 1,
 );
 await folderRow("V2").locator(".text-btn", { hasText: "Delete" }).click();
-const keep = delDialog.locator(".folder-delete-choice", { hasText: "keep what's in it" });
+const keep = delDialog.locator(".delete-choice", { hasText: "keep what's in it" });
 const hingeThumb = () => row("Hinge").locator("img.docs-thumb").count();
 const hadThumb = (await hingeThumb()) === 1;
 await keep.click();
@@ -215,11 +215,17 @@ check("an empty folder is deleted without asking", (await folderRow("Scratch").c
 
 // 10. Delete Brackets with everything in it (incl. the open document).
 await folderRow("Brackets").locator(".text-btn", { hasText: "Delete" }).click();
-await delDialog.locator(".folder-delete-choice--danger").click();
+await delDialog.locator(".delete-choice--danger").click();
 await op.waitIdle();
 await page.waitForTimeout(300);
 await openDialog();
-const left = await page.locator(".docs-dialog .docs-name-text").allTextContents();
+// Deleting several documents (one of them open) takes a moment: poll.
+let left = [];
+for (let i = 0; i < 25; i++) {
+  left = await page.locator(".docs-dialog .docs-name-text").allTextContents();
+  if (left.join(",") === "Gear plate") break;
+  await page.waitForTimeout(200);
+}
 check(
   "deleting with contents removed the folder and its two documents",
   left.join(",") === "Gear plate",

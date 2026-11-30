@@ -243,29 +243,33 @@ await laptop.page.waitForTimeout(800);
 await openDocs(laptop.page);
 await expand(laptop.page, "Shelf");
 await folderRow(laptop.page, "Shelf").locator(".text-btn", { hasText: "Delete" }).click();
-const del = laptop.page.locator(".folder-delete");
+const del = laptop.page.locator(".delete-dialog");
 await del.waitFor({ timeout: 5000 }).catch(() => {});
 check(
   "folder delete says what Drive does, and what isn't in Drive",
-  ((await del.locator(".folder-delete-choice--danger").textContent()) ?? "").includes(
+  ((await del.locator(".delete-choice--danger").textContent()) ?? "").includes(
     "Also moves them to Google Drive's trash. 1 of them isn't in Google Drive and is deleted for good.",
   ),
 );
 SHOTS && (await laptop.page.screenshot({ path: `${SHOTS}/drive-folders-delete-dialog.png` }));
 await laptop.page.keyboard.press("Escape");
 await del.waitFor({ state: "detached", timeout: 5000 }).catch(() => {});
-// Loose (only here) isn't offered Remove from this device; Spare is.
+// Loose (only here): just Delete. Spare (in Drive): Remove from this device.
 await row(laptop.page, "Loose")
   .locator(".text-btn", { hasText: /^Delete$/ })
   .click();
+await del.waitFor({ timeout: 5000 }).catch(() => {});
 check(
-  "Loose, only here, isn't offered Remove from this device",
-  (await row(laptop.page, "Loose").locator(".text-btn", { hasText: "Remove from this device" }).count()) === 0,
+  "Loose, only here: just Delete, which can't be undone",
+  (await del.locator(".delete-choice").count()) === 1 &&
+    ((await del.locator(".delete-choice").textContent()) ?? "").includes("This can't be undone."),
 );
+await laptop.page.keyboard.press("Escape");
+await del.waitFor({ state: "detached", timeout: 5000 }).catch(() => {});
 await row(laptop.page, "Spare")
   .locator(".text-btn", { hasText: /^Delete$/ })
   .click();
-await row(laptop.page, "Spare").locator(".text-btn", { hasText: "Remove from this device" }).click();
+await del.locator(".delete-choice", { hasText: "Remove from this device" }).click();
 const cloudRow = (name) =>
   laptop.page.locator(".docs-dialog .docs-row.cloud-only", {
     has: laptop.page.locator(".docs-name-text", { hasText: new RegExp(`^${name}$`) }),
