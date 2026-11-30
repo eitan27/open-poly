@@ -17,7 +17,7 @@ import {
   type StoredDoc,
 } from "../storage/db";
 import { addFeature, createDocument, seedDocument } from "../document/document";
-import { __resetFoldersForTests, listFolders, deleteFolder, type Folder } from "../storage/folders";
+import { __resetFoldersForTests, listFolders, deleteFolder, putFolder, type Folder } from "../storage/folders";
 import { createFolder, deleteFolderKeepContents, moveDocument, moveFolder, renameFolder } from "../storage/folderOps";
 import type { Document } from "../document/types";
 import { handleMockDrive } from "../../server/drive/mockDrive";
@@ -1504,6 +1504,50 @@ describe("folders", () => {
     await on(a, async () => {
       await a.engine.sync();
       expect((await listFolders()).map((f) => f.name)).toEqual(["Brackets", "Brackets"]);
+    });
+  });
+
+  it("never merges into a folder Drive no longer has (it is about to be dropped)", async () => {
+    const b = device();
+    await on(b, async () => {
+      await createFolder("Brackets", null);
+      await b.engine.sync();
+    });
+    // Another device deletes it in Drive; meanwhile b has a same-name folder
+    // it never uploaded, with a document in it.
+    const linked = driveAll().find((f) => f.name === "Brackets")!;
+    await apiFor("a@example.com").trash(linked.id);
+    await on(b, async () => {
+      await putFolder({ id: "mine", name: "Brackets", parentId: null, createdAt: tick(), updatedAt: tick() });
+      await putDoc(rec("d1", "Hinge"), { folderId: "mine" });
+      await b.engine.sync();
+      expect((await listFolders()).map((f) => f.id)).toEqual(["mine"]);
+      expect((await listMeta()).find((m) => m.id === "d1")?.folderId).toBe("mine");
+    });
+  });
+
+  it("a folder synced under another Google account is never merged away", async () => {
+    const d = device("a@example.com");
+    await on(d, async () => {
+      await createFolder("Brackets", null);
+      await d.engine.sync();
+    });
+    const other = device("b@example.com");
+    await on(other, async () => {
+      await createFolder("Brackets", null);
+      await other.engine.sync();
+    });
+    // The same device signs in to b's account: a's "Brackets" is linked
+    // (to a's Drive), so it isn't one this device "made before syncing".
+    const e = new SyncEngine(apiFor("b@example.com"), "b@example.com", d.host, {
+      isOnboarded: () => true,
+      setOnboarded: () => {},
+      withLock: (fn) => fn(),
+    });
+    await on(d, async () => {
+      const before = (await listFolders()).map((f) => f.id);
+      await e.sync();
+      for (const id of before) expect((await listFolders()).some((f) => f.id === id)).toBe(true);
     });
   });
 

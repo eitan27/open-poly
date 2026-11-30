@@ -282,6 +282,15 @@ check("Spare is a Drive-only row now", (await cloudRow("Spare").count()) === 1);
 check("…inside Shelf", (await indent(cloudRow("Spare"))) === 16);
 check("Loose is still on this device, in Shelf", (await indent(row(laptop.page, "Loose"))) === 16);
 SHOTS && (await laptop.page.screenshot({ path: `${SHOTS}/drive-folders-remove.png` }));
+// Shelf's delete counts the Drive-only Spare it lists (Loose + Spare = 2).
+await folderRow(laptop.page, "Shelf").locator(".text-btn", { hasText: "Delete" }).click();
+await del.waitFor({ timeout: 5000 }).catch(() => {});
+check(
+  "a folder's delete counts its Drive-only documents too",
+  ((await del.locator(".confirm-message").textContent()) ?? "").includes("It holds 2 documents."),
+);
+await laptop.page.keyboard.press("Escape");
+await del.waitFor({ state: "detached", timeout: 5000 }).catch(() => {});
 await cloudRow("Spare").locator(".text-btn", { hasText: "Sync and Open" }).click();
 await laptop.page.locator(".docs-dialog").waitFor({ state: "detached", timeout: 20000 });
 check("Sync and Open brings Spare back", (await laptop.page.locator(".doc-title").inputValue()) === "Spare");

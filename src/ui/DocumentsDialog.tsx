@@ -224,6 +224,7 @@ export function DocumentsDialog({
       const typing = e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement;
       const find = (e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "f";
       if (!find && !(e.key === "/" && !typing)) return;
+      if (document.querySelector(".delete-dialog")) return; // a dialog over the list has the keys
       e.preventDefault();
       e.stopPropagation();
       searchRef.current?.focus();
@@ -359,6 +360,18 @@ export function DocumentsDialog({
 
   // --- Folder delete ----------------------------------------------------------
   const contentsOf = (folderId: string) => folderContents(folders, metas ?? [], folderId);
+  /** Drive-only documents filed in a folder or anywhere under it (listed in
+   *  it, so a delete must count them; on any tab). */
+  const cloudIn = (folderId: string): RemoteDoc[] => {
+    if (!drive) return [];
+    const under = new Set([folderId, ...contentsOf(folderId).folderIds]);
+    const here = new Set(metas?.map((m) => m.id));
+    return drive.cloudOnly.filter((r) => {
+      if (r.docId && here.has(r.docId)) return false; // just brought down
+      const at = effectiveParent(r.folderId, folderById);
+      return at !== null && under.has(at);
+    });
+  };
   /** In Drive (so deleting it here also moves it to Drive's trash)? */
   const inDrive = (docId: string) => !!drive && IN_DRIVE.has(drive.states[docId]);
 
@@ -379,27 +392,42 @@ export function DocumentsDialog({
         if (inDrive(id)) await drive!.onDeleteEverywhere(id);
         else await onDelete(id);
       }
+      for (const r of cloudIn(folderId)) await drive!.onTrashCloud(r.fileId);
       for (const id of [...folderIds, folderId]) await deleteFolder(id);
     });
 
   /** The open delete dialog: a document, a non-empty folder, or a document
    *  only in Drive. */
+  // The dialog's target can vanish under it (a sync pass, another tab): drop
+  // it then, so it can't reappear by itself if the same id comes back.
+  const deletingGone =
+    !!deleting &&
+    (deleting.kind === "folder"
+      ? !folderById.has(deleting.id)
+      : deleting.kind === "cloud"
+        ? !drive?.cloudOnly.some((x) => x.fileId === deleting.id)
+        : !!metas && !metas.some((x) => x.id === deleting.id));
+  useEffect(() => {
+    if (deletingGone) setDeleting(null);
+  }, [deletingGone]);
+
   const renderDeleteDialog = (d: NonNullable<typeof deleting>): ReactNode => {
     const close = () => setDeleting(null);
     if (d.kind === "folder") {
       const f = folderById.get(d.id);
       if (!f) return null;
       const { docIds, folderIds } = contentsOf(d.id);
+      const cloud = cloudIn(d.id).length;
       const parent = effectiveParent(f.parentId, folderById);
       return (
         <DeleteDialog
           copy={folderDeleteCopy({
             name: f.name,
             parentName: parent ? (folderById.get(parent)?.name ?? null) : null,
-            docs: docIds.length,
+            docs: docIds.length + cloud,
             folders: folderIds.length,
             drive: !!drive,
-            inDrive: docIds.filter(inDrive).length,
+            inDrive: docIds.filter(inDrive).length + cloud,
             // Assemblies outside the folder that place parts inside it.
             usedIn: (metas ?? [])
               .filter((x) => !docIds.includes(x.id) && x.referencedDocIds?.some((r) => docIds.includes(r)))
@@ -662,7 +690,8 @@ export function DocumentsDialog({
                 onClick={() => {
                   const c = contentsOf(f.id);
                   // An empty folder has nothing to lose: delete at once.
-                  if (!c.docIds.length && !c.folderIds.length) void run(() => deleteFolder(f.id));
+                  if (!c.docIds.length && !c.folderIds.length && !cloudIn(f.id).length)
+                    void run(() => deleteFolder(f.id));
                   else setDeleting({ kind: "folder", id: f.id });
                 }}
               >
@@ -1001,7 +1030,6 @@ export function DocumentsDialog({
   );
 }
 
-/** "3 documents", "1 subfolder and 2 documents", "2 subfolders". */
 /** A folder outline (inline SVG, so it follows the theme's text colour), with
  *  how many items it holds written on it when `count` is given. */
 /** "＋ New ▾", as on the topbar: the main half makes a part, ▾ offers Part,

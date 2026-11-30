@@ -45,6 +45,9 @@ export interface FolderRescue {
 export class FolderSync {
   private locals = new Map<string, Folder>();
   private links = new Map<string, FolderLink>();
+  /** Folders linked to Drive under ANY account: only a folder in none of
+   *  these was never uploaded, so only it may be merged away. */
+  private everLinked = new Set<string>();
   private readonly remoteByFile: Map<string, RemoteFolder>;
   /** Linked folders deleted on this device: trashed in Drive by `finish`. */
   private deletedHere: FolderLink[] = [];
@@ -73,9 +76,9 @@ export class FolderSync {
 
   private async reread() {
     this.locals = new Map((await listFolders()).map((f) => [f.id, f]));
-    this.links = new Map(
-      (await listFolderLinks()).filter((l) => l.account === this.account).map((l) => [l.folderId, l]),
-    );
+    const all = await listFolderLinks();
+    this.everLinked = new Set(all.map((l) => l.folderId));
+    this.links = new Map(all.filter((l) => l.account === this.account).map((l) => [l.folderId, l]));
   }
 
   /** A local folder id as readers see it: a folder that doesn't exist is the
@@ -201,13 +204,19 @@ export class FolderSync {
   private async mergeSameName(): Promise<void> {
     const siblings = (parent: string | null, except: string) =>
       [...this.locals.values()].filter((f) => f.id !== except && this.localFolderOf(f.parentId) === parent);
+    // Merge only into a folder Drive still has: one deleted there is about
+    // to be dropped here (step 2), and would take the merged one with it.
+    const inDrive = (id: string) => {
+      const l = this.links.get(id);
+      return !!l && this.remoteByFile.has(l.fileId);
+    };
     for (;;) {
       let pair: [Folder, Folder] | undefined;
       for (const u of this.locals.values()) {
-        if (this.links.has(u.id)) continue;
-        const into = siblings(this.localFolderOf(u.parentId), u.id).find(
-          (f) => f.name === u.name && this.links.has(f.id),
-        );
+        // Linked under any account (another Google account's folder too):
+        // not ours to merge away.
+        if (this.links.has(u.id) || this.everLinked.has(u.id)) continue;
+        const into = siblings(this.localFolderOf(u.parentId), u.id).find((f) => f.name === u.name && inDrive(f.id));
         if (into) {
           pair = [u, into];
           break;
@@ -225,7 +234,9 @@ export class FolderSync {
         // A namesake there that Drive has: this merges into it on the next
         // round. One that Drive doesn't: a plain clash, renamed " 2".
         const there = siblings(into.id, f.id);
-        const name = there.some((s) => s.name === f.name && this.links.has(s.id))
+        const name = there.some(
+          (s) => s.name === f.name && inDrive(s.id) && !this.links.has(f.id) && !this.everLinked.has(f.id),
+        )
           ? f.name
           : dedupeName(
               f.name,
