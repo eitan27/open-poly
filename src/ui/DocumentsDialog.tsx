@@ -99,6 +99,9 @@ const INDENT = 16;
 interface Props {
   /** The document currently open in this tab (highlighted; can't be Opened). */
   activeId: string | null;
+  /** Open on this folder (a breadcrumb was clicked): the All tab, the
+   *  folder and everything above it expanded, scrolled to and highlighted. */
+  focusFolder?: string | null;
   onClose: () => void;
   onOpen: (id: string) => Promise<void>;
   onDuplicate: (id: string) => Promise<void>;
@@ -114,6 +117,7 @@ interface Props {
 
 export function DocumentsDialog({
   activeId,
+  focusFolder,
   onClose,
   onOpen,
   onDuplicate,
@@ -241,6 +245,20 @@ export function DocumentsDialog({
     const t = setTimeout(() => setRevealed(null), 2000);
     return () => clearTimeout(t);
   }, [revealed]);
+
+  // Opened from a breadcrumb: once the folders have loaded, show that one —
+  // in All, whatever tab was last used (a folder holds both kinds).
+  const focusDone = useRef(false);
+  useEffect(() => {
+    if (focusDone.current || !focusFolder || !folderById.has(focusFolder)) return;
+    focusDone.current = true;
+    setTabState("all");
+    const next = new Set(expanded);
+    for (const id of ancestorsOf(folders, focusFolder)) next.add(id);
+    setExpanded(next);
+    setRevealed(focusFolder);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once, when the folders arrive
+  }, [focusFolder, folderById]);
 
   /** Leave search and show `item` in the tree: open every folder above it. */
   const reveal = (item: Item) => {

@@ -116,7 +116,8 @@ syncedName, syncedParent }`, and `syncedFolderId` on each document's
    `putDoc` preserve/override, `duplicateDoc` copy.
 2. DONE Documents dialog tree: disclosure, indent, folder rows + SVG icon,
    new / rename / delete (two choices) / Move to… / drag and drop, search.
-3. DONE Topbar shows the open document's folder before its title.
+3. DONE Topbar shows the open document's folder path before its title; each
+   folder is a link that opens Documents on it (All tab, expanded, shown).
 4. DONE Agent: `list_documents` returns `folderPath`; `create_folder`,
    `move_document`, `move_folder`, and the `list_folders` read. (No folder
    delete, matching documents.)

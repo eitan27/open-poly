@@ -1,4 +1,5 @@
 import {
+  Fragment,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -287,7 +288,7 @@ import { REPO_URL } from "./lib/repo";
 import { previewName } from "./lib/site";
 import { isUntitled } from "./storage/docNames";
 import { listMeta } from "./storage/db";
-import { folderPath, listFolders } from "./storage/folders";
+import { ancestorsOf, listFolders } from "./storage/folders";
 import { Viewport } from "./viewport/Viewport";
 import type { AssemblyDoc } from "./assembly/types";
 import { AssemblyPanel } from "./assembly/AssemblyPanel";
@@ -2131,14 +2132,19 @@ export default function App() {
   // document changes, when the Documents dialog closes (it may have been moved)
   // and when sync changed documents. Folders are bookkeeping kept outside the
   // working state (storage/folders.ts), so there's nothing to subscribe to.
-  const [docFolderPath, setDocFolderPath] = useState<string[]>([]);
+  const [docFolderPath, setDocFolderPath] = useState<{ id: string; name: string }[]>([]);
+  // A breadcrumb folder clicked: Documents opens on it (All, expanded, shown).
+  const [docsFocusFolder, setDocsFocusFolder] = useState<string | null>(null);
   const syncRevision = drive.snapshot?.localRevision ?? 0;
   useEffect(() => {
     if (docsDialogOpen || !activeId) return;
     let live = true;
     Promise.all([listMeta(), listFolders()])
       .then(([metas, folders]) => {
-        if (live) setDocFolderPath(folderPath(folders, metas.find((m) => m.id === activeId)?.folderId));
+        if (!live) return;
+        const names = new Map(folders.map((f) => [f.id, f.name]));
+        const at = metas.find((m) => m.id === activeId)?.folderId;
+        setDocFolderPath(ancestorsOf(folders, at).map((id) => ({ id, name: names.get(id)! })));
       })
       .catch(() => {});
     return () => {
@@ -7666,14 +7672,26 @@ export default function App() {
             </span>
           )}
           {docFolderPath.length > 0 && (
-            <button
-              className="doc-folder-path"
-              title="In this folder — open Documents"
-              onClick={() => setDocsDialogOpen(true)}
-            >
-              {docFolderPath.join(" › ")}
-              <span className="doc-folder-sep">›</span>
-            </button>
+            // Each folder is its own link: Documents opens on that folder.
+            <nav className="doc-folder-path" aria-label="Folder">
+              {docFolderPath.map((f) => (
+                <Fragment key={f.id}>
+                  <button
+                    className="doc-folder-link"
+                    title={`Show “${f.name}” in Documents`}
+                    onClick={() => {
+                      setDocsFocusFolder(f.id);
+                      setDocsDialogOpen(true);
+                    }}
+                  >
+                    {f.name}
+                  </button>
+                  <span className="doc-folder-sep" aria-hidden>
+                    ›
+                  </span>
+                </Fragment>
+              ))}
+            </nav>
           )}
           {/* Always a live input, never a button that becomes one: the swap hid the
             affordance behind hover and resized the control under the pointer. */}
@@ -7956,7 +7974,11 @@ export default function App() {
         {docsDialogOpen && (
           <DocumentsDialog
             activeId={activeId}
-            onClose={() => setDocsDialogOpen(false)}
+            focusFolder={docsFocusFolder}
+            onClose={() => {
+              setDocsDialogOpen(false);
+              setDocsFocusFolder(null);
+            }}
             onOpen={openDocument}
             onDuplicate={duplicateDocument}
             onDelete={deleteDocument}

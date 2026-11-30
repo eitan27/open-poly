@@ -242,10 +242,42 @@ const crumb = (
     .textContent()
     .catch(() => "")
 )?.trim();
-check("the topbar names the open document's folder", crumb === "From agent › Inner›", crumb);
+check("the topbar names the open document's folder", crumb === "From agent›Inner›", crumb);
+const links = await page.locator(".doc-folder-path .doc-folder-link").allTextContents();
+check("each folder is its own link", links.join("|") === "From agent|Inner", links.join("|"));
 await shot("topbar");
-await page.locator(".doc-folder-path").click();
-check("clicking it opens Documents", (await page.locator(".docs-dialog").count()) === 1);
+// Leave Documents on the Assemblies tab with the folders collapsed, then
+// click the outer crumb: it opens on that folder, in All.
+await page.locator(".docs-btn").click();
+await page.getByRole("tab", { name: "Assemblies" }).click();
+for (const name of ["From agent"]) {
+  const btn = folderRow(name).locator(".docs-folder-icon");
+  if ((await btn.getAttribute("aria-expanded")) === "true") await btn.click();
+}
+await page.keyboard.press("Escape");
+await page.locator(".doc-folder-link", { hasText: "From agent" }).click();
+await page.locator(".docs-dialog .docs-list").first().waitFor();
+check("a crumb opens Documents", (await page.locator(".docs-dialog").count()) === 1);
+check("…on the All tab", (await page.getByRole("tab", { name: "All" }).getAttribute("aria-selected")) === "true");
+check(
+  "…with that folder expanded and highlighted",
+  (await folderRow("From agent").locator(".docs-folder-icon").getAttribute("aria-expanded")) === "true" &&
+    (await folderRow("From agent").getAttribute("class")).includes("revealed"),
+);
+await page.keyboard.press("Escape");
+await page.locator(".docs-btn").click();
+await page.locator(".docs-dialog .docs-list").first().waitFor();
+check(
+  "the Documents button still opens on the last tab used",
+  (await page.getByRole("tab", { name: "Assemblies" }).getAttribute("aria-selected")) === "true",
+);
+await page.keyboard.press("Escape");
+await page.locator(".doc-folder-link", { hasText: "Inner" }).click();
+await page.locator(".docs-dialog .docs-list").first().waitFor();
+check(
+  "the inner crumb shows the inner folder",
+  (await folderRow("Inner").getAttribute("class")).includes("revealed") && (await row("Gear plate").count()) === 1,
+);
 
 // The Drive config endpoint isn't served without `npm run dev:api`: its 502s
 // are environment noise.
