@@ -34,6 +34,7 @@ import type { DocSyncState, KeptOnDevice } from "../sync/engine";
 import { keptMessage } from "../sync/keptNotice";
 import type { RemoteDoc } from "../sync/driveApi";
 import { Modal } from "./Modal";
+import { FolderDeleteDialog } from "./FolderDeleteDialog";
 
 /** Google Drive's view of the list, present only while Drive is connected. */
 export interface DocsDriveProps {
@@ -186,6 +187,8 @@ export function DocumentsDialog({
   const [actionError, setActionError] = useState<
     { kind: "corrupted"; name: string } | { kind: "plain"; message: string } | null
   >(null);
+  // The non-empty folder whose delete dialog is open.
+  const [deletingFolder, setDeletingFolder] = useState<string | null>(null);
   // What "Remove from this device" left in place, and why.
   const [keptNote, setKeptNote] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -383,6 +386,40 @@ export function DocumentsDialog({
       for (const id of [...folderIds, folderId]) await deleteFolder(id);
     });
 
+  /** The delete dialog for a folder that isn't empty. */
+  const renderFolderDelete = (folderId: string): ReactNode => {
+    const f = folderById.get(folderId)!;
+    const { docIds, folderIds } = contentsOf(folderId);
+    const parent = effectiveParent(f.parentId, folderById);
+    const close = () => setDeletingFolder(null);
+    return (
+      <FolderDeleteDialog
+        facts={{
+          name: f.name,
+          parentName: parent ? (folderById.get(parent)?.name ?? null) : null,
+          docs: docIds.length,
+          folders: folderIds.length,
+          drive: !!drive,
+          inDrive: docIds.filter(inDrive).length,
+          // Assemblies outside the folder that place parts inside it.
+          usedIn: (metas ?? [])
+            .filter((x) => !docIds.includes(x.id) && x.referencedDocIds?.some((r) => docIds.includes(r)))
+            .map((x) => x.name),
+        }}
+        busy={busy}
+        onCancel={close}
+        onKeep={() => {
+          close();
+          void run(() => deleteFolderKeepContents(folderId));
+        }}
+        onDeleteAll={() => {
+          close();
+          void deleteFolderAndContents(folderId);
+        }}
+      />
+    );
+  };
+
   // --- Drag and drop -----------------------------------------------------------
   const dragProps = (item: Item) => ({
     draggable: !renaming && !busy,
@@ -522,17 +559,6 @@ export function DocumentsDialog({
     opts: { expanded?: boolean; childCount: number; path?: string[] },
   ): ReactNode => {
     const item: Item = { kind: "folder", id: f.id };
-    const confirming = confirmDelete === f.id;
-    const contents = confirming ? contentsOf(f.id) : null;
-    const trashed = contents ? contents.docIds.filter(inDrive).length : 0;
-    // Assemblies outside the folder that place parts inside it.
-    const usedIn = contents
-      ? (metas ?? [])
-          .filter(
-            (x) => !contents.docIds.includes(x.id) && x.referencedDocIds?.some((r) => contents.docIds.includes(r)),
-          )
-          .map((x) => x.name)
-      : [];
     const isSearchResult = opts.path !== undefined;
     return (
       <li key={"f:" + f.id} data-row-id={f.id} style={{ marginLeft: depth * INDENT }}>
@@ -567,90 +593,42 @@ export function DocumentsDialog({
                 <span className="docs-name-text">{f.name}</span>
               </button>
             )}
-            {/* The icon carries the count; only where it is (in search) and
-                a delete warning need a second line. */}
-            {((isSearchResult && opts.path!.length > 0) || usedIn.length > 0) && (
+            {/* The icon carries the count; only where it is (in search) needs
+                a second line. */}
+            {isSearchResult && opts.path!.length > 0 && (
               <span className="docs-sub">
-                {isSearchResult && opts.path!.length > 0 && <span>in {opts.path!.join(" › ")}</span>}
-                {usedIn.length > 0 && (
-                  <span className="docs-used">
-                    {isSearchResult && opts.path!.length > 0 && " · "}⚠ Parts in it are used in {usedIn.join(", ")}
-                  </span>
-                )}
+                <span>in {opts.path!.join(" › ")}</span>
               </span>
             )}
           </div>
           <div className="docs-row-actions">
-            {confirming && contents ? (
-              <>
-                <button
-                  className="text-btn"
-                  disabled={busy}
-                  title="Delete only the folder. What's in it moves up one level."
-                  onClick={() => void run(() => deleteFolderKeepContents(f.id))}
-                >
-                  Delete folder, keep documents
+            <>
+              {isSearchResult && (
+                <button className="text-btn" onClick={() => reveal(item)}>
+                  Show
                 </button>
-                {trashed > 0 && (
-                  <button
-                    className="text-btn"
-                    disabled={busy}
-                    title="Delete the copies on this device. The folder and its documents stay in Google Drive and can be opened again. Anything Google Drive doesn't have stays here."
-                    onClick={() => void run(() => removeFromDevice(contents.docIds))}
-                  >
-                    Remove from this device
-                  </button>
-                )}
-                <button
-                  className="text-btn docs-delete-confirm"
-                  disabled={busy}
-                  title={
-                    trashed
-                      ? `${plural(trashed, "document")} in Google Drive will be moved to Drive's trash`
-                      : undefined
-                  }
-                  onClick={() => void deleteFolderAndContents(f.id)}
-                >
-                  Delete folder and {describeContents(contents.docIds.length, contents.folderIds.length)}
-                  {trashed > 0 && " (also in Drive)"}
-                </button>
-                <button className="text-btn" disabled={busy} onClick={() => setConfirmDelete(null)}>
-                  Cancel
-                </button>
-              </>
-            ) : (
-              <>
-                {isSearchResult && (
-                  <button className="text-btn" onClick={() => reveal(item)}>
-                    Show
-                  </button>
-                )}
-                <NewMenu
-                  disabled={busy}
-                  inside={f.name}
-                  onPick={(what) => (what === "folder" ? newFolder(f.id) : onNew(what, f.id))}
-                />
-                <button
-                  className="text-btn"
-                  disabled={busy}
-                  onClick={() => setMoving(moving?.id === f.id ? null : item)}
-                >
-                  Move to…
-                </button>
-                <button
-                  className="text-btn"
-                  disabled={busy}
-                  onClick={() => {
-                    const c = contentsOf(f.id);
-                    // An empty folder has nothing to lose: delete at once.
-                    if (!c.docIds.length && !c.folderIds.length) void run(() => deleteFolder(f.id));
-                    else setConfirmDelete(f.id);
-                  }}
-                >
-                  Delete
-                </button>
-              </>
-            )}
+              )}
+              <NewMenu
+                disabled={busy}
+                inside={f.name}
+                onPick={(what) => (what === "folder" ? newFolder(f.id) : onNew(what, f.id))}
+              />
+              <button className="text-btn" disabled={busy} onClick={() => setMoving(moving?.id === f.id ? null : item)}>
+                Move to…
+              </button>
+              <button
+                className="text-btn"
+                disabled={busy}
+                onClick={() => {
+                  const c = contentsOf(f.id);
+                  // An empty folder has nothing to lose: delete at once.
+                  if (!c.docIds.length && !c.folderIds.length) void run(() => deleteFolder(f.id));
+                  else setDeletingFolder(f.id);
+                }}
+              >
+                Delete
+              </button>
+            </>
           </div>
         </div>
         {moving?.kind === "folder" && moving.id === f.id && renderMovePicker(item)}
@@ -1028,19 +1006,12 @@ export function DocumentsDialog({
           )}
         </>
       )}
+      {deletingFolder && folderById.has(deletingFolder) && renderFolderDelete(deletingFolder)}
     </Modal>
   );
 }
 
 /** "3 documents", "1 subfolder and 2 documents", "2 subfolders". */
-function describeContents(docs: number, subfolders: number): string {
-  const parts = [
-    subfolders ? plural(subfolders, "subfolder") : "",
-    docs || !subfolders ? plural(docs, "document") : "",
-  ];
-  return parts.filter(Boolean).join(" and ");
-}
-
 /** A folder outline (inline SVG, so it follows the theme's text colour), with
  *  how many items it holds written on it when `count` is given. */
 /** "＋ New ▾", as on the topbar: the main half makes a part, ▾ offers Part,

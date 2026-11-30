@@ -1,0 +1,57 @@
+/* Deleting a folder that isn't empty (FolderDeleteDialog). Builds on
+   .confirm-dialog (ConfirmDialog.css): the choices stack, each a button with
+   its explanation inside it, so it fits any width. */
+.folder-delete-choices {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+.folder-delete-choice {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  width: 100%;
+  text-align: left;
+  padding: 9px 12px;
+  border-radius: 8px;
+  border: 1px solid var(--border-strong);
+  background: var(--bg-raised);
+  color: var(--text-2);
+  cursor: pointer;
+  font: inherit;
+}
+.folder-delete-choice:hover:not(:disabled),
+.folder-delete-choice:focus-visible {
+  border-color: var(--text-3);
+}
+.folder-delete-choice:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.folder-delete-label {
+  font-size: 13px;
+  font-weight: 600;
+}
+.folder-delete-note {
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--text-3);
+}
+.folder-delete-choice--danger {
+  border-color: var(--danger-border);
+}
+.folder-delete-choice--danger .folder-delete-label {
+  color: var(--danger-pale);
+}
+.folder-delete-choice--danger:hover:not(:disabled),
+.folder-delete-choice--danger:focus-visible {
+  border-color: var(--danger-pale);
+}
+.folder-delete-used {
+  color: var(--warn-text);
+}
+.folder-delete .ed-actions {
+  justify-content: flex-end;
+}

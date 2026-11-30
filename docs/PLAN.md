@@ -85,6 +85,11 @@ manifest file was rejected: every device would conflict on it). Left:
 - The assembly Insert picker shows the tree and search.
 - The folder icon shows up to three thumbnails of what's inside.
 - Drag a Drive-only document into a folder (a move in Drive, no download).
+- Archive: a built-in Archive folder, collapsed and left out of search by
+  default, with an Archive action on documents and folders. For clutter: it
+  keeps everything on every device, unlike removing documents from one
+  (a folder-level "Remove from this device" was built and dropped for this,
+  2026-11-30; the per-document one stays, for large imported STEP files).
 
 **Sketching**
 

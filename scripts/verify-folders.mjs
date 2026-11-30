@@ -164,14 +164,34 @@ await page.keyboard.press("/");
 check("/ focuses the search box", await page.locator(".docs-search").evaluate((el) => el === document.activeElement));
 
 // 8. Delete V2, keeping its documents: Hinge moves up into Brackets.
+const delDialog = page.locator(".folder-delete");
 await folderRow("V2").locator(".text-btn", { hasText: "Delete" }).click();
-const keep = folderRow("V2").locator(".text-btn", { hasText: "keep documents" });
-check("deleting a non-empty folder asks first", (await keep.count()) === 1);
+await delDialog.waitFor({ timeout: 5000 }).catch(() => {});
 check(
-  "the confirm names what goes with it",
-  (await folderRow("V2").locator(".docs-delete-confirm").textContent()).includes("1 document"),
+  "deleting a non-empty folder asks first, naming it",
+  (await delDialog.locator(".report-header").textContent())?.includes("Delete “V2”?"),
+);
+check(
+  "…and what it holds",
+  ((await delDialog.locator(".confirm-message").textContent()) ?? "").includes("It holds 1 document."),
+);
+check(
+  "…and where it goes",
+  ((await delDialog.locator(".folder-delete-note").first().textContent()) ?? "").includes(
+    "Its document moves up to “Brackets”.",
+  ),
 );
 await shot("delete-confirm");
+await page.keyboard.press("Escape");
+await page.waitForTimeout(200);
+check(
+  "Escape closes only the delete dialog",
+  (await delDialog.count()) === 0 &&
+    (await page.locator(".docs-dialog").count()) === 1 &&
+    (await folderRow("V2").count()) === 1,
+);
+await folderRow("V2").locator(".text-btn", { hasText: "Delete" }).click();
+const keep = delDialog.locator(".folder-delete-choice", { hasText: "keep what's in it" });
 const hingeThumb = () => row("Hinge").locator("img.docs-thumb").count();
 const hadThumb = (await hingeThumb()) === 1;
 await keep.click();
@@ -195,7 +215,7 @@ check("an empty folder is deleted without asking", (await folderRow("Scratch").c
 
 // 10. Delete Brackets with everything in it (incl. the open document).
 await folderRow("Brackets").locator(".text-btn", { hasText: "Delete" }).click();
-await folderRow("Brackets").locator(".docs-delete-confirm").click();
+await delDialog.locator(".folder-delete-choice--danger").click();
 await op.waitIdle();
 await page.waitForTimeout(300);
 await openDialog();
