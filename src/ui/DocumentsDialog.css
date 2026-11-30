@@ -188,3 +188,60 @@
   min-width: 4ch;
   max-width: 100%;
 }
+
+/* --- Phones ---
+   A row's actions can't shrink, so on a narrow screen they take a line of
+   their own under the name (right-aligned, wrapping if they must), and the
+   name gets the row's full width. The header keeps the title and ✕ on the
+   first line, its buttons on the next; tabs and search stack. Scoped under
+   .docs-dialog: the base row/header rules (SettingsDialog.css) load later
+   and would win a tie. */
+@media (max-width: 600px) {
+  .modal-overlay {
+    padding-top: 3vh;
+  }
+  .docs-dialog,
+  .docs-dialog.docs-browser {
+    width: calc(100vw - 16px);
+    max-height: 90vh;
+    padding: 12px;
+  }
+  .docs-dialog .docs-header {
+    flex-wrap: wrap;
+  }
+  .docs-dialog .docs-header h2 {
+    flex: 1 1 calc(100% - 40px);
+  }
+  .docs-dialog .docs-header .docs-close {
+    order: 1;
+  }
+  .docs-dialog .docs-header > :not(h2, .docs-close) {
+    order: 2;
+  }
+  .docs-dialog .docs-toolbar {
+    flex-wrap: wrap;
+  }
+  .docs-dialog .docs-toolbar .docs-tabs {
+    flex: 1 1 100%;
+  }
+  .docs-dialog .docs-search {
+    flex: 1 1 100%;
+    padding: 6px 8px;
+  }
+  .docs-dialog .docs-row {
+    flex-wrap: wrap;
+    row-gap: 6px;
+  }
+  .docs-dialog .docs-row-main {
+    flex: 1 1 0;
+  }
+  .docs-dialog .docs-row-actions {
+    flex: 1 1 100%;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+  }
+  /* Comfortable to tap. */
+  .docs-dialog .docs-row-actions .text-btn {
+    padding: 5px 10px;
+  }
+}
