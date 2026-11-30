@@ -1650,8 +1650,9 @@ export async function applyOperation(ctx: AgentContext, op: Operation): Promise<
         if (op.folderId && !(await listFolders()).some((f) => f.id === op.folderId)) {
           throw new OpError("not_found", `No folder "${op.folderId}" — get ids from list_folders.`);
         }
-        // The folder lives on the stored meta row, so (unlike rename) the active
-        // document gets no exemption: one that hasn't autosaved yet can't move.
+        // moveDoc ignores a document with no saved row yet, so (unlike rename)
+        // the active document gets no exemption: one that hasn't autosaved
+        // yet can't move.
         if (!(await listMeta()).some((m) => m.id === id)) {
           throw new OpError(
             "not_found",

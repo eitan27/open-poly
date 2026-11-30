@@ -37,9 +37,12 @@ export async function createFolder(name: string, parentId: string | null): Promi
 }
 
 export async function renameFolder(id: string, name: string): Promise<void> {
-  const folder = (await listFolders()).find((f) => f.id === id);
+  const folders = await listFolders();
+  const folder = folders.find((f) => f.id === id);
   if (!folder || !name.trim() || name.trim() === folder.name) return;
-  const taken = await siblingNames(folder.parentId, id);
+  // Its siblings where readers see it (a parent that's gone = top level).
+  const byId = new Map(folders.map((f) => [f.id, f]));
+  const taken = await siblingNames(effectiveParent(folder.parentId, byId), id);
   await putFolder({ ...folder, name: dedupeName(name.trim(), taken), updatedAt: Date.now() });
 }
 

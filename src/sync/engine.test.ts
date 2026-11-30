@@ -1331,6 +1331,86 @@ describe("folders", () => {
     });
   });
 
+  it("a document downloaded outside a pass, in a folder made since, is filed there by the next pass", async () => {
+    const a = device();
+    const b = device();
+    let f = "";
+    await on(a, async () => {
+      await putDoc(rec("d1", "Part"));
+      await a.engine.sync();
+    });
+    await on(b, async () => {
+      await b.engine.sync(); // B now lists Part as Drive-only, at the top level
+    });
+    await on(a, async () => {
+      f = (await createFolder("Brackets", null)).id;
+      await moveDocument("d1", f);
+      await a.engine.sync();
+    });
+    await on(b, async () => {
+      // Sync and Open, from B's (stale) list: no pass has seen "Brackets" yet.
+      const id = await b.engine.download(b.engine.snapshot.cloudOnly[0].fileId);
+      await b.engine.sync();
+      expect((await metaOf(id))?.folderId).toBe(f);
+      expect(drivePath("Part")).toEqual(["Brackets"]);
+    });
+  });
+
+  it("Keep both puts the conflict copy next to the original", async () => {
+    const a = device();
+    const b = device();
+    let f = "";
+    await on(a, async () => {
+      f = (await createFolder("Brackets", null)).id;
+      await putDoc(rec("d1", "Part", withVar("0")), { folderId: f });
+      await a.engine.sync();
+    });
+    await on(b, async () => {
+      await b.engine.sync();
+      await b.engine.download(b.engine.snapshot.cloudOnly[0].fileId);
+    });
+    await on(a, async () => {
+      await edit("d1", "A");
+      await a.engine.sync();
+    });
+    await on(b, async () => {
+      await edit("d1", "B");
+      await b.engine.sync();
+      await b.engine.resolve("d1", { kind: "keepBoth" });
+      const copy = (await listMeta()).find((m) => m.name === "Part (conflict copy)");
+      expect(copy?.folderId).toBe(f);
+      expect(drivePath("Part (conflict copy)")).toEqual(["Brackets"]);
+    });
+  });
+
+  it("the report of what a deleted folder held survives a pass that fails after it", async () => {
+    const a = device();
+    const b = device();
+    let f = "";
+    await on(a, async () => {
+      f = (await createFolder("Scratch", null)).id;
+      await a.engine.sync();
+    });
+    await on(b, async () => {
+      await b.engine.sync();
+      await putDoc(rec("b1", "Draft"), { folderId: f });
+      await b.engine.keepLocalOnly("b1");
+    });
+    await on(a, async () => {
+      await deleteFolder(f);
+      await a.engine.sync();
+    });
+    await on(b, async () => {
+      // The pass gets as far as folders, then Drive's document listing fails.
+      const api = (b.engine as unknown as { api: { listDocs: () => Promise<unknown> } }).api;
+      const listDocs = api.listDocs;
+      api.listDocs = () => Promise.reject(new Error("offline"));
+      await b.engine.sync().catch(() => {});
+      api.listDocs = listDocs;
+      expect(b.engine.snapshot.folderRescues).toMatchObject([{ folder: "Scratch", docs: ["Draft"] }]);
+    });
+  });
+
   it("a name clash only counts between documents in the same folder", async () => {
     const a = device();
     let f = "";

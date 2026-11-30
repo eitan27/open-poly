@@ -111,10 +111,24 @@ export function listFolders(): Promise<Folder[]> {
   return tx<Folder[]>("readonly", (s) => s.getAll());
 }
 
+const changeListeners = new Set<() => void>();
+
+/** Called after any folder or placement write, whoever made it (the list, the
+ *  agent, sync), so a view of where things are — the topbar's folder path —
+ *  can re-read. Returns the unsubscribe. */
+export function onFoldersChanged(fn: () => void): () => void {
+  changeListeners.add(fn);
+  return () => changeListeners.delete(fn);
+}
+
+function changed(): void {
+  for (const fn of changeListeners) fn();
+}
+
 export function putFolder(folder: Folder): Promise<void> {
   return tx<void>("readwrite", (s) => {
     s.put(folder);
-  });
+  }).then(changed);
 }
 
 /** Removes the folder record only — what's inside is the caller's business
@@ -122,7 +136,7 @@ export function putFolder(folder: Folder): Promise<void> {
 export function deleteFolder(id: string): Promise<void> {
   return tx<void>("readwrite", (s) => {
     s.delete(id);
-  });
+  }).then(changed);
 }
 
 export function listPlacements(): Promise<Placement[]> {
@@ -140,7 +154,7 @@ export function putPlacement(p: Placement): Promise<void> {
       s.put(p);
     },
     PLACEMENTS,
-  );
+  ).then(changed);
 }
 
 export function deletePlacement(docId: string): Promise<void> {
@@ -150,7 +164,7 @@ export function deletePlacement(docId: string): Promise<void> {
       s.delete(docId);
     },
     PLACEMENTS,
-  );
+  ).then(changed);
 }
 
 /** Test hook: drop the cached connection (see db.ts's twin). */

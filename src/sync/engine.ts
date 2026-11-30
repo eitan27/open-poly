@@ -268,6 +268,10 @@ export class SyncEngine {
   private async passWith(fs: FolderSync): Promise<void> {
     await this.host.flushActive();
     await fs.reconcile();
+    // Folders deleted in Drive are already gone here, with what they held
+    // moved: say so now, so a pass that fails later can't lose the report
+    // (the next pass couldn't rebuild it).
+    if (fs.rescued.length) this.set({ folderRescues: fs.rescued });
     const remotes = await this.api.listDocs();
     const metas = await listMeta();
     const allLinks = await listSyncLinks();
@@ -505,8 +509,12 @@ export class SyncEngine {
   private async syncDocFolder(meta: DocMeta, remote: RemoteDoc, fs: FolderSync, inStep: boolean): Promise<void> {
     const link = (await listSyncLinks()).find((l) => l.docId === meta.id && l.account === this.account);
     if (!link?.fileId || link.fileId !== remote.fileId) return;
+    // Drive listed it without its folder: nothing to compare, and a move
+    // needs the folder it leaves (adding a second parent is refused, which
+    // would fail every pass). Leave filing alone until Drive says.
+    if (!remote.parentId) return;
     const here = fs.localFolderOf(meta.folderId);
-    const there = remote.parentId ?? fs.rootId;
+    const there = remote.parentId;
     // A link from before folders: everything was at the top level, in the
     // "Open Poly" folder, so whatever differs from that has moved since.
     const syncedHere = link.syncedParentFile === undefined ? null : (link.syncedFolderId ?? null);
@@ -779,7 +787,8 @@ export class SyncEngine {
               createdAt: this.now(),
               updatedAt: this.now(),
             };
-            await putDoc(copy);
+            // Next to the original, as a duplicate would be.
+            await putDoc(copy, { folderId: metas.find((m) => m.id === docId)?.folderId ?? null });
             await this.forceWriteLocal(docId, remote);
             break;
           }
@@ -921,12 +930,18 @@ export class SyncEngine {
     const edited = Date.parse(remote.modifiedTime) || now;
     const record: StoredDoc = { id, name: pulled.name, ...pulledContent(pulled), createdAt: edited, updatedAt: edited };
     // Filed here where it is in Drive (a Drive folder that isn't ours: top level).
-    const placed = (await this.folders()).toLocal(remote.parentId);
+    const fs = await this.folders();
+    const placed = fs.toLocal(remote.parentId);
     const folderId = placed === "unknown" ? null : placed;
     await putDoc(record, { folderId });
     await this.linkTo(id, remote, pulled.hash, record, undefined, {
       syncedFolderId: folderId,
-      syncedParentFile: remote.parentId ?? (await this.folders()).rootId,
+      // Outside a pass, a Drive folder another device made since the last one
+      // isn't known here yet ("unknown"). Recorded as if it were in the "Open
+      // Poly" folder, so the next pass — which learns the folder — sees it
+      // moved in Drive and files it there (one of the user's own folders
+      // just files it at the top level again).
+      syncedParentFile: placed === "unknown" ? fs.rootId : (remote.parentId ?? fs.rootId),
     });
     this.touchedLocal();
     return id;

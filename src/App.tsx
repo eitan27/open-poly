@@ -288,7 +288,7 @@ import { REPO_URL } from "./lib/repo";
 import { previewName } from "./lib/site";
 import { isUntitled } from "./storage/docNames";
 import { listMeta } from "./storage/db";
-import { ancestorsOf, listFolders } from "./storage/folders";
+import { ancestorsOf, listFolders, onFoldersChanged } from "./storage/folders";
 import { Viewport } from "./viewport/Viewport";
 import type { AssemblyDoc } from "./assembly/types";
 import { AssemblyPanel } from "./assembly/AssemblyPanel";
@@ -2129,13 +2129,15 @@ export default function App() {
   const [driveDialogOpen, setDriveDialogOpen] = useState(false);
 
   // The open document's folder, shown dimmed before its title. Re-read when the
-  // document changes, when the Documents dialog closes (it may have been moved)
-  // and when sync changed documents. Folders are bookkeeping kept outside the
-  // working state (storage/folders.ts), so there's nothing to subscribe to.
+  // document changes, when the Documents dialog closes, when sync changed
+  // documents, and on any folder or filing write (the agent's, say:
+  // storage/folders.ts announces them).
   const [docFolderPath, setDocFolderPath] = useState<{ id: string; name: string }[]>([]);
   // A breadcrumb folder clicked: Documents opens on it (All, expanded, shown).
   const [docsFocusFolder, setDocsFocusFolder] = useState<string | null>(null);
   const syncRevision = drive.snapshot?.localRevision ?? 0;
+  const [foldersRevision, setFoldersRevision] = useState(0);
+  useEffect(() => onFoldersChanged(() => setFoldersRevision((n) => n + 1)), []);
   useEffect(() => {
     if (docsDialogOpen || !activeId) return;
     let live = true;
@@ -2150,7 +2152,7 @@ export default function App() {
     return () => {
       live = false;
     };
-  }, [activeId, docsDialogOpen, syncRevision]);
+  }, [activeId, docsDialogOpen, syncRevision, foldersRevision]);
 
   // --- The assembly workspace (src/assembly/, docs/ASSEMBLY-PLAN.md) ---------
   // Builds a part document that has never been built on this device, through

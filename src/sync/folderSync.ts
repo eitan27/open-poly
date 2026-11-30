@@ -253,7 +253,10 @@ export class FolderSync {
 
   private async threeWay(l: FolderLink, local: Folder, remote: RemoteFolder) {
     const localParent = this.localFolderOf(local.parentId);
-    const remoteParentRaw = this.toLocal(remote.parentId);
+    // Listed without its parent: its place can't be compared, and moving it
+    // needs the parent it leaves. Only the name syncs until Drive says.
+    const parentKnown = !!remote.parentId;
+    const remoteParentRaw = parentKnown ? this.toLocal(remote.parentId) : "unknown";
     const remoteParent = remoteParentRaw === "unknown" ? l.syncedParent : remoteParentRaw;
     const localNewer = local.updatedAt >= (Date.parse(remote.modifiedTime) || 0);
     const pick = <T>(here: T, there: T, synced: T): { value: T; push: boolean; pull: boolean } => {
@@ -264,14 +267,21 @@ export class FolderSync {
       return { value: here, push: false, pull: false };
     };
     const name = pick(local.name, remote.name, l.syncedName);
-    let parent = pick(localParent, remoteParent, l.syncedParent);
+    let parent = parentKnown
+      ? pick(localParent, remoteParent, l.syncedParent)
+      : { value: l.syncedParent, push: false, pull: false };
     // A parent from Drive that would make a loop here (both sides moved
     // folders into each other): keep this device's arrangement and send it.
     if (parent.pull && wouldCycle([...this.locals.values()], local.id, parent.value)) {
       parent = { value: localParent, push: localParent !== remoteParent, pull: false };
     }
     if (name.pull || parent.pull) {
-      const next = { ...local, name: name.value, parentId: parent.value, updatedAt: Date.now() };
+      const next = {
+        ...local,
+        name: name.value,
+        parentId: parent.pull ? parent.value : local.parentId,
+        updatedAt: Date.now(),
+      };
       await putFolder(next);
       this.locals.set(local.id, next);
       this.touchedLocal();

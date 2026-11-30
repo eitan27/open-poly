@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { IDBFactory } from "fake-indexeddb";
 import { __resetDBForTests, listMeta, putDoc } from "./db";
-import { __resetFoldersForTests, listFolders } from "./folders";
+import { __resetFoldersForTests, listFolders, putFolder } from "./folders";
 import { createFolder, deleteFolderKeepContents, moveFolder, renameFolder } from "./folderOps";
 import { createDocument } from "../document/document";
 
@@ -14,6 +14,14 @@ beforeEach(() => {
 });
 
 describe("folder actions", () => {
+  it("a folder whose parent is gone renames as the top-level folder it shows as", async () => {
+    await createFolder("Brackets", null);
+    const orphan = await createFolder("Other", null);
+    await putFolder({ ...orphan, parentId: "gone" }); // its parent was deleted elsewhere
+    await renameFolder(orphan.id, "Brackets");
+    expect((await listFolders()).find((f) => f.id === orphan.id)?.name).toBe("Brackets 2");
+  });
+
   it("keeps sibling names unique on create, rename and move", async () => {
     const a = await createFolder("Brackets", null);
     const b = await createFolder("Brackets", null);

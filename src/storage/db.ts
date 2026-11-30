@@ -184,12 +184,16 @@ export function putDoc(record: StoredDoc, opts: { folderId?: string | null } = {
       const prev = get.result as DocMeta | undefined;
       if (prev?.createdAt) row.createdAt = prev.createdAt;
       if (prev?.thumb) row.thumb = prev.thumb;
+      if (prev?.folderId) row.folderId = prev.folderId; // an early build's (see listMeta)
       meta.put(row);
     };
   }).then(() =>
     // Filed on creation (a download, New in a folder). Otherwise the
-    // placement, kept apart, is simply left as it is.
-    opts.folderId === undefined ? undefined : putPlacement({ docId: record.id, folderId: opts.folderId }),
+    // placement, kept apart, is simply left as it is. Best-effort: the
+    // document is saved either way, and unfiled it shows at the top level.
+    opts.folderId === undefined
+      ? undefined
+      : putPlacement({ docId: record.id, folderId: opts.folderId }).catch(() => {}),
   );
 }
 
@@ -262,6 +266,7 @@ export async function putMeshesIfUnchanged(
         const row = metaOf(next);
         if (prev?.createdAt) row.createdAt = prev.createdAt;
         if (prev?.thumb) row.thumb = prev.thumb;
+        if (prev?.folderId) row.folderId = prev.folderId; // an early build's (see listMeta)
         meta.put(row);
       };
       wrote = true;
@@ -315,15 +320,21 @@ export async function deleteDoc(id: string): Promise<void> {
 /** All documents' metadata, most-recently-updated first — the ONLY list read
  *  (never load full records to browse). */
 export async function listMeta(): Promise<DocMeta[]> {
-  const [all, placements] = await Promise.all([readTx<DocMeta[]>(META, (s) => s.getAll()), listPlacements()]);
+  const [all, placements] = await Promise.all([
+    readTx<DocMeta[]>(META, (s) => s.getAll()),
+    // Filing is bookkeeping: if the folders database can't be read, list
+    // everything at the top level rather than list nothing.
+    listPlacements().catch(() => []),
+  ]);
   const at = new Map(placements.map((p) => [p.docId, p]));
   return all
     .map((m) => {
-      // Rows never carry these (see DocMeta); drop any a build of this branch
-      // wrote there before placements, then join the real ones in.
-      const { folderId: _f, movedAt: _m, ...row } = m;
+      // Rows don't carry these (see DocMeta), but an early build of the
+      // folders work wrote `folderId` there: honoured until the document is
+      // next moved (which writes a placement), then the placement rules.
+      const { folderId: legacy, movedAt: _m, ...row } = m;
       const p = at.get(m.id);
-      if (!p) return row;
+      if (!p) return legacy ? { ...row, folderId: legacy } : row;
       return {
         ...row,
         ...(p.folderId ? { folderId: p.folderId } : {}),

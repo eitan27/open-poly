@@ -66,8 +66,21 @@ let dbPromise: Promise<IDBDatabase> | null = null;
 
 function openDB(): Promise<IDBDatabase> {
   if (dbPromise) return dbPromise;
-  dbPromise = new Promise((resolve, reject) => {
-    const req = indexedDB.open(DB_NAME, DB_VERSION);
+  dbPromise = openAt(DB_VERSION).catch((e: unknown) => {
+    // Already at a HIGHER version (a later build, or an early build of the
+    // folders work that raised it to 2): open it as it is — the `links`
+    // store every version has is all this needs. Anything else: let the next
+    // call try again rather than keep the failure forever.
+    if (e instanceof DOMException && e.name === "VersionError") return openAt(undefined);
+    dbPromise = null;
+    throw e;
+  });
+  return dbPromise;
+}
+
+function openAt(version: number | undefined): Promise<IDBDatabase> {
+  return new Promise((resolve, reject) => {
+    const req = version === undefined ? indexedDB.open(DB_NAME) : indexedDB.open(DB_NAME, version);
     req.onupgradeneeded = () => {
       if (!req.result.objectStoreNames.contains(LINKS)) req.result.createObjectStore(LINKS, { keyPath: "docId" });
     };
@@ -83,7 +96,6 @@ function openDB(): Promise<IDBDatabase> {
     };
     req.onerror = () => reject(req.error);
   });
-  return dbPromise;
 }
 
 async function tx<T>(mode: IDBTransactionMode, fn: (s: IDBObjectStore) => IDBRequest<T> | void): Promise<T> {
