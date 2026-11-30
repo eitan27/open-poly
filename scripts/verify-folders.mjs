@@ -1,4 +1,4 @@
-// Folders in the Documents dialog (docs/FOLDERS-PLAN.md, F1): create, rename,
+// Folders in the Documents dialog: create, rename,
 // Move to…, drag and drop, tree expand/indent, search + Show, the cycle guard,
 // survival across autosave + reload, and both kinds of folder delete.
 //

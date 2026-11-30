@@ -1,4 +1,4 @@
-// Folders over Google Drive sync (docs/FOLDERS-PLAN.md, F2), end to end
+// Folders over Google Drive sync, end to end
 // against the MOCK Google: two browser contexts are two devices of one user.
 //   laptop files a document in a folder, connects → desktop connects and gets
 //   the folder with the document in it (topbar shows it) → desktop moves the

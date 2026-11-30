@@ -943,7 +943,7 @@ describe("assemblies", () => {
   });
 });
 
-// --- Folders (docs/FOLDERS-PLAN.md, F2) -------------------------------------
+// --- Folders (sync/folderSync.ts) ------------------------------------------
 
 /** Every file in the shared mock Drive (docs and folders), not trashed. */
 function driveAll() {
@@ -1446,6 +1446,64 @@ describe("folders", () => {
       const id = await a.engine.download(part.fileId);
       expect((await metaOf(id))?.folderId).toBe(f);
       expect(await localVar(id)).toBe("2");
+    });
+  });
+
+  it("a folder two devices each made before syncing becomes one, subfolders merged too", async () => {
+    const a = device();
+    const b = device();
+    let x = "";
+    let xOld = "";
+    await on(a, async () => {
+      x = (await createFolder("Brackets", null)).id;
+      xOld = (await createFolder("Old", x)).id;
+      await putDoc(rec("d1", "Part"), { folderId: x });
+      await a.engine.sync();
+    });
+    await on(b, async () => {
+      // B, not yet connected, makes its own Brackets › Old, and Brackets › New.
+      const y = (await createFolder("Brackets", null)).id;
+      const yOld = (await createFolder("Old", y)).id;
+      await createFolder("New", y);
+      await putDoc(rec("d2", "Lid"), { folderId: y });
+      await putDoc(rec("d3", "Note"), { folderId: yOld });
+      await b.engine.sync();
+      const folders = await listFolders();
+      expect(folders.map((f) => f.name).sort()).toEqual(["Brackets", "New", "Old"]);
+      expect(folders.find((f) => f.name === "Brackets")?.id).toBe(x); // Drive's one stays
+      expect(folders.find((f) => f.name === "Old")?.id).toBe(xOld);
+      expect(folders.find((f) => f.name === "New")?.parentId).toBe(x);
+      expect((await metaOf("d2"))?.folderId).toBe(x);
+      expect((await metaOf("d3"))?.folderId).toBe(xOld);
+    });
+    expect(driveAll().filter((f) => f.name === "Brackets" && !f.trashed)).toHaveLength(1);
+    expect(drivePath("Lid")).toEqual(["Brackets"]);
+    expect(drivePath("Note")).toEqual(["Brackets", "Old"]);
+    await on(a, async () => {
+      await a.engine.sync();
+      expect((await listFolders()).map((f) => f.name).sort()).toEqual(["Brackets", "New", "Old"]);
+      expect(a.engine.snapshot.cloudOnly.map((r) => r.name).sort()).toEqual(["Lid", "Note"]);
+    });
+  });
+
+  it("two folders that are both in Drive are never merged, even with one name", async () => {
+    const a = device();
+    const b = device();
+    await on(a, async () => {
+      await createFolder("Brackets", null);
+      await createFolder("Bins", null);
+      await a.engine.sync();
+    });
+    // Renamed in Drive itself to match the other.
+    const bins = driveAll().find((f) => f.name === "Bins")!;
+    await apiFor("a@example.com").patchMeta(bins.id, { name: "Brackets" });
+    await on(b, async () => {
+      await b.engine.sync();
+      expect((await listFolders()).map((f) => f.name)).toEqual(["Brackets", "Brackets"]);
+    });
+    await on(a, async () => {
+      await a.engine.sync();
+      expect((await listFolders()).map((f) => f.name)).toEqual(["Brackets", "Brackets"]);
     });
   });
 

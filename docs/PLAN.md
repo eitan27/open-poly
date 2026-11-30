@@ -70,8 +70,21 @@ and each edge polyline with its edge id; a raycaster hit looks up the tag.
 
 Roughly ordered by how often a user meets them.
 
-**Folders** — nested folders for documents, locally and in Google Drive. Spec,
-status and open questions: [FOLDERS-PLAN.md](FOLDERS-PLAN.md).
+**Folders** — nested folders for documents, locally and in Google Drive, are
+built (design: the headers of `src/storage/folders.ts` and
+`src/sync/folderSync.ts`). The Documents dialog is a tree, not breadcrumbs, so
+a drag can reach any level; each row's Move to… does the same by touch and
+keyboard. A document's folder is its Drive parent, moved by one PATCH (a shared
+manifest file was rejected: every device would conflict on it). Left:
+
+- One pass against REAL Google Drive. The mock can't prove `addParents` /
+  `removeParents` on a PATCH from the browser (CORS), that trashing a folder
+  cascades to its contents as the mock does, or `'<id>' in parents` listings
+  under the `drive.file` scope.
+- Export a folder as a .zip; dropping a directory recreates it.
+- The assembly Insert picker shows the tree and search.
+- The folder icon shows up to three thumbnails of what's inside.
+- Drag a Drive-only document into a folder (a move in Drive, no download).
 
 **Sketching**
 

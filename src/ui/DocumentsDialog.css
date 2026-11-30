@@ -25,7 +25,7 @@
   box-shadow: 0 12px 40px var(--shadow-strong);
 }
 
-/* --- Folders (docs/FOLDERS-PLAN.md) --- */
+/* --- Folders (src/storage/folders.ts) --- */
 
 /* Wider than the Drive dialog that shares .docs-dialog: nested rows lose
    their indent's width to the name, and the row actions can't shrink. */
