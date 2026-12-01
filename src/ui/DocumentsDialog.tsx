@@ -48,6 +48,8 @@ export interface DocsDriveProps {
   attention: number;
   /** Sync's last try couldn't reach Google Drive. */
   offline: boolean;
+  /** Local documents with a file in Google Drive. */
+  inDrive: Record<string, true>;
   /** Bumped when sync changed local documents — the list re-reads. */
   revision: number;
   /** Download a Drive-only document and open it. */
@@ -73,7 +75,6 @@ const SYNC_LABEL: Record<DocSyncState, string> = {
   nameCollision: "⚠ Same name in Drive",
   remoteGone: "⚠ Deleted from Drive",
 };
-const IN_DRIVE: ReadonlySet<DocSyncState> = new Set(["synced", "pending", "conflict"]);
 
 /** Which documents the list shows. Remembered per browser — a convenience, so
  *  every read and write is allowed to fail. */
@@ -318,8 +319,8 @@ export function DocumentsDialog({
       setActionError(
         err instanceof CorruptDocError
           ? { kind: "corrupted", name: err.docName }
-          : (err instanceof DriveError && err.status === 0) || !navigator.onLine
-            ? { kind: "plain", message: offlineMessage }
+          : err instanceof DriveError && err.status === 0
+            ? { kind: "plain", message: offlineText(offlineMessage) }
             : { kind: "plain", message: String((err as Error)?.message ?? err) },
       );
       reload(); // the doc may have vanished/changed — refresh what we show
@@ -384,7 +385,10 @@ export function DocumentsDialog({
     });
   };
   /** In Drive (so deleting it here also moves it to Drive's trash)? */
-  const inDrive = (docId: string) => !!drive && IN_DRIVE.has(drive.states[docId]);
+  // Has a Drive file (so deleting it here also moves it to Drive's trash, and
+  // offline it needs the connection). Not docStates: "pending" can also be
+  // an Untitled that was never uploaded.
+  const inDrive = (docId: string) => !!drive && !!drive.inDrive[docId];
 
   /** Take documents off this device, leaving them in Drive (Drive-only rows,
    *  in the same folders). Whatever Drive doesn't hold exactly stays, and
@@ -1051,11 +1055,20 @@ export function DocumentsDialog({
 }
 
 // Said when Google Drive can't be reached midway, instead of the raw error.
-const OFFLINE_NOTHING_REMOVED = "You're offline, so nothing was removed. Try again when you're connected.";
-const OFFLINE_NOTHING_DELETED = "You're offline, so nothing was deleted. Try again when you're connected.";
+// "{offline}" is "You're offline" or, when the browser says it's online (a
+// blocker, Google down), "Couldn't reach Google Drive".
+const OFFLINE_NOTHING_REMOVED = "{offline}, so nothing was removed. Try again when you're connected.";
+const OFFLINE_NOTHING_DELETED = "{offline}, so nothing was deleted. Try again when you're connected.";
 const OFFLINE_FOLDER_PARTLY =
-  "You're offline, so the folder wasn't deleted. Anything already moved to Google Drive's trash is there; the rest is untouched. Try again when you're connected.";
-const OFFLINE_DIDNT_FINISH = "You're offline, so that didn't finish. Try again when you're connected.";
+  "{offline}, so the folder wasn't deleted. Documents already moved to Google Drive's trash are gone from this device too; nothing else was deleted. Try again when you're connected.";
+const OFFLINE_DIDNT_FINISH = "{offline}, so that didn't finish. Try again when you're connected.";
+const offlineText = (m: string) =>
+  m
+    .replace("{offline}", navigator.onLine ? "Couldn't reach Google Drive" : "You're offline")
+    .replace(
+      " Try again when you're connected.",
+      navigator.onLine ? " Try again in a moment." : " Try again when you're connected.",
+    );
 
 /** Whether the browser has a network connection, kept current. */
 function useOnline(): boolean {

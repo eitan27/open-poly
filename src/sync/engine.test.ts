@@ -484,6 +484,29 @@ describe("accounts, failures, big files", () => {
     });
   });
 
+  it("a delete that went through isn't reported failed when the pass after it can't reach Drive", async () => {
+    let dropAfterTrash = false;
+    let dropped = false;
+    const flaky = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (dropped) throw new TypeError("Failed to fetch");
+      const res = await handleMockDrive(new Request(input, init), kv);
+      // The connection drops right after the trash request succeeds.
+      if (dropAfterTrash && init?.method === "PATCH" && String(init.body ?? "").includes("trashed")) dropped = true;
+      return res;
+    }) as typeof fetch;
+    const a = device("a@example.com", apiFor("a@example.com", { fetch: flaky }));
+    await on(a, async () => {
+      await putDoc(rec("d1", "Bracket", withVar("1")));
+      await a.engine.sync();
+      expect(a.engine.snapshot.inDrive).toEqual({ d1: true });
+      dropAfterTrash = true;
+      await a.engine.deleteEverywhere("d1"); // resolves: the delete happened
+      expect(await loadDoc("d1")).toBeUndefined();
+      expect(a.engine.snapshot.status).toBe("offline"); // …and the status says why sync stopped
+    });
+    expect(driveFiles()[0].trashed).toBe(true);
+  });
+
   it("goes offline, recovers, and retries rate limits", async () => {
     let offline = true;
     const flaky = (async (input: RequestInfo | URL, init?: RequestInit) => {

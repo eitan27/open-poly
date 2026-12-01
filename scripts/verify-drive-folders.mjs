@@ -332,10 +332,10 @@ check(
 await laptop.page.keyboard.press("Escape");
 await del.waitFor({ state: "detached", timeout: 5000 }).catch(() => {});
 await laptop.context.setOffline(false);
-// Back online, but Google Drive drops mid-action: a plain message, and the
-// document is still here.
+// Back online, but Google Drive can't be reached mid-action (the browser
+// still says online): a plain message, and the document is still here.
 // Sync retries as soon as the connection is back; the choices come back with it.
-await laptop.page.locator(".drive-btn--ok").waitFor({ timeout: 20000 });
+check("back online: sync recovers", await driveState(laptop.page, "ok"));
 await row(laptop.page, "Spare")
   .locator(".text-btn", { hasText: /^Delete$/ })
   .click();
@@ -348,8 +348,9 @@ await err.waitFor({ timeout: 10000 }).catch(() => {});
 SHOTS && (await laptop.page.screenshot({ path: `${SHOTS}/drive-folders-midway.png` }));
 check(
   "Drive unreachable midway: a plain message, nothing removed",
-  ((await err.textContent().catch(() => "")) ?? "").includes("You're offline, so nothing was removed.") &&
-    (await row(laptop.page, "Spare").count()) === 1,
+  ((await err.textContent().catch(() => "")) ?? "").includes(
+    "Couldn't reach Google Drive, so nothing was removed. Try again in a moment.",
+  ) && (await row(laptop.page, "Spare").count()) === 1,
   (await err.textContent().catch(() => "")) ?? "",
 );
 await laptop.page.unroute("**/mock-drive/**");
