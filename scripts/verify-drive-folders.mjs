@@ -304,5 +304,56 @@ check(
   )?.includes("Shelf") ?? false,
 );
 
+// Offline (airplane mode): what needs Google Drive is greyed, with why;
+// deleting what's only here still works.
+await openDocs(laptop.page);
+await expand(laptop.page, "Shelf");
+await laptop.context.setOffline(true);
+await row(laptop.page, "Spare")
+  .locator(".text-btn", { hasText: /^Delete$/ })
+  .click();
+await del.waitFor({ timeout: 5000 }).catch(() => {});
+check(
+  "offline: Remove and Delete everywhere are greyed, saying why",
+  (await del.locator(".delete-choice:disabled").count()) === 2 &&
+    ((await del.textContent()) ?? "").includes("Needs a connection to check Google Drive has your latest copy."),
+);
+SHOTS && (await laptop.page.screenshot({ path: `${SHOTS}/drive-folders-offline.png` }));
+await laptop.page.keyboard.press("Escape");
+await del.waitFor({ state: "detached", timeout: 5000 }).catch(() => {});
+await row(laptop.page, "Loose")
+  .locator(".text-btn", { hasText: /^Delete$/ })
+  .click();
+await del.waitFor({ timeout: 5000 }).catch(() => {});
+check(
+  "offline: a document only here can still be deleted",
+  (await del.locator(".delete-choice:disabled").count()) === 0,
+);
+await laptop.page.keyboard.press("Escape");
+await del.waitFor({ state: "detached", timeout: 5000 }).catch(() => {});
+await laptop.context.setOffline(false);
+// Back online, but Google Drive can't be reached mid-action (the browser
+// still says online): a plain message, and the document is still here.
+// Sync retries as soon as the connection is back; the choices come back with it.
+check("back online: sync recovers", await driveState(laptop.page, "ok"));
+await row(laptop.page, "Spare")
+  .locator(".text-btn", { hasText: /^Delete$/ })
+  .click();
+await del.waitFor({ timeout: 5000 }).catch(() => {});
+check("back online: the choices are back", (await del.locator(".delete-choice:disabled").count()) === 0);
+await laptop.page.route("**/mock-drive/**", (r) => r.abort());
+await del.locator(".delete-choice", { hasText: "Remove from this device" }).click();
+const err = laptop.page.locator(".docs-dialog .docs-error");
+await err.waitFor({ timeout: 10000 }).catch(() => {});
+SHOTS && (await laptop.page.screenshot({ path: `${SHOTS}/drive-folders-midway.png` }));
+check(
+  "Drive unreachable midway: a plain message, nothing removed",
+  ((await err.textContent().catch(() => "")) ?? "").includes(
+    "Couldn't reach Google Drive, so nothing was removed. Try again in a moment.",
+  ) && (await row(laptop.page, "Spare").count()) === 1,
+  (await err.textContent().catch(() => "")) ?? "",
+);
+await laptop.page.unroute("**/mock-drive/**");
+
 await browser.close();
 done();

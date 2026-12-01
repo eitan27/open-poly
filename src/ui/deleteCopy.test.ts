@@ -93,3 +93,37 @@ describe("cloudDeleteCopy", () => {
     ]);
   });
 });
+
+describe("offline (no connection to Google Drive)", () => {
+  it("a document in Drive: both choices greyed, saying why", () => {
+    const c = docDeleteCopy({ name: "Hinge", inDrive: true, usedIn: [], offline: true });
+    expect(c.choices.map((x) => [x.key, x.note, !!x.disabled])).toEqual([
+      ["remove", "Needs a connection to check Google Drive has your latest copy.", true],
+      ["everywhere", "Needs a connection to move it to Google Drive's trash.", true],
+    ]);
+  });
+
+  it("a document only here can still be deleted", () => {
+    const c = docDeleteCopy({ name: "Hinge", inDrive: false, usedIn: [], offline: true });
+    expect(c.choices.map((x) => !!x.disabled)).toEqual([false]);
+  });
+
+  it("a Drive-only document can't be trashed", () => {
+    const c = cloudDeleteCopy("Hinge", true);
+    expect(c.choices[0]).toMatchObject({
+      disabled: true,
+      note: "Needs a connection to move it to Google Drive's trash.",
+    });
+  });
+
+  it("a folder: keeping its contents still works; deleting what Drive has doesn't", () => {
+    const c = folderDeleteCopy(facts({ drive: true, inDrive: 1, offline: true }));
+    expect(c.choices.map((x) => [x.key, !!x.disabled])).toEqual([
+      ["keep", false],
+      ["all", true],
+    ]);
+    expect(note(c, "all")).toBe("Needs a connection to move them to Google Drive's trash.");
+    // Nothing in it is in Drive: nothing needs the connection.
+    expect(folderDeleteCopy(facts({ drive: true, inDrive: 0, offline: true })).choices[1].disabled).toBeFalsy();
+  });
+});

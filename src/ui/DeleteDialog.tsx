@@ -39,7 +39,7 @@ export function DeleteDialog<K extends string>({
             <button
               key={c.key}
               className={"delete-choice" + (c.danger ? " delete-choice--danger" : "")}
-              disabled={busy}
+              disabled={busy || c.disabled}
               onClick={() => onPick(c.key)}
             >
               <span className="delete-choice-label">{c.label}</span>

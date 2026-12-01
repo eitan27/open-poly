@@ -125,6 +125,10 @@ export interface SyncSnapshot {
    *  document has no thumbnail of its own yet (downloaded, never opened). The
    *  links are short-lived; every pass refreshes them. */
   driveThumbs: Record<string, string>;
+  /** Local documents that have a file in Google Drive (a sync link with a
+   *  file id) — unlike docStates, "pending" here can't mean "not uploaded
+   *  yet" (an unlinked Untitled whose rename waits). */
+  inDrive: Record<string, true>;
   /** What the last pass moved out of folders deleted in Drive (see
    *  FolderSync.dropDeletedThere) — a new array each pass; empty = nothing. */
   folderRescues: FolderRescue[];
@@ -196,6 +200,7 @@ export class SyncEngine {
     onboarding: null,
     localRevision: 0,
     driveThumbs: {},
+    inDrive: {},
     folderRescues: [],
   };
   private listeners = new Set<(s: SyncSnapshot) => void>();
@@ -242,19 +247,41 @@ export class SyncEngine {
       this.withLock(async () => {
         this.set({ status: "syncing", error: null });
         try {
+          this.afterError = null;
           const out = await fn();
-          this.set({ status: "idle", lastSyncedAt: this.now() });
+          const late = this.afterError as unknown;
+          this.afterError = null;
+          if (late) this.setFailed(late);
+          else this.set({ status: "idle", lastSyncedAt: this.now() });
           return out;
         } catch (e) {
-          if (e instanceof ReauthError) this.set({ status: "reauth", error: e.message });
-          else if (e instanceof DriveError && e.status === 0) this.set({ status: "offline", error: e.message });
-          else this.set({ status: "error", error: String((e as Error)?.message ?? e) });
+          this.setFailed(e);
           throw e;
         }
       }),
     );
     this.queue = next.catch(() => {});
     return next;
+  }
+
+  /** A pass's failure, as the status shows it. */
+  private setFailed(e: unknown) {
+    if (e instanceof ReauthError) this.set({ status: "reauth", error: e.message });
+    else if (e instanceof DriveError && e.status === 0) this.set({ status: "offline", error: e.message });
+    else this.set({ status: "error", error: String((e as Error)?.message ?? e) });
+  }
+
+  /** The tidy-up pass after an action that already did what was asked (a
+   *  delete, a trash): if it fails, the action still succeeded — the status
+   *  shows the failure and the next pass catches up, but it doesn't throw,
+   *  or the caller would report a done delete as not done. */
+  private afterError: unknown = null;
+  private async passAfter(): Promise<void> {
+    try {
+      await this.pass();
+    } catch (e) {
+      this.afterError = e;
+    }
   }
 
   /** One reconciliation pass. Rejects on failure (status says why). */
@@ -437,12 +464,14 @@ export class SyncEngine {
 
     // Uploads above don't change the cloud-only set (they're new files).
     const driveThumbs: Record<string, string> = {};
+    const inDrive: Record<string, true> = {};
     for (const l of await listSyncLinks()) {
       if (l.account !== this.account || !l.fileId) continue;
+      inDrive[l.docId] = true;
       const url = remoteById.get(l.fileId)?.thumbnailUrl;
       if (url) driveThumbs[l.docId] = url;
     }
-    this.set({ docStates, issues, cloudOnly, onboarding, driveThumbs, folderRescues: fs.rescued });
+    this.set({ docStates, issues, cloudOnly, onboarding, driveThumbs, inDrive, folderRescues: fs.rescued });
   }
 
   private async syncLinked(
@@ -968,7 +997,7 @@ export class SyncEngine {
       await deleteSyncLink(docId);
       await this.host.deleteDocument(docId);
       this.touchedLocal();
-      await this.pass();
+      await this.passAfter();
     });
   }
 
@@ -1005,7 +1034,7 @@ export class SyncEngine {
       }
       if (removed.length) {
         this.touchedLocal();
-        await this.pass(); // their Drive files become Drive-only rows
+        await this.passAfter(); // their Drive files become Drive-only rows
       }
       return { removed, kept };
     });
@@ -1015,7 +1044,7 @@ export class SyncEngine {
   trashRemote(fileId: string): Promise<void> {
     return this.run(async () => {
       await this.api.trash(fileId);
-      await this.pass();
+      await this.passAfter();
     });
   }
 }

@@ -19,11 +19,17 @@ interface ModalProps {
   onDrop?: DragEventHandler<HTMLDivElement>;
 }
 
+/** Escapes a modal already closed on: one Escape closes one dialog. Every
+ *  modal listens on window, and closing the top one can update the page
+ *  before the next listener runs — that one would then find itself on top
+ *  and close too. */
+const closedOn = new WeakSet<Event>();
+
 export function Modal({ onClose, ariaLabel, className, children, escapeCapture, onDragOver, onDrop }: ModalProps) {
   const overlay = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key !== "Escape") return;
+      if (e.key !== "Escape" || closedOn.has(e)) return;
       // A dialog opened over this one (a confirm over Documents) takes the
       // Escape: only the topmost overlay — the last in the page — closes.
       const all = document.querySelectorAll(".modal-overlay");
@@ -32,6 +38,7 @@ export function Modal({ onClose, ariaLabel, className, children, escapeCapture, 
       // cancels the rename) keeps the dialog open; it stops the event there.
       if (e.target instanceof Element && e.target.closest("[data-own-escape]")) return;
       if (escapeCapture) e.stopPropagation();
+      closedOn.add(e);
       onClose();
     };
     window.addEventListener("keydown", onKey, escapeCapture);

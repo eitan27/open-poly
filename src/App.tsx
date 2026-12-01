@@ -7999,6 +7999,8 @@ export default function App() {
                     driveThumbs: drive.snapshot.driveThumbs,
                     cloudOnly: drive.snapshot.cloudOnly,
                     attention: drive.snapshot.issues.length + (drive.snapshot.onboarding ? 1 : 0),
+                    offline: drive.snapshot.status === "offline",
+                    inDrive: drive.snapshot.inDrive,
                     revision: drive.snapshot.localRevision,
                     onOpenCloud: async (fileId) => openDocument(await drive.engine!.download(fileId)),
                     onTrashCloud: (fileId) => drive.engine!.trashRemote(fileId),
