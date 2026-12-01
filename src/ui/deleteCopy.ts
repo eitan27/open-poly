@@ -8,7 +8,13 @@ export interface DeleteChoice<K extends string = string> {
   label: string;
   note: string;
   danger?: boolean;
+  /** Can't be picked now (offline, and it needs Google Drive); `note` says why. */
+  disabled?: boolean;
 }
+
+// Offline, nothing that needs Google Drive can run: shown greyed, with why.
+const NEEDS_CONNECTION_TO_CHECK = "Needs a connection to check Google Drive has your latest copy.";
+const NEEDS_CONNECTION_TO_TRASH = "Needs a connection to move it to Google Drive's trash.";
 
 export interface DeleteCopy<K extends string = string> {
   title: string;
@@ -31,6 +37,8 @@ export interface FolderDeleteFacts {
   inDrive: number;
   /** Assemblies outside the folder that place parts inside it. */
   usedIn: string[];
+  /** No connection to Google Drive right now. */
+  offline?: boolean;
 }
 
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
@@ -75,7 +83,15 @@ export function folderDeleteCopy(f: FolderDeleteFacts): DeleteCopy<"keep" | "all
         label: "Delete folder, keep what's in it",
         note: `${its} up to ${to}${f.drive ? ", on every device" : ""}.`,
       },
-      { key: "all", label: "Delete folder and everything in it", note: everything, danger: true },
+      f.drive && f.inDrive > 0 && f.offline
+        ? {
+            key: "all",
+            label: "Delete folder and everything in it",
+            note: "Needs a connection to move them to Google Drive's trash.",
+            danger: true,
+            disabled: true,
+          }
+        : { key: "all", label: "Delete folder and everything in it", note: everything, danger: true },
     ],
   };
 }
@@ -88,6 +104,8 @@ export interface DocDeleteFacts {
   inDrive: boolean;
   /** Assemblies that place this part (it leaves them with nothing to show). */
   usedIn: string[];
+  /** No connection to Google Drive right now. */
+  offline?: boolean;
 }
 
 /** A document's delete dialog: in Drive, remove it here or delete it
@@ -98,25 +116,40 @@ export function docDeleteCopy(d: DocDeleteFacts): DeleteCopy<"remove" | "everywh
     message: null,
     warning: d.usedIn.length ? `It's used in ${quoteList(d.usedIn)}.` : null,
     choices: d.inDrive
-      ? [
-          { key: "remove", label: "Remove from this device", note: "It stays in Google Drive, ready to open again." },
-          {
-            key: "everywhere",
-            label: "Delete everywhere",
-            note: "Also moves it to Google Drive's trash.",
-            danger: true,
-          },
-        ]
+      ? d.offline
+        ? [
+            { key: "remove", label: "Remove from this device", note: NEEDS_CONNECTION_TO_CHECK, disabled: true },
+            {
+              key: "everywhere",
+              label: "Delete everywhere",
+              note: NEEDS_CONNECTION_TO_TRASH,
+              danger: true,
+              disabled: true,
+            },
+          ]
+        : [
+            { key: "remove", label: "Remove from this device", note: "It stays in Google Drive, ready to open again." },
+            {
+              key: "everywhere",
+              label: "Delete everywhere",
+              note: "Also moves it to Google Drive's trash.",
+              danger: true,
+            },
+          ]
       : [{ key: "delete", label: "Delete", note: "This can't be undone.", danger: true }],
   };
 }
 
 /** A document only in Google Drive (not on this device). */
-export function cloudDeleteCopy(name: string): DeleteCopy<"trash"> {
+export function cloudDeleteCopy(name: string, offline = false): DeleteCopy<"trash"> {
   return {
     title: `Delete “${name}”?`,
     message: "It's only in Google Drive, not on this device.",
     warning: null,
-    choices: [{ key: "trash", label: "Delete", note: "Moves it to Google Drive's trash.", danger: true }],
+    choices: [
+      offline
+        ? { key: "trash", label: "Delete", note: NEEDS_CONNECTION_TO_TRASH, danger: true, disabled: true }
+        : { key: "trash", label: "Delete", note: "Moves it to Google Drive's trash.", danger: true },
+    ],
   };
 }
