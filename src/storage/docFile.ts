@@ -18,14 +18,25 @@ export interface DocFile {
   format: typeof DOC_FILE_FORMAT;
   version: number;
   name: string;
+  /** The document's id where it was exported from — only in files saved by
+   *  Export (not Drive sync's). Never reused as the imported id; it lets an
+   *  import of several files point an assembly at the copies of its parts.
+   *  Older builds ignore it, so it needs no version bump. */
+  id?: string;
   doc: Document;
   assembly?: AssemblyDoc;
 }
 
-export function serializeDocFile(name: string, doc: Document, assembly?: AssemblyDoc): string {
+export function serializeDocFile(
+  name: string,
+  doc: Document,
+  assembly?: AssemblyDoc,
+  opts: { id?: string } = {},
+): string {
+  const id = opts.id ? { id: opts.id } : {};
   const file: DocFile = assembly
-    ? { format: DOC_FILE_FORMAT, version: 2, name, doc, assembly }
-    : { format: DOC_FILE_FORMAT, version: 1, name, doc };
+    ? { format: DOC_FILE_FORMAT, version: 2, name, ...id, doc, assembly }
+    : { format: DOC_FILE_FORMAT, version: 1, name, ...id, doc };
   return JSON.stringify(file, null, 2);
 }
 
@@ -33,7 +44,7 @@ export function serializeDocFile(name: string, doc: Document, assembly?: Assembl
  *  in the Documents dialog) — never returns a half-valid document. The caller
  *  still runs `migrateDocument` (older Document shapes) and assigns a FRESH id
  *  (an import must never silently overwrite an existing document). */
-export function parseDocFile(text: string): { name: string; doc: Document; assembly?: AssemblyDoc } {
+export function parseDocFile(text: string): { name: string; id?: string; doc: Document; assembly?: AssemblyDoc } {
   let raw: unknown;
   try {
     raw = JSON.parse(text);
@@ -60,5 +71,6 @@ export function parseDocFile(text: string): { name: string; doc: Document; assem
     }
   }
   const name = typeof file.name === "string" && file.name.trim() ? file.name : "Imported";
-  return assembly ? { name, doc, assembly } : { name, doc };
+  const id = typeof file.id === "string" && file.id ? { id: file.id } : {};
+  return assembly ? { name, ...id, doc, assembly } : { name, ...id, doc };
 }

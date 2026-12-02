@@ -16,8 +16,12 @@ import { IDBFactory } from "fake-indexeddb";
 import { __resetDBForTests, listMeta, loadDoc, putDoc, setActiveDocId, type StoredDoc } from "../storage/db";
 import { createDocument } from "../document/document";
 import { serializeDocFile } from "../storage/docFile";
+import { __resetFoldersForTests, folderPath, listFolders } from "../storage/folders";
+import { createFolder } from "../storage/folderOps";
+import type { UploadFile } from "../storage/bundle";
+import { unzipSync, strFromU8 } from "fflate";
 import { installWebStorage } from "../test/webStorage";
-import { usePersistedDocuments, type UsePersistedDocumentsParams } from "./usePersistedDocuments";
+import { usePersistedDocuments, type ImportResult, type UsePersistedDocumentsParams } from "./usePersistedDocuments";
 import type { Document } from "../document/types";
 import type { ViewportApi } from "../viewport/types";
 import type { AssemblyDoc } from "../assembly/types";
@@ -68,19 +72,25 @@ async function boot(over: Partial<UsePersistedDocumentsParams> = {}) {
   return { ...r, p };
 }
 
-/** jsdom implements neither `Blob.prototype.text` nor `File.prototype.text`,
- *  which every browser has and which importDocumentFile calls. Shim it rather
- *  than reshape the hook around a test-environment gap. */
-function fileWithText(text: string, name: string): File {
-  const f = new File([text], name, { type: "application/json" });
-  Object.defineProperty(f, "text", { value: async () => text });
-  return f;
+/** A picked file, as the Documents dialog hands it to importDocuments. */
+function upload(text: string, path: string): UploadFile {
+  return { path, bytes: new TextEncoder().encode(text) };
+}
+
+/** jsdom's Blob has no .text()/.arrayBuffer(); FileReader it has. */
+function blobBytes(blob: Blob): Promise<Uint8Array> {
+  return new Promise((resolve) => {
+    const fr = new FileReader();
+    fr.onload = () => resolve(new Uint8Array(fr.result as ArrayBuffer));
+    fr.readAsArrayBuffer(blob);
+  });
 }
 
 beforeEach(() => {
   installWebStorage();
   globalThis.indexedDB = new IDBFactory();
   __resetDBForTests();
+  __resetFoldersForTests();
 });
 afterEach(() => {
   // Unmount explicitly: vitest.config.ts does not set `globals: true`, so
@@ -369,30 +379,31 @@ describe("export / import", () => {
     expect(p.downloadBlob).not.toHaveBeenCalled();
   });
 
-  it("importDocumentFile opens the file as a NEW document, never overwriting one", async () => {
+  it("importDocuments opens a lone file as a NEW document, never overwriting one", async () => {
     const { result } = await boot();
     await putDoc(record("existing", "Existing"));
     // Build the fixture with the real serializer, so the envelope can't drift
-    // out from under the test the way a hand-written literal would.
-    const file = fileWithText(serializeDocFile("Imported", createDocument()), "Imported.openpoly.json");
-    let err: string | null = "unset";
+    // out from under the test the way a hand-written literal would. Even with
+    // the id of a document that's here, the import gets a fresh one.
+    const text = serializeDocFile("Imported", createDocument(), undefined, { id: "existing" });
+    let r: ImportResult | undefined;
     await act(async () => {
-      err = await result.current.importDocumentFile(file);
+      r = await result.current.importDocuments([upload(text, "Imported.openpoly.json")]);
     });
-    expect(err).toBeNull();
+    expect(r).toMatchObject({ imported: 1, opened: true, errors: [] });
     expect(result.current.docName).toMatch(/Imported/);
     expect(result.current.docIdRef.current).not.toBe("existing");
-    expect(await loadDoc("existing")).toBeTruthy();
+    expect((await loadDoc("existing"))?.name).toBe("Existing");
   });
 
-  it("importDocumentFile returns the parse error rather than throwing at the dialog", async () => {
+  it("importDocuments reports a bad file rather than throwing at the dialog", async () => {
     const { result } = await boot();
-    const file = fileWithText("{ not json", "bad.json");
-    let err: string | null = null;
+    let r: ImportResult | undefined;
     await act(async () => {
-      err = await result.current.importDocumentFile(file);
+      r = await result.current.importDocuments([upload("{ not json", "bad.json")]);
     });
-    expect(err).toBeTruthy();
+    expect(r?.imported).toBe(0);
+    expect(r?.errors).toEqual(["bad.json: Not a JSON file."]);
   });
 });
 
@@ -485,11 +496,11 @@ describe("assembly documents", () => {
       fr.onload = () => resolve(fr.result as string);
       fr.readAsText(blob);
     });
-    let err: string | null = "unset";
+    let r: ImportResult | undefined;
     await act(async () => {
-      err = await result.current.importDocumentFile(fileWithText(text, "Asm.openpoly.json"));
+      r = await result.current.importDocuments([upload(text, "Asm.openpoly.json")]);
     });
-    expect(err).toBeNull();
+    expect(r?.opened).toBe(true);
     const imported = await loadDoc(result.current.docIdRef.current!);
     expect(imported?.id).not.toBe("asm");
     expect(imported?.assembly).toEqual(anAssembly());
@@ -537,5 +548,90 @@ describe("the multi-tab guard", () => {
     });
     await waitFor(() => expect(result.current.docInOtherTab).toBe(false));
     other.close();
+  });
+});
+
+describe("moving many documents (Export all / folder Export / batch import)", () => {
+  const asmUsing = (docId: string): AssemblyDoc => ({
+    ...createAssembly(),
+    instances: [
+      { id: "i1", name: "Bracket <1>", source: { docId, partId: "ext1" }, transform: IDENTITY, grounded: true },
+    ],
+  });
+
+  it("round-trips folders and keeps an assembly pointing at its part's copy", async () => {
+    const { result, p } = await boot();
+    const brackets = await createFolder("Brackets", null);
+    const v2 = await createFolder("V2", brackets.id);
+    await putDoc(record("part1", "Hinge"), { folderId: v2.id });
+    await putDoc(record("asm1", "Arm", { assembly: asmUsing("part1") }), { folderId: brackets.id });
+    await putDoc(record("loose", "Elsewhere"));
+
+    // Export the Brackets folder: the zip's top directory is the folder.
+    let n = 0;
+    await act(async () => {
+      n = await result.current.exportDocuments(brackets.id, "Brackets.zip");
+    });
+    expect(n).toBe(2);
+    const [blob, filename] = p.downloadBlob.mock.calls.at(-1) as [Blob, string];
+    expect(filename).toBe("Brackets.zip");
+    const zipped = await blobBytes(blob);
+    expect(Object.keys(unzipSync(zipped)).sort()).toEqual([
+      "Brackets/Arm.openpoly.json",
+      "Brackets/V2/Hinge.openpoly.json",
+    ]);
+
+    // Import it back into the same browser: new documents, merged into the
+    // existing Brackets folder, the assembly on the NEW hinge.
+    const before = new Set((await listMeta()).map((m) => m.id));
+    let r: ImportResult | undefined;
+    await act(async () => {
+      r = await result.current.importDocuments([{ path: "Brackets.zip", bytes: zipped }]);
+    });
+    expect(r).toMatchObject({ imported: 2, opened: false, errors: [], folderIds: [brackets.id] });
+    const folders = await listFolders();
+    expect(folders.filter((f) => f.name === "Brackets")).toHaveLength(1);
+    const added = (await listMeta()).filter((m) => !before.has(m.id));
+    const hinge = added.find((m) => m.name.startsWith("Hinge"))!;
+    const arm = added.find((m) => m.name.startsWith("Arm"))!;
+    expect(hinge.name).toBe("Hinge 2"); // a same-named document was already there
+    expect(folderPath(folders, hinge.folderId)).toEqual(["Brackets", "V2"]);
+    expect(folderPath(folders, arm.folderId)).toEqual(["Brackets"]);
+    expect((await loadDoc(arm.id))?.assembly?.instances[0].source.docId).toBe(hinge.id);
+    // The originals are untouched.
+    expect((await loadDoc("asm1"))?.assembly?.instances[0].source.docId).toBe("part1");
+  });
+
+  it("Export all saves every document with its folder path, and carries ids", async () => {
+    const { result, p } = await boot();
+    const f = await createFolder("Jigs", null);
+    await putDoc(record("a", "A"), { folderId: f.id });
+    let n = 0;
+    await act(async () => {
+      n = await result.current.exportDocuments(null, "all.zip");
+    });
+    expect(n).toBe(2); // A plus the seeded Untitled
+    const files = unzipSync(await blobBytes((p.downloadBlob.mock.calls.at(-1) as [Blob])[0]));
+    expect(Object.keys(files).sort()).toEqual(["Jigs/A.openpoly.json", "Untitled.openpoly.json"]);
+    expect(JSON.parse(strFromU8(files["Jigs/A.openpoly.json"])).id).toBe("a");
+  });
+
+  it("a separately picked part and assembly still link up", async () => {
+    const { result } = await boot();
+    const part = serializeDocFile("Gear", createDocument(), undefined, { id: "g-old" });
+    const asm = serializeDocFile("Drive", createDocument(), asmUsing("g-old"), { id: "d-old" });
+    let r: ImportResult | undefined;
+    await act(async () => {
+      // The assembly first: it must still find the part imported after it.
+      r = await result.current.importDocuments([
+        upload(asm, "Drive.openpoly.json"),
+        upload(part, "Gear.openpoly.json"),
+      ]);
+    });
+    expect(r).toMatchObject({ imported: 2, opened: false });
+    const metas = await listMeta();
+    const gear = metas.find((m) => m.name === "Gear")!;
+    const drive = metas.find((m) => m.name === "Drive")!;
+    expect((await loadDoc(drive.id))?.assembly?.instances[0].source.docId).toBe(gear.id);
   });
 });

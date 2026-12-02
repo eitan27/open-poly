@@ -17,6 +17,12 @@ describe("docFile round-trip", () => {
     expect(Object.keys(JSON.parse(text)).sort()).toEqual(["doc", "format", "name", "version"]);
   });
 
+  it("carries the id only when asked (Export does; Drive sync doesn't)", () => {
+    expect(JSON.parse(serializeDocFile("X", createDocument())).id).toBeUndefined();
+    const text = serializeDocFile("X", createDocument(), undefined, { id: "abc" });
+    expect(parseDocFile(text).id).toBe("abc");
+  });
+
   it("defaults a missing/blank name to Imported", () => {
     const raw = JSON.parse(serializeDocFile("  ", createDocument()));
     expect(parseDocFile(JSON.stringify(raw)).name).toBe("Imported");

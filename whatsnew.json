@@ -1,5 +1,14 @@
 [
   {
+    "date": "2026-12-02",
+    "items": [
+      "Export all: save every document, in its folders, as one .zip, and import it on another device or browser in one go",
+      "Import several files, a .zip, or a dropped folder at once; assemblies keep their parts"
+    ],
+    "bold": ["Export all"],
+    "try": "Press the “Open…” button, then Export all"
+  },
+  {
     "date": "2026-11-30",
     "items": [
       "Folders: sort your documents into folders and subfolders, and drag things between them",
