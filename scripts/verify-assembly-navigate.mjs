@@ -175,6 +175,9 @@ await page.mouse.click(cb.x + sc.x, cb.y + sc.y);
 await page.waitForTimeout(600);
 check("picking the arm in the view selects its row", await armRow.evaluate((r) => r.classList.contains("selected")));
 check("…and scrolls it into sight", await inView(armRow));
+check("…and flashes it", await armRow.evaluate((r) => r.classList.contains("flash")));
+await page.waitForTimeout(1800);
+check("…only for a moment", !(await armRow.evaluate((r) => r.classList.contains("flash"))));
 
 // --- The Move panel lists its mates; hovering one finds it in the panel ---------
 const moveMates = page.locator(".asm-move .asm-move-mates li");
@@ -210,12 +213,40 @@ check("…with a chip back to the assembly", (await chip.count()) === 1 && /NavB
 await page.screenshot({ path: "/tmp/asm-navigate-chip.png" });
 was = "NavArm";
 await chip.click();
+const flashedOnReturn = await page
+  .locator(`.asm-row.flash[data-instance-id="${arm.id}"]`)
+  .waitFor({ timeout: 8000 })
+  .then(() => true)
+  .catch(() => false);
 await waitTitle(was);
 await page.waitForTimeout(400);
 check("the chip goes back to the assembly", (await page.locator(".doc-title").inputValue()) === "NavBuild");
 check("…with the arm selected again", await armRow.evaluate((r) => r.classList.contains("selected")));
 check("…its row in sight", await inView(armRow));
 check("…and the chip gone", (await chip.count()) === 0);
+
+check("a row reselected by the chip's return flashes", flashedOnReturn);
+// Clicking a row in the list itself: no flash (it's under the pointer).
+await page.locator(".asm-list > .asm-row").nth(2).click();
+await page.waitForTimeout(200);
+check(
+  "a row clicked in the list doesn't flash",
+  !(await page
+    .locator(".asm-list > .asm-row")
+    .nth(2)
+    .evaluate((r) => r.classList.contains("flash"))),
+);
+await armRow.click();
+await page.waitForTimeout(300);
+
+// The Move panel's Open part button does what the double-click does.
+was = "NavBuild";
+await page.locator(".asm-move .asm-move-open").click();
+await waitTitle(was);
+check("Open part in the Move panel opens the part", (await page.locator(".doc-title").inputValue()) === "NavArm");
+check("…with the chip", (await chip.count()) === 1);
+await chip.click();
+await waitTitle("NavArm");
 
 was = "NavBuild";
 await armRow.locator(".asm-source").dblclick();

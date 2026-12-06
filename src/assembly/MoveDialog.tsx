@@ -56,6 +56,10 @@ interface Props {
   onDone: () => void;
   /** Put back what this session moved, and close. */
   onCancel: () => void;
+  /** The part document it comes from, by name, once known. */
+  sourceName: string | null;
+  /** Open that document (with a way back to this assembly). */
+  onOpenPart: () => void;
   /** The mates this part takes part in. */
   mates: MoveMateRow[];
   /** The pointer is over one of them (null: it left): the side panel scrolls
@@ -73,8 +77,18 @@ export function MoveDialog(p: Props) {
       // the gizmo and the part are.
       style={{ left: 16, top: 72 }}
     >
-      <div className="ed-title" data-drag-handle>
-        {p.name}
+      <div className="asm-move-head">
+        <div className="ed-title" data-drag-handle>
+          {p.name}
+        </div>
+        <button
+          type="button"
+          className="asm-move-open"
+          title={`Open ${p.sourceName ?? "its part document"} to edit the part (as double-clicking its row does)`}
+          onClick={p.onOpenPart}
+        >
+          Open part ↗
+        </button>
       </div>
       <MateList mates={p.mates} onHover={p.onHoverMate} onEdit={p.onEditMate} />
       {p.grounded ? (

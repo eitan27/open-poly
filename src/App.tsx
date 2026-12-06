@@ -2246,6 +2246,11 @@ export default function App() {
     // must not clear it on the spot.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeId]);
+  /** Open an instance's part document, remembering the way back. */
+  const openInstanceSource = (docId: string, instanceId: string) => {
+    setBackToAssembly({ assemblyId: activeId!, name: docName, partDocId: docId, instanceId });
+    void openDocument(docId).catch(() => setBackToAssembly(null));
+  };
   /** Open a mate for editing, from its side-panel row or the Move panel's list. */
   const editMate = (id: string) => {
     setAsmSelected([]);
@@ -8145,10 +8150,7 @@ export default function App() {
                     setAssembly(removeInstances(asmNow() ?? assembly, [id]));
                     setAsmSelected((cur) => cur.filter((x) => x !== id));
                   }}
-                  onOpenSource={(docId, instanceId) => {
-                    setBackToAssembly({ assemblyId: activeId!, name: docName, partDocId: docId, instanceId });
-                    void openDocument(docId).catch(() => setBackToAssembly(null));
-                  }}
+                  onOpenSource={openInstanceSource}
                   onInsert={() => setInsertOpen(true)}
                   onDuplicate={askDuplicate}
                   onExport={(kind) => {
@@ -8443,6 +8445,11 @@ export default function App() {
                   })}
                 onHoverMate={mates.hoverMate}
                 onEditMate={editMate}
+                sourceName={(() => {
+                  const src = asmSources.get(asmMoveTarget.source.docId);
+                  return src && "name" in src ? src.name : null;
+                })()}
+                onOpenPart={() => openInstanceSource(asmMoveTarget.source.docId, asmMoveTarget.id)}
               />
             )}
             {mates.dialog && <MateDialog {...mates.dialog} showShortcuts={showShortcuts} />}

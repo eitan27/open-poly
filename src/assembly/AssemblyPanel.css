@@ -393,3 +393,47 @@
 .asm-move-mates li.bad {
   color: var(--warn-text);
 }
+
+/* A part picked in the view: its row pulses so the eye finds it in the list. */
+.asm-row.flash {
+  animation: asm-row-flash 0.5s ease-in-out 3;
+}
+@keyframes asm-row-flash {
+  50% {
+    background: var(--accent-border);
+    box-shadow: 0 0 0 2px var(--accent);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .asm-row.flash {
+    animation: none;
+    box-shadow: 0 0 0 2px var(--accent);
+  }
+}
+
+/* The Move panel's title with its "Open part" button. */
+.asm-move-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.asm-move-head .ed-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.asm-move-open {
+  flex: 0 0 auto;
+  padding: 2px 8px;
+  font-size: 11px;
+  color: var(--accent-palest);
+  background: var(--accent-surface);
+  border: 1px solid var(--accent-border);
+  border-radius: 999px;
+  cursor: pointer;
+}
+.asm-move-open:hover {
+  border-color: var(--accent);
+}
