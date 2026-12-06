@@ -141,8 +141,24 @@ await visitor.page.keyboard.press("ControlOrMeta+z");
 check("a quick second try doesn't repeat it", (await hint.count()) === 0);
 await visitor.page.waitForTimeout(4200);
 await visitor.page.locator(".tree-row").filter({ hasText: "Cylinder" }).dblclick();
-await hint.waitFor({ timeout: 5000 }).catch(() => {});
-check("double-clicking a feature shows the hint, not its dialog", await hint.isVisible());
+await visitor.page
+  .locator(".dialog-view-only")
+  .waitFor({ timeout: 5000 })
+  .catch(() => {});
+check(
+  "double-clicking a primitive opens its parameters as a view",
+  await visitor.page.locator(".dialog-view-only").isVisible(),
+);
+const param = visitor.page.locator(".dialog-view-only-body input").first();
+const before = await param.inputValue();
+await param.click({ force: true });
+await visitor.page.keyboard.type("999");
+check(
+  "…whose fields don't take typing",
+  (await param.inputValue()) === before,
+  `${before} → ${await param.inputValue()}`,
+);
+await visitor.page.getByRole("button", { name: "Close" }).click();
 check("…and the model is unchanged", (await featureCount(visitor.page)) === ownerFeatures);
 const eye = visitor.page.locator(".solid-row").first().locator('button[title="Hide"]');
 await eye.click();
@@ -245,6 +261,68 @@ check("Stop sharing returns the dialog to Create link", true);
 const late = await person("late", link);
 await late.page.getByRole("heading", { name: "This link no longer works" }).waitFor({ timeout: 15000 });
 check("a stopped link says it no longer works", true);
+
+// --- feature dialogs open as views of the feature ------------------------------
+await owner.page.keyboard.press("Escape"); // the Share dialog, left open by Stop sharing
+await apply(owner.page, { op: "newDocument", name: "Bracket" });
+await waitIdle(owner.page);
+const box = await apply(owner.page, { op: "addPrimitive", kind: "box", name: "Base" });
+await apply(owner.page, { op: "addPlane", base: { datum: "top" }, offset: "20", name: "Lid plane" });
+await apply(owner.page, { op: "addMirror", targetId: box.createdId, plane: { datum: "right" }, name: "Twin" });
+await apply(owner.page, { op: "addGear", name: "Cog" });
+await waitIdle(owner.page);
+const bracketFeatures = await featureCount(owner.page);
+await owner.page.waitForTimeout(1200);
+const bracketLink = await shareLink(owner.page);
+await owner.page.keyboard.press("Escape");
+
+const inspector = await person("inspector", bracketLink);
+await inspector.page.locator(".view-only-badge").waitFor({ timeout: 20000 });
+await ready(inspector.page);
+const view = inspector.page.locator(".dialog-view-only");
+for (const [name, title] of [
+  ["Lid plane", "Plane"],
+  ["Twin", "Mirror"],
+  ["Cog", "Gear"],
+  ["Base", "Box"],
+]) {
+  await inspector.page.locator(".tree-row").filter({ hasText: name }).dblclick();
+  const opened = await view
+    .waitFor({ timeout: 8000 })
+    .then(() => true)
+    .catch(() => false);
+  const shownTitle = opened ? ((await view.locator(":scope > .ed-title").textContent()) ?? "") : "";
+  check(
+    `double-clicking “${name}” opens its dialog as a view titled ${title}`,
+    opened && shownTitle.includes(title),
+    shownTitle,
+  );
+  check(
+    `…with only Close to press`,
+    opened &&
+      (await view.locator('button:visible:not([aria-expanded]):not([role="tab"])').allTextContents()).join("|") ===
+        "Close",
+    opened ? (await view.locator("button:visible").allTextContents()).join("|") : "",
+  );
+  if (name === "Twin") {
+    await shot(inspector.page, "dialog-view");
+    // A click in the viewport mustn't re-pick the dialog's inputs.
+    await inspector.page
+      .locator(".viewport canvas")
+      .first()
+      .click({ position: { x: 700, y: 450 } });
+  }
+  if (name === "Cog") {
+    // Advanced is a disclosure: it only changes what the view shows, so it opens.
+    const fields = await view.locator("input, select").count();
+    await view.getByRole("button", { name: /Advanced/ }).click();
+    check("…Gear's Advanced still opens in a view", (await view.locator("input, select").count()) > fields);
+    await inspector.page.keyboard.press("Escape");
+  } else await view.getByRole("button", { name: "Close" }).click();
+  check(`…and ${name === "Cog" ? "Escape" : "Close"} closes it`, (await view.count()) === 0);
+}
+check("no hint from opening and closing four dialogs", (await inspector.page.locator(".view-only-hint").count()) === 0);
+check("…and the model is unchanged", (await featureCount(inspector.page)) === bracketFeatures);
 
 await browser.close();
 done();

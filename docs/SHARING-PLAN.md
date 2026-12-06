@@ -112,8 +112,29 @@ their own documents. Nobody can edit anything through a link.
     other matched key raises the hint.
   - Hint (`share/viewOnlyHint.ts`): "View only. Copy it to your workspace to
     edit.", with the Copy link. Shown for 4 s, at most once every 4 s.
-  - Later: double-click a feature to see its parameters read-only, instead of
-    the hint.
+- [x] **Feature dialogs as read-only views.** Double-clicking a feature in the
+      viewer opens its usual dialog (or the floating parameter panel for a
+      primitive, import, sweep or loft) as a view:
+  - `ReadOnlyDialogsContext` (`src/ui/dialogReadOnly.ts`), provided at App's
+    root in the viewer. Every `DraggableDialog` with the `feature-dialog`
+    class renders as a view: the feature's kind as the title (not "Edit
+    extrude"), a "View only" note and Close; its own title, Done/Cancel,
+    pick buttons and ✕-on-picked-row are hidden by CSS.
+  - Input is refused at the dialog body, in the capture phase: clicks,
+    presses, changes and keys (except Escape and Tab), and text fields are
+    set `readOnly`. Disclosures and tabs (`[aria-expanded]`,
+    `[role="tab"]`) still work, so Gear's Advanced opens. Not `inert`:
+    that would also block disclosures and tooltips.
+  - The Animate dialog provides `null` around itself to stay usable.
+    Assembly dialogs that edit (Mate, Relation, Move) can't be opened in a
+    viewer.
+  - While a feature dialog is open in the viewer, viewport clicks are ignored,
+    so they can't re-pick the dialog's inputs.
+  - `cancelEdit` no longer writes an identical document on close. That was a
+    no-op undo step everywhere, and would have tripped the viewer's lock.
+  - Sketches (whose editor is sketch mode) and transforms (the gizmo) still
+    get the hint. **Next:** a read-only sketch view (constraints and
+    dimensions shown, no tools), and transform values in a view panel.
 - [ ] Opening a part from the viewed assembly (double-click an instance)
       works, but nothing in the viewer leads back except ↖ Back to assembly.
       Check it reads well.
