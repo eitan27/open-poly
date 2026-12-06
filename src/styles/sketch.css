@@ -27,13 +27,6 @@
     max-width: 40vw;
   }
 
-  /* The way back to the assembly keeps its name readable rather than being
-     squeezed to a bare arrow; the bar scrolls sideways if it must. */
-  .back-to-assembly {
-    flex-shrink: 0;
-    max-width: 30vw;
-  }
-
   /* No room for the folder on a phone; Documents still shows it. */
   .doc-folder-path {
     display: none;

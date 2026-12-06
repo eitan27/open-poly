@@ -7768,10 +7768,10 @@ export default function App() {
             <button
               type="button"
               className="text-btn back-to-assembly"
-              title={`Back to the assembly “${backToAssembly.name}”`}
+              title={`Back to “${backToAssembly.name}”`}
               onClick={() => void openDocument(backToAssembly.assemblyId).catch(() => setBackToAssembly(null))}
             >
-              ← {backToAssembly.name}
+              ↖ Back to assembly
             </button>
           )}
           <div className="doc-actions">

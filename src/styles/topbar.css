@@ -195,12 +195,9 @@
   border-bottom-left-radius: 0;
 }
 
-/* "← <assembly>": back to the assembly this part was opened from. A regular
-   button; only its width is its own, so a long name truncates. */
+/* "↖ Back to assembly": back to the assembly this part was opened from (its
+   name is in the tooltip). A regular button that never wraps. */
 .back-to-assembly {
-  flex: 0 1 auto;
-  max-width: 220px;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  flex: 0 0 auto;
   white-space: nowrap;
 }

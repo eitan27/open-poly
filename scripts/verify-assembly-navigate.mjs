@@ -4,7 +4,7 @@
 //  - picking an instance in the view scrolls its row into sight in the panel;
 //  - the Move panel lists the part's mates, and hovering one scrolls the
 //    panel's Mates list to it and lights its row;
-//  - double-clicking an instance row opens its part with a "← <assembly>" chip
+//  - double-clicking an instance row opens its part with a "↖ Back to assembly" button
 //    in the top bar, which goes back with that instance selected again, and
 //    which goes away as soon as another document is opened; the panel's
 //    "Open part" button does the same as the double-click.
@@ -206,7 +206,12 @@ await armRow.locator(".asm-source").dblclick();
 await waitTitle(was);
 check("double-clicking the row opens the part", (await page.locator(".doc-title").inputValue()) === "NavArm");
 const chip = page.locator(".back-to-assembly");
-check("…with a chip back to the assembly", (await chip.count()) === 1 && /NavBuild/.test(await chip.textContent()));
+check(
+  "…with a chip back to the assembly",
+  (await chip.count()) === 1 &&
+    /Back to assembly/.test(await chip.textContent()) &&
+    /NavBuild/.test(await chip.getAttribute("title")),
+);
 was = "NavArm";
 await chip.click();
 await waitTitle(was);
