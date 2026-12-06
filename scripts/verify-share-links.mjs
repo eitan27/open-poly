@@ -1,0 +1,193 @@
+// Public read-only share links, end to end, against the MOCK Google
+// (docs/SHARING-PLAN.md):
+//   owner connects Drive → shares a part → an anonymous visitor opens the link
+//   read-only, their own documents untouched → Copy to my workspace → owner
+//   shares an assembly (its part comes along) → owner updates and stops a link
+//   → the stopped link says so.
+//
+// Needs BOTH dev servers:
+//   npm run dev:api        # Pages Functions + mock Google/Drive on :8788
+//   npm run dev            # the app; proxies /api to :8788
+//   node scripts/verify-share-links.mjs
+import { chromium } from "playwright";
+import { DEFAULT_URL, checker } from "./lib/harness.mjs";
+
+const URL = DEFAULT_URL;
+const EMAIL = `share-${Date.now()}@example.com`;
+const { check, done } = checker();
+/** SHOTS=<dir> also saves screenshots of the dialog and the viewer. */
+const SHOTS = process.env.SHOTS;
+const shot = (page, name) => (SHOTS ? page.screenshot({ path: `${SHOTS}/${name}.png` }) : Promise.resolve());
+
+const browser = await chromium.launch(process.env.CHROMIUM_PATH ? { executablePath: process.env.CHROMIUM_PATH } : {});
+
+async function person(label, path = "") {
+  const context = await browser.newContext({ viewport: { width: 1500, height: 900 } });
+  const page = await context.newPage();
+  page.on("pageerror", (e) => console.log(`[${label} pageerror] ${e.message}`));
+  await page.goto(new globalThis.URL(path, URL).toString(), { waitUntil: "domcontentloaded" });
+  return { label, context, page };
+}
+
+async function ready(page) {
+  await page.waitForFunction(() => window.__openpoly, null, { timeout: 30000 });
+  await waitIdle(page);
+}
+
+async function waitIdle(page) {
+  let run = 0;
+  for (let i = 0; i < 200; i++) {
+    const s = (await page.locator(".status, .drive-btn").first().getAttribute("title")) ?? "";
+    const t =
+      (await page
+        .locator(".status")
+        .textContent()
+        .catch(() => "")) ?? "";
+    run = /up to date|error|fail/i.test(s + t) || !(await page.locator(".status-spinner").count()) ? run + 1 : 0;
+    if (run >= 3) return;
+    await page.waitForTimeout(250);
+  }
+}
+
+const apply = (page, op) => page.evaluate((x) => window.__openpoly.apply(x), op);
+const featureCount = async (page) =>
+  (await page.evaluate(() => window.__openpoly.read({ read: "document" }))).features.length;
+const title = (page) => page.locator(".doc-title").inputValue();
+async function rename(page, name) {
+  await page.locator(".doc-title").fill(name);
+  await page.locator(".doc-title").press("Enter");
+}
+
+/** Share… → Create link (or Update), resolving the link. */
+async function shareLink(page, button = "Create link") {
+  await page.locator(".share-btn").click();
+  await page.getByRole("button", { name: button }).click();
+  const input = page.getByLabel("Share link");
+  await input.waitFor({ timeout: 15000 });
+  return input.inputValue();
+}
+
+// --- owner: connect Drive, share a part --------------------------------------
+const owner = await person("owner");
+await ready(owner.page);
+check(
+  "Share… shows before Drive is connected (it offers Connect)",
+  (await owner.page.locator(".share-btn").count()) === 1,
+);
+await rename(owner.page, "Plate");
+await apply(owner.page, { op: "addPrimitive", kind: "cylinder" });
+await waitIdle(owner.page);
+const ownerFeatures = await featureCount(owner.page);
+
+await owner.page.locator(".share-btn").click();
+const [popup] = await Promise.all([
+  owner.context.waitForEvent("page"),
+  owner.page.getByRole("button", { name: "Connect Google Drive" }).click(),
+]);
+await popup.waitForLoadState("domcontentloaded");
+await popup.locator("#mock-email").fill(EMAIL);
+await popup.locator("#mock-allow").click();
+await popup.waitForEvent("close", { timeout: 10000 }).catch(() => {});
+await owner.page.getByRole("button", { name: "Create link" }).click();
+const input = owner.page.getByLabel("Share link");
+await input.waitFor({ timeout: 15000 });
+const link = await input.inputValue();
+await shot(owner.page, "share-dialog");
+check("Create link gives a /view/<22 chars> link", /\/view\/[A-Za-z0-9_-]{22}$/.test(link), link);
+await owner.page.keyboard.press("Escape");
+
+// --- visitor: has their own document, then opens the link --------------------
+const visitor = await person("visitor");
+await ready(visitor.page);
+await rename(visitor.page, "Mine");
+await visitor.page.waitForTimeout(1200); // autosave
+const visitorActive = await visitor.page.evaluate(() => localStorage.getItem("openpoly.activeDocId"));
+
+await visitor.page.goto(link, { waitUntil: "domcontentloaded" });
+await visitor.page.locator(".view-only-badge").waitFor({ timeout: 20000 });
+await ready(visitor.page);
+await shot(visitor.page, "viewer-part");
+check("the viewer shows the shared part's name", (await title(visitor.page)) === "Plate");
+check("…all of its features", (await featureCount(visitor.page)) === ownerFeatures);
+check("…with the title read-only", await visitor.page.locator(".doc-title").evaluate((el) => el.readOnly));
+check("…no modelling toolbar", (await visitor.page.locator(".model-toolbar").count()) === 0);
+check("…no New/Open, undo or Drive", (await visitor.page.locator(".docs-btn, .newdoc-btn, .drive-btn").count()) === 0);
+check(
+  "viewing didn't move the visitor's own active document",
+  (await visitor.page.evaluate(() => localStorage.getItem("openpoly.activeDocId"))) === visitorActive,
+);
+
+// --- Copy to my workspace -----------------------------------------------------
+await visitor.page.getByRole("link", { name: "Copy to my workspace" }).click();
+await visitor.page.waitForURL((u) => !u.pathname.startsWith("/view/") && !u.search.includes("copyShare"), {
+  timeout: 20000,
+});
+await ready(visitor.page);
+check(
+  "the copy opens, editable",
+  (await title(visitor.page)) === "Plate" && !(await visitor.page.locator(".view-only-badge").count()),
+);
+check("…with the same features", (await featureCount(visitor.page)) === ownerFeatures);
+await visitor.page.locator(".docs-btn").click();
+await visitor.page.locator(".docs-name-text").first().waitFor({ timeout: 10000 });
+const names = await visitor.page.locator(".docs-name-text").allTextContents();
+check("…beside the visitor's own document", names.includes("Mine") && names.includes("Plate"), names.join(" | "));
+await visitor.page.keyboard.press("Escape");
+
+// --- owner: share an assembly; its part travels with it -----------------------
+const partId = await owner.page.evaluate(() => localStorage.getItem("openpoly.activeDocId"));
+await apply(owner.page, { op: "newDocument", kind: "assembly", name: "Rig" });
+await waitIdle(owner.page);
+const inserted = await apply(owner.page, { op: "insertInstance", documentId: partId });
+check("an instance of the part is placed", inserted.ok, JSON.stringify(inserted));
+await owner.page.waitForTimeout(1200);
+const asmLink = await shareLink(owner.page);
+await owner.page.keyboard.press("Escape");
+
+const third = await person("third", asmLink);
+await third.page.locator(".view-only-badge").waitFor({ timeout: 20000 });
+await ready(third.page);
+await shot(third.page, "viewer-assembly");
+check("the assembly opens in the viewer", (await title(third.page)) === "Rig");
+const rows = await third.page.locator(".asm-row, [class*='asm-'] .row-name, .asm-instance").count();
+const warn = await third.page.getByText("⚠").count();
+check("…its instance resolves (no missing-part warning)", warn === 0, `rows=${rows} warnings=${warn}`);
+
+// --- owner: update, then stop the part's link ---------------------------------
+await owner.page.locator(".docs-btn").click();
+await owner.page
+  .locator(".docs-row")
+  .filter({ has: owner.page.locator(".docs-name-text", { hasText: /^Plate$/ }) })
+  .getByRole("button", { name: "Open", exact: true })
+  .click();
+await owner.page.waitForFunction(() => document.querySelector(".doc-title")?.value === "Plate");
+await apply(owner.page, { op: "addPrimitive", kind: "sphere" });
+await owner.page.waitForTimeout(1200);
+await owner.page.locator(".share-btn").click();
+await owner.page.getByText("You've changed it since").waitFor({ timeout: 10000 });
+check("the dialog notices edits since sharing", true);
+await owner.page.getByRole("button", { name: "Update shared version" }).click();
+await owner.page.getByLabel("Share link").waitFor();
+check("updating keeps the same link", (await owner.page.getByLabel("Share link").inputValue()) === link);
+
+const fresh = await person("fresh", link);
+await fresh.page.locator(".view-only-badge").waitFor({ timeout: 20000 });
+await ready(fresh.page);
+const updatedOwner = await featureCount(owner.page);
+const seenFresh = await featureCount(fresh.page);
+check(
+  "a new visitor sees the update",
+  seenFresh === updatedOwner && updatedOwner === ownerFeatures + 1,
+  `owner ${ownerFeatures}→${updatedOwner}, visitor ${seenFresh}`,
+);
+
+await owner.page.getByRole("button", { name: "Stop sharing" }).click();
+await owner.page.getByRole("button", { name: "Create link" }).waitFor({ timeout: 10000 });
+check("Stop sharing returns the dialog to Create link", true);
+
+const late = await person("late", link);
+await late.page.getByRole("heading", { name: "This link no longer works" }).waitFor({ timeout: 15000 });
+check("a stopped link says it no longer works", true);
+
+await browser.close();
+done();

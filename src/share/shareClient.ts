@@ -7,7 +7,7 @@ import { buildBundle, parseBundle, serializeBundle, type ParsedBundle, type Shar
 
 export class ShareGoneError extends Error {
   constructor() {
-    super("This link no longer works. Its owner may have stopped sharing it.");
+    super("Its owner may have stopped sharing it, or deleted it.");
   }
 }
 

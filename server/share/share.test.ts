@@ -9,12 +9,31 @@ import { handleViewRequest } from "./view";
 
 const ORIGIN = "http://localhost:5173";
 
-function browser(env: DriveEnv) {
+/** The Cache API's surface, in memory. */
+function memoryCache() {
+  const m = new Map<string, Response>();
+  return {
+    m,
+    cache: {
+      async match(k: string) {
+        return m.get(k)?.clone();
+      },
+      async put(k: string, r: Response) {
+        m.set(k, r);
+      },
+      async delete(k: string) {
+        return m.delete(k);
+      },
+    } as unknown as Cache,
+  };
+}
+
+function browser(env: DriveEnv, cache: Cache | null = null) {
   const jar = new Map<string, string>();
   const send = async (path: string, init: RequestInit = {}) => {
     const headers = new Headers(init.headers);
     if (jar.size) headers.set("cookie", [...jar].map(([k, v]) => `${k}=${v}`).join("; "));
-    const res = await handleDriveRequest(new Request(new URL(path, ORIGIN), { ...init, headers }), env);
+    const res = await handleDriveRequest(new Request(new URL(path, ORIGIN), { ...init, headers }), env, { cache });
     for (const c of res.headers.getSetCookie()) {
       const pair = c.split(";")[0];
       jar.set(pair.slice(0, pair.indexOf("=")), pair.slice(pair.indexOf("=") + 1));
@@ -171,5 +190,29 @@ describe("share links (mock mode)", () => {
     expect((await get()).status).toBe(503);
     status = 500;
     expect((await get()).status).toBe(502);
+  });
+
+  it("serves repeat views from the cache, and evicts on update and on stop", async () => {
+    const env: DriveEnv = { DRIVE_MODE: "mock", DRIVE_KV: memoryKV() };
+    const { m, cache } = memoryCache();
+    const a = browser(env, cache);
+    await a.connect("a@example.com");
+    const fileId = await a.createFile({ openpolyKind: "share" }, "v1");
+    const { id } = (await (await a.post("/api/drive/share/create", { fileId })).json()) as { id: string };
+    const cachedView = () => handleViewRequest(new Request(`${ORIGIN}/api/view/${id}`), env, { cache });
+    expect(await (await cachedView()).text()).toBe("v1");
+    expect(m.size).toBe(1);
+    // A new version is written, and asking for the link again evicts the copy.
+    const k = (await env.DRIVE_KV!.list({ prefix: "mockdrive:" })).keys.find((x) => x.name.endsWith(`:${fileId}`))!;
+    await env.DRIVE_KV!.put(
+      k.name,
+      JSON.stringify({ ...JSON.parse((await env.DRIVE_KV!.get(k.name))!), content: "v2" }),
+    );
+    expect(await (await cachedView()).text()).toBe("v1");
+    await a.post("/api/drive/share/create", { fileId });
+    expect(await (await cachedView()).text()).toBe("v2");
+    await a.post("/api/drive/share/delete", { id });
+    expect(m.size).toBe(0);
+    expect((await cachedView()).status).toBe(404);
   });
 });

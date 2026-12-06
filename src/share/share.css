@@ -6,7 +6,9 @@
   place-items: center;
   background: var(--bg-app);
   color: var(--text-2);
-  font: 14px/1.5 system-ui, sans-serif;
+  font:
+    14px/1.5 system-ui,
+    sans-serif;
 }
 .share-boot-card {
   max-width: 420px;
@@ -62,4 +64,7 @@
   gap: 8px;
   justify-content: flex-end;
   margin-top: 14px;
+}
+a.text-btn {
+  text-decoration: none;
 }

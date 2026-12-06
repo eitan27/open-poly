@@ -52,37 +52,61 @@ their own documents. Nobody can edit anything through a link.
 
 ## Edge cases and their answers
 
-| Case | Answer |
-|---|---|
-| Drive not connected | The Share dialog explains that sharing needs Drive and offers Connect. |
-| Assembly with a missing part (deleted or not yet pulled) | Warn before sharing; the viewer shows the existing ⚠ rows. |
-| Shared doc trashed or deleted in Drive / permission removed in Drive | `/api/view` gets 403/404 from Drive and answers 404 `gone`; the viewer says "This link no longer works". |
-| Stop sharing | The server deletes the permission and both KV records and clears this colo's cache entry. The client trashes the bundle file. Other colos may serve the old copy for up to 60 s. |
-| Owner removes Open Poly from their Google account | Public files stay public, and the link keeps working until it's stopped from Drive. The Share dialog says so. |
-| Viewer is the owner | Nothing special: the viewer is anonymous. Copying makes new documents. |
-| Heavy documents | Bundles carry no meshes, so the viewer rebuilds them in its kernel. This is slow for STEP-heavy models. Later: a preview mesh in the bundle. |
-| Viral link vs the free tier | Each view runs a Function (100k/day for the whole account, shared with Drive sync). Mitigations: Cache API (saves KV reads and Drive calls) and a per-link rate limit (TODO). Then Workers Paid. |
-| Search engines | `X-Robots-Tag: noindex` on `/api/view` and `/view/*`; `robots.txt` disallows `/view/`. |
+| Case                                                                 | Answer                                                                                                                                                                                           |
+| -------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Drive not connected                                                  | The Share dialog explains that sharing needs Drive and offers Connect.                                                                                                                           |
+| Assembly with a missing part (deleted or not yet pulled)             | Warn before sharing; the viewer shows the existing ⚠ rows.                                                                                                                                       |
+| Shared doc trashed or deleted in Drive / permission removed in Drive | `/api/view` gets 403/404 from Drive and answers 404 `gone`; the viewer says "This link no longer works".                                                                                         |
+| Stop sharing                                                         | The server deletes the permission and both KV records and clears this colo's cache entry. The client trashes the bundle file. Other colos may serve the old copy for up to 60 s.                 |
+| Owner removes Open Poly from their Google account                    | Public files stay public, and the link keeps working until it's stopped from Drive. The Share dialog says so.                                                                                    |
+| Viewer is the owner                                                  | Nothing special: the viewer is anonymous. Copying makes new documents.                                                                                                                           |
+| Heavy documents                                                      | Bundles carry no meshes, so the viewer rebuilds them in its kernel. This is slow for STEP-heavy models. Later: a preview mesh in the bundle.                                                     |
+| Viral link vs the free tier                                          | Each view runs a Function (100k/day for the whole account, shared with Drive sync). Mitigations: Cache API (saves KV reads and Drive calls) and a per-link rate limit (TODO). Then Workers Paid. |
+| Search engines                                                       | `X-Robots-Tag: noindex` on `/api/view` and `/view/*`; `robots.txt` disallows `/view/`.                                                                                                           |
 
 ## Phases
 
-### Phase 1 — this branch
+### Phase 1 — this branch (done)
 
 - [x] Plan file
-- [ ] Mock Drive: `permissions` create/delete, and reading a file with `?key=`
+- [x] Mock Drive: `permissions` create/delete, and reading a file with `?key=`
       and no login when it has an anyone permission
-- [ ] Server: `share/create`, `share/delete` in the broker; `/api/view/<id>`
-      with Cache API; unit tests
-- [ ] Bundle format (`src/share/bundle.ts`): build from IndexedDB, parse,
+- [x] Server: `share/create`, `share/delete` in the broker; `/api/view/<id>`
+      with Cache API; publish and stop evict the cached view; unit tests
+      (`server/share/share.test.ts`)
+- [x] Bundle format (`src/share/bundle.ts`): build from IndexedDB, parse,
       remap ids for copy; unit tests
-- [ ] Drive client: share folder, create/update/list/trash bundle files
-- [ ] Share dialog: create link, copy link, update shared version, stop sharing
-- [ ] Viewer: `/view/<id>` boot, throwaway database, read-only chrome, banner
-      with Copy to my workspace
-- [ ] `/?copyShare=<id>` import into the real workspace
-- [ ] `functions/README.md`: the `GOOGLE_API_KEY` env var and the routes
-- [ ] Privacy page: shared documents pass through our server
-- [ ] One end-to-end pass in mock mode (Playwright)
+- [x] Drive client: share folder, `putShare`, `listShares`; bundles reuse `trash`
+- [x] Share dialog (top bar, beside Open…, when `config.sharing`): create
+      link, copy link, "changed since you shared it", update shared version,
+      stop sharing, warning for missing parts
+- [x] Viewer: `/view/<id>` boot (`ShareBoot`), throwaway database, read-only
+      top bar (no New/Open/undo/Drive/toolbar, read-only title), View only
+      badge and Copy to my workspace
+- [x] `/?copyShare=<id>` import into the real workspace (top level, names
+      deduped like an import)
+- [x] `robots.txt` and `_headers` for `/view/*`
+- [x] `functions/README.md`: the `GOOGLE_API_KEY` env var and the routes
+- [x] Privacy page: shared documents pass through our server (**needs a
+      human read before it ships**)
+- [x] End-to-end pass in mock mode: `scripts/verify-share-links.mjs`
+      (`SHOTS=<dir>` saves screenshots)
+
+### Gaps found during phase 1 (do next)
+
+- [ ] **Sidebar editing is still live in the viewer**: + Variable, + Insert,
+      × on an instance, + Mate, the timeline's reorder/suppress/delete, rename
+      fields, and the modelling keyboard shortcuts. They only change the
+      throwaway copy (and a reload rewrites it from the link), but they
+      shouldn't be offered. Needs `READ_ONLY` passed into `FeatureTree`,
+      `AssemblyPanel`, `VariablesSection`, `SolidsList` and the shortcut map.
+- [ ] Opening a part from the viewed assembly (double-click an instance)
+      works, but nothing in the viewer leads back except ↖ Back to assembly.
+      Check it reads well.
+- [ ] A visitor who already opened a link keeps their browser's copy for up
+      to 60 s after an update (`max-age=60`). Fine for now; revisit if it confuses.
+- [ ] Copy to my workspace while offline or on a dead link lands on an error
+      page with a link home. Fine, but it could go back to the viewer instead.
 
 ### Phase 2 — follow-ups
 
@@ -99,6 +123,6 @@ their own documents. Nobody can edit anything through a link.
 
 ## Configuration added
 
-| Env var | Purpose |
-|---|---|
+| Env var          | Purpose                                                                                                                                                                   |
+| ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `GOOGLE_API_KEY` | Browser-type API key restricted to the Drive API, used by `/api/view` to read public bundle files. Unset → sharing is off (the Share button hides). Mock mode needs none. |

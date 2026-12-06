@@ -301,14 +301,21 @@ export async function handleDriveRequest(request: Request, env: DriveEnv, deps: 
         : doFetch(`${GOOGLE_API_BASE}${p}`, { ...init, headers });
     };
     const body = (await request.json().catch(() => ({}))) as { fileId?: unknown; id?: unknown };
+    // A new version or a stopped link shouldn't wait out the cached view.
+    // Only this colo's copy; others age out within VIEW_MAX_AGE. Keyed by the
+    // request's own origin, as /api/view keys it (not the public origin,
+    // which differs behind the dev proxy).
+    const evict = (id: string) =>
+      deps.cache?.delete(viewCacheKey(url.origin, id)).catch(() => false) ?? Promise.resolve(false);
     if (path === "share/create") {
       const r = await createShare({ kv, sub: minted.sub, fileId: body.fileId, drive, now });
-      return r.ok ? json(200, r.value) : json(r.status, { error: r.error });
+      if (!r.ok) return json(r.status, { error: r.error });
+      await evict(r.value.id);
+      return json(200, r.value);
     }
     const r = await deleteShare({ kv, sub: minted.sub, id: body.id, drive });
     if (!r.ok) return json(r.status, { error: r.error });
-    // Only this colo's copy; others age out within VIEW_MAX_AGE.
-    await deps.cache?.delete(viewCacheKey(origin, body.id as string)).catch(() => false);
+    await evict(body.id as string);
     return json(200, { ok: true });
   }
 

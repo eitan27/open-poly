@@ -54,13 +54,17 @@ contents never pass through it.
 Scope is `drive.file` only: Open Poly sees just the files it created, and the
 scope is non-sensitive, so no Google security assessment and no user cap.
 
-| Route                | Purpose                                                                            |
-| -------------------- | ---------------------------------------------------------------------------------- |
-| `GET  config`        | `{ enabled, mode, apiBase, connected, email }` — the app hides Drive when disabled |
-| `GET  auth/start`    | redirect to Google's consent screen (popup, or full page if blocked)               |
-| `GET  auth/callback` | code exchange → session cookie → tells the app over a BroadcastChannel             |
-| `POST token`         | access token for the session (`x-openpoly: 1` header required)                     |
-| `POST disconnect`    | forget this browser; `{ "revoke": true }` also revokes at Google                   |
+| Route                | Purpose                                                                                     |
+| -------------------- | ------------------------------------------------------------------------------------------- |
+| `GET  config`        | `{ enabled, mode, apiBase, connected, email, sharing }` — the app hides Drive when disabled |
+| `GET  auth/start`    | redirect to Google's consent screen (popup, or full page if blocked)                        |
+| `GET  auth/callback` | code exchange → session cookie → tells the app over a BroadcastChannel                      |
+| `POST token`         | access token for the session (`x-openpoly: 1` header required)                              |
+| `POST disconnect`    | forget this browser; `{ "revoke": true }` also revokes at Google                            |
+| `POST share/create`  | `{ fileId }` → `{ id }`: a public read-only link for one of the user's share bundles        |
+| `POST share/delete`  | `{ id }`: stop a link this user made                                                        |
+
+The share routes live under `/api/drive` because the session cookie is scoped to it.
 
 ### Configuration
 
@@ -72,6 +76,7 @@ scope is non-sensitive, so no Google security assessment and no user cap.
 | `GOOGLE_CLIENT_SECRET`  | Its secret. **Secret.**                                                                         |
 | `DRIVE_TOKEN_KEY`       | 32 random bytes, base64 — seals refresh tokens at rest. **Secret.** `openssl rand -base64 32`   |
 | `DRIVE_TRUST_FORWARDED` | `1` only behind the local Vite proxy. Never in production.                                      |
+| `GOOGLE_API_KEY`        | Enables share links (below). Unset in google mode = no Share button.                            |
 
 Google mode is enabled only when all of `DRIVE_KV`, the client id/secret and the
 key are present.
@@ -129,3 +134,34 @@ DRIVE_TOKEN_KEY=…
 
 then `npm run dev:api:google` with `npm run dev` on port 5173 (the registered
 localhost redirect URI).
+
+## `api/view/[id].ts` — public read-only share links
+
+`GET /api/view/<id>` returns a share link's bundle (the shared document, plus an
+assembly's part documents) with no login. The logic is in `server/share/`; the
+app side is `src/share/`. Design notes and open follow-ups are in
+`docs/SHARING-PLAN.md`.
+
+The bundle is a file in the owner's Drive with an `anyone`/`reader`
+permission, which `share/create` grants after reading the file as that user.
+KV maps the random link id to the Drive file (`share:<id>`, `sharefile:<fileId>`),
+so the link never carries a Drive file id (from which Drive would reveal the
+owner). This endpoint reads the public file with `GOOGLE_API_KEY` and returns
+only its bytes, with `Cache-Control: public, max-age=60` and a Cache API copy
+for 60 s. `share/create` and `share/delete` evict that colo's copy.
+
+`GOOGLE_API_KEY`: Google Cloud console → Credentials → Create API key. Restrict
+it to the **Google Drive API** with no application restriction: it's used
+server-side only and never sent to a browser. Then:
+
+```bash
+npx wrangler pages secret put GOOGLE_API_KEY --project-name open-poly
+```
+
+Mock mode needs no key: the mock Drive serves public files to key reads.
+`node scripts/verify-share-links.mjs` runs the whole flow (with both dev
+servers up). Unit tests: `server/share/share.test.ts`, `src/share/bundle.test.ts`.
+
+Every view runs this Function (Pages has no cache in front of Functions), so
+views count against the account's daily Functions limit, shared with Drive
+sync. See the plan for the free-tier numbers and mitigations.
