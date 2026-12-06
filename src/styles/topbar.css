@@ -194,3 +194,10 @@
   border-top-left-radius: 0;
   border-bottom-left-radius: 0;
 }
+
+/* "↖ Back to assembly": back to the assembly this part was opened from (its
+   name is in the tooltip). A regular button that never wraps. */
+.back-to-assembly {
+  flex: 0 0 auto;
+  white-space: nowrap;
+}
