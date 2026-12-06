@@ -21,6 +21,10 @@ export interface ShareBundle {
   /** When the bundle was written (ms). */
   sharedAt: number;
   docs: Record<string, DocFile>;
+  /** The link preview picture, a `data:image/jpeg;base64,…` URL of the view
+   *  when it was shared (previewConfig.ts). Absent when that's switched off
+   *  or the capture failed; the viewer ignores it. */
+  thumbnail?: string;
 }
 
 export interface BundleDoc {

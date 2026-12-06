@@ -62,7 +62,7 @@ their own documents. Nobody can edit anything through a link.
 | Viewer is the owner                                                  | Nothing special: the viewer is anonymous. Copying makes new documents.                                                                                                                           |
 | Heavy documents                                                      | Bundles carry no meshes, so the viewer rebuilds them in its kernel. This is slow for STEP-heavy models. Later: a preview mesh in the bundle.                                                     |
 | Viral link vs the free tier                                          | Each view runs a Function (100k/day for the whole account, shared with Drive sync). Mitigations: Cache API (saves KV reads and Drive calls) and a per-link rate limit (TODO). Then Workers Paid. |
-| Search engines                                                       | `X-Robots-Tag: noindex` on `/api/view` and `/view/*`; `robots.txt` disallows `/view/`.                                                                                                           |
+| Search engines                                                       | `X-Robots-Tag: noindex` and `<meta name="robots">` on `/view/*`, `noindex` on `/api/view`. Not disallowed in `robots.txt`, so link previewers that obey it still fetch cards.                    |
 
 ## Phases
 
@@ -85,7 +85,7 @@ their own documents. Nobody can edit anything through a link.
       badge and Copy to my workspace
 - [x] `/?copyShare=<id>` import into the real workspace (top level, names
       deduped like an import)
-- [x] `robots.txt` and `_headers` for `/view/*`
+- [x] `robots.txt` and `_headers` for `/view/*` (later: the page Function sets them)
 - [x] `functions/README.md`: the `GOOGLE_API_KEY` env var and the routes
 - [x] Privacy page: shared documents pass through our server (**needs a
       human read before it ships**)
@@ -149,7 +149,15 @@ their own documents. Nobody can edit anything through a link.
       (hook into the sync engine's push), instead of only a manual "Update"
 - [ ] Per-link rate limit (Cloudflare Rate Limiting binding, or a KV counter
       per minute) that answers a friendly "busy" page instead of failing
-- [ ] Link preview cards (og:image from the Drive thumbnail, via the server)
+- [x] Link preview cards: `/view/<id>` is a Function that names the
+      document in the page's `og:`/`twitter:` tags and inlines the bundle (so a
+      view is still one Function run). The picture is a 1200×630 JPEG of the
+      owner's view, captured on Create/Update and kept in the bundle
+      (`thumbnail`), served by `/api/preview/<id>.jpg`. **Toggle:**
+      `SHARE_PREVIEW_THUMBNAIL` in `src/share/previewConfig.ts` (off → stock
+      `/og.png` on every card). `robots.txt` no longer disallows `/view/`
+      (`noindex` does that job, and X skips cards for disallowed pages).
+      Not yet checked against real previewers (needs a deployed link).
 - [ ] Preview mesh in the bundle for an instant first paint
 - [ ] One pass against REAL Google: `permissions.create` under `drive.file`,
       the API-key read of a public file, resource keys (should be absent on

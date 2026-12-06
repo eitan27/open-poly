@@ -165,3 +165,28 @@ servers up). Unit tests: `server/share/share.test.ts`, `src/share/bundle.test.ts
 Every view runs this Function (Pages has no cache in front of Functions), so
 views count against the account's daily Functions limit, shared with Drive
 sync. See the plan for the free-tier numbers and mitigations.
+
+## `view/[id].ts` and `api/preview/[id].ts` — link preview cards
+
+Link previewers (iMessage, Slack, X, Discord…) read a page's HTML and never run
+its scripts, so `GET /view/<id>` is a Function too: it serves the app's
+`index.html` (through `env.ASSETS`) with the site-wide title, description and
+`og:`/`twitter:` tags swapped for the link's own — the document's name, "a 3D
+part" or "a 3D assembly of N parts", and its picture. It also puts the bundle
+inline (`<script id="openpoly-share">`), which the viewer reads instead of
+calling `/api/view`, so a view is still one Function run. A dead link still
+gets the app, with a plain card. Logic and tests: `server/share/page.ts`,
+`page.test.ts`.
+
+`GET /api/preview/<id>.jpg` serves the picture saved in the bundle (a JPEG of
+the owner's view when they shared, 1200×630). `robots.txt` allows it, and
+doesn't disallow `/view/`: X skips a card whose page or picture is disallowed,
+and `noindex` already keeps links out of search results.
+
+**Pictures on or off:** `SHARE_PREVIEW_THUMBNAIL` in
+`src/share/previewConfig.ts`. Off, the app saves no picture and every card
+shows the stock `/og.png` (cards still name the document).
+
+Locally, `npm run dev` serves `/view/*` from Vite, so the card isn't there (the
+viewer falls back to `/api/view`). To see it, build and serve the build:
+`npx vite build && npx wrangler pages dev dist --port 8789 --kv DRIVE_KV --binding DRIVE_MODE=mock`.

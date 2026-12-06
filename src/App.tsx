@@ -218,6 +218,7 @@ import { nudgeViewOnly, useViewOnlyHint } from "./share/viewOnlyHint";
 import { ReadOnlyDialogsContext } from "./ui/dialogReadOnly";
 import { COPY_PARAM } from "./share/boot";
 import { ShareDialog } from "./share/ShareDialog";
+import { makeThumbnail } from "./share/thumbnail";
 import type { AgentContext, AgentMesh, RegenSettle } from "./agent/commands";
 import { settleAssembly } from "./agent/assemblySummary";
 import { readSource } from "./assembly/useAssemblySources";
@@ -8181,6 +8182,7 @@ export default function App() {
               isAssembly={isAssembly}
               drive={drive}
               flushSave={flushSave}
+              captureThumbnail={() => makeThumbnail(viewApiRef.current?.capturePNG({ plain: true }) ?? null)}
               onClose={() => setShareDialogOpen(false)}
             />
           )}

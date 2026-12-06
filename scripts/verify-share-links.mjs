@@ -94,6 +94,19 @@ await input.waitFor({ timeout: 15000 });
 const link = await input.inputValue();
 await shot(owner.page, "share-dialog");
 check("Create link gives a /view/<22 chars> link", /\/view\/[A-Za-z0-9_-]{22}$/.test(link), link);
+const thumb = await owner.page.evaluate(
+  async (id) => (await (await fetch(`/api/view/${id}`)).json()).thumbnail ?? "",
+  link.split("/view/")[1],
+);
+check(
+  "the bundle carries a JPEG preview picture of the view",
+  thumb.startsWith("data:image/jpeg;base64,"),
+  thumb.length,
+);
+if (SHOTS && thumb) {
+  const { writeFileSync } = await import("node:fs");
+  writeFileSync(`${SHOTS}/preview-card.jpg`, Buffer.from(thumb.split(",")[1], "base64"));
+}
 await owner.page.keyboard.press("Escape");
 
 // --- visitor: has their own document, then opens the link --------------------

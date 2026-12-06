@@ -70,8 +70,19 @@ export async function stopShare(api: DriveApi, share: RemoteShare): Promise<void
   await api.trash(share.fileId);
 }
 
+/** The bundle the /view/<id> page brought inline (server/share/page.ts), once:
+ *  it's removed on read, so a retry fetches a fresh copy. */
+function takeInlineBundle(id: string): string | null {
+  const el = typeof document === "undefined" ? null : document.getElementById("openpoly-share");
+  if (!el || el.dataset.id !== id) return null;
+  el.remove();
+  return el.textContent;
+}
+
 /** A link's bundle, as anyone sees it. */
 export async function fetchShared(id: string): Promise<ParsedBundle> {
+  const inline = takeInlineBundle(id);
+  if (inline) return parseBundle(inline);
   let res: Response;
   try {
     res = await fetch(`/api/view/${encodeURIComponent(id)}`);

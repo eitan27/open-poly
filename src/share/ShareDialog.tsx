@@ -6,6 +6,7 @@ import type { DriveSync } from "../sync/useDriveSync";
 import type { RemoteShare } from "../sync/driveApi";
 import { loadDoc } from "../storage/db";
 import { latestMemberEdit } from "./bundle";
+import { SHARE_PREVIEW_THUMBNAIL } from "./previewConfig";
 import { findShare, prepareShare, publishShare, shareUrl, stopShare } from "./shareClient";
 import "../ui/DocumentsDialog.css";
 import "../ui/DriveDialog.css";
@@ -18,6 +19,8 @@ interface Props {
   drive: DriveSync;
   /** Persist the open document, so the bundle has its latest edits. */
   flushSave: () => Promise<void>;
+  /** The link preview picture of the current view (thumbnail.ts), or null. */
+  captureThumbnail: () => Promise<string | null>;
   onClose: () => void;
 }
 
@@ -30,7 +33,7 @@ type State =
 
 const when = (ms: number) => new Date(ms).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
 
-export function ShareDialog({ docId, docName, isAssembly, drive, flushSave, onClose }: Props) {
+export function ShareDialog({ docId, docName, isAssembly, drive, flushSave, captureThumbnail, onClose }: Props) {
   const api = drive.api;
   const [state, setState] = useState<State>({ kind: "loading" });
   const [error, setError] = useState<string | null>(null);
@@ -70,6 +73,8 @@ export function ShareDialog({ docId, docName, isAssembly, drive, flushSave, onCl
         setState({ kind: "confirmMissing", missing: built.missing.length });
         return;
       }
+      const thumbnail = SHARE_PREVIEW_THUMBNAIL ? await captureThumbnail().catch(() => null) : null;
+      if (thumbnail) built.bundle.thumbnail = thumbnail;
       const share = await publishShare(api, built.bundle, docName, existing ?? (await findShare(api, docId)));
       setState({ kind: "shared", share, latestEdit: built.latestEdit });
     } catch (e) {
@@ -161,6 +166,7 @@ export function ShareDialog({ docId, docName, isAssembly, drive, flushSave, onCl
           <p className="share-note">
             The link shows the {what} as it is when you share it. It's kept as a file in your Google Drive, in “Open
             Poly shared links”, and doesn't show your name or email.
+            {SHARE_PREVIEW_THUMBNAIL && " Its preview in chats and posts shows the model as you see it now."}
           </p>
           <div className="share-actions">
             <button className="text-btn drive-primary" onClick={() => void publish(false)}>
@@ -188,6 +194,9 @@ export function ShareDialog({ docId, docName, isAssembly, drive, flushSave, onCl
               <span className="share-warn"> You've changed it since; viewers still see that version.</span>
             )}
           </p>
+          {SHARE_PREVIEW_THUMBNAIL && (
+            <p className="share-note">Updating also refreshes the link's preview picture from the current view.</p>
+          )}
           <p className="share-note">
             Removing Open Poly from your Google account doesn't stop this link. Stop it here, or delete the file in
             Drive.
