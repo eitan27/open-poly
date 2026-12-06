@@ -851,7 +851,12 @@ function extrudeOptsOf(d: {
  *  under anything missed. */
 const VIEW_LOCK = READ_ONLY ? { locked: nudgeViewOnly } : {};
 /** The only shortcuts a viewer runs (the standard views always do). */
-const VIEW_ONLY_SHORTCUTS = { allowed: new Set<ShortcutId>(["app.toggleHints"]), onBlocked: nudgeViewOnly };
+// The viewer's keys that only change what's seen (the standard views 1–7 are
+// always allowed); any other binding raises the View only hint.
+const VIEW_ONLY_SHORTCUTS = {
+  allowed: new Set<ShortcutId>(["app.toggleHints", "view.home"]),
+  onBlocked: nudgeViewOnly,
+};
 
 export default function App() {
   const kernelRef = useRef<KernelClient | null>(null);

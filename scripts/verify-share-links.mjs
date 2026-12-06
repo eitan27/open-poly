@@ -141,10 +141,18 @@ check(
     )
     .count()) === 0 && (await visitor.page.getByRole("button", { name: /Import/ }).count()) === 0,
 );
-await visitor.page
-  .locator(".viewport canvas")
-  .first()
-  .click({ position: { x: 40, y: 40 } });
+// It opens framed as Home (H) frames it: pressing H then changes nothing on
+// screen, and raises no hint (H only changes the view).
+const canvas = visitor.page.locator(".viewport canvas").first();
+await visitor.page.mouse.move(2, 2);
+await visitor.page.waitForTimeout(1500); // the opening fit's camera move
+const homeBefore = await canvas.screenshot();
+await visitor.page.keyboard.press("h");
+await visitor.page.waitForTimeout(1500);
+const homeAfter = await canvas.screenshot();
+check("the link opens on the Home view (H changes nothing)", homeBefore.equals(homeAfter));
+check("H raises no View only hint", (await hint.count()) === 0);
+await canvas.click({ position: { x: 40, y: 40 } });
 await visitor.page.keyboard.press("e"); // Extrude
 await hint.waitFor({ timeout: 5000 }).catch(() => {});
 check("an editing shortcut shows the hint", await hint.isVisible());
@@ -274,6 +282,10 @@ check("Stop sharing returns the dialog to Create link", true);
 const late = await person("late", link);
 await late.page.getByRole("heading", { name: "This link no longer works" }).waitFor({ timeout: 15000 });
 check("a stopped link says it no longer works", true);
+
+// The visitors are done. Close their pages: with no GPU here every open page
+// draws its 3D view on the CPU each frame, and five at once starve the next.
+for (const p of [visitor, third, fresh, late]) await p.context.close();
 
 // --- feature dialogs open as views of the feature ------------------------------
 await owner.page.keyboard.press("Escape"); // the Share dialog, left open by Stop sharing

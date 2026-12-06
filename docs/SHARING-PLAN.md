@@ -108,8 +108,9 @@ their own documents. Nobody can edit anything through a link.
     an instance, and scrubbing the rollback bar. Also allowed: isolate,
     measure, section view, animate, export, and opening a part from the
     assembly.
-  - Shortcuts: an allowlist (`app.toggleHints` and the standard views); any
-    other matched key raises the hint.
+  - Shortcuts: an allowlist (`app.toggleHints`, Home `H` and the standard
+    views); any other matched key raises the hint. A link opens framed as
+    Home frames it.
   - Hint (`share/viewOnlyHint.ts`): "View only. Copy it to your workspace to
     edit.", with the Copy link. Shown for 4 s, at most once every 4 s.
 - [x] **Feature dialogs as read-only views.** Double-clicking a feature in the

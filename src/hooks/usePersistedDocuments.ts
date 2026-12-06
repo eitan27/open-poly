@@ -344,8 +344,10 @@ export function usePersistedDocuments({
   // so the model starts in view and so does its thumbnail — the camera would
   // otherwise keep the previous document's framing. Not on boot (the default
   // camera is what it was), and not when sync swaps in a new version of the
-  // open document (the camera stays where the user left it).
-  const fitOnSettleRef = useRef(false);
+  // open document (the camera stays where the user left it). A share link's
+  // viewer does frame on boot: a visitor has no camera of their own to keep,
+  // and should open on the model as Home (H) shows it.
+  const fitOnSettleRef = useRef(READ_ONLY);
   useEffect(() => {
     if (!persistLoaded || regenSettledSeq === 0) return;
     const id = docIdRef.current!;
