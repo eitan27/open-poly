@@ -400,7 +400,7 @@
 }
 @keyframes asm-row-flash {
   50% {
-    background: var(--accent-border);
+    background: color-mix(in srgb, var(--accent) 45%, transparent);
     box-shadow: 0 0 0 2px var(--accent);
   }
 }

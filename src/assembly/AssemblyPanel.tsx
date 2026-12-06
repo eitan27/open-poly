@@ -67,6 +67,8 @@ interface Props {
   onRemoveRelation: (id: string) => void;
   /** Show the shortcut keys on the buttons (the ? toggle). */
   showShortcuts: boolean;
+  /** The side panel is showing (it stays mounted while hidden). */
+  visible: boolean;
 }
 
 /** Scroll the row carrying `attr="id"` inside `list` into view, if it isn't. */
@@ -121,19 +123,30 @@ export function AssemblyPanel(p: Props) {
   // A part picked in the view: bring its row into sight, as a timeline row is
   // when its feature is picked. "nearest" leaves a row already in view alone.
   // It also flashes, so the eye finds it; a row clicked here needs no flash.
+  // While the panel is hidden (a phone's closed drawer) the reveal waits until
+  // it opens: scrolling a list no one can see does nothing.
   const soleSelected = p.selectedIds.size === 1 ? [...p.selectedIds][0] : null;
   const clickedHere = useRef<string | null>(null);
+  const revealed = useRef<string | null>(null);
   const [flashId, setFlashId] = useState<string | null>(null);
   useEffect(() => {
-    if (!soleSelected) return;
+    if (!soleSelected) {
+      revealed.current = null;
+      return;
+    }
+    if (!p.visible || revealed.current === soleSelected) return;
+    revealed.current = soleSelected;
     scrollToRow(instanceRows.current, "data-instance-id", soleSelected);
     const fromHere = clickedHere.current === soleSelected;
     clickedHere.current = null;
     if (fromHere) return;
     setFlashId(soleSelected);
+  }, [soleSelected, p.visible]);
+  useEffect(() => {
+    if (!flashId) return;
     const t = setTimeout(() => setFlashId(null), 1600);
     return () => clearTimeout(t);
-  }, [soleSelected]);
+  }, [flashId]);
   // A mate hovered in the Move panel's list: unfold Mates and scroll to it.
   const hoveredMate = p.hoveredMateId;
   useEffect(() => {

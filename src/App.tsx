@@ -8166,6 +8166,7 @@ export default function App() {
                   onNewMate={() => openMateDialog()}
                   onEditMate={editMate}
                   hoveredMateId={mates.hoveredMateId}
+                  visible={sidebarOpen}
                   relationProblems={mates.solution?.relationProblems ?? NO_PROBLEMS}
                   editingRelationId={mateRelations.editingId}
                   relateBlocker={mateRelations.relateBlocker}
