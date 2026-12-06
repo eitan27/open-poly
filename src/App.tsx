@@ -7705,16 +7705,6 @@ export default function App() {
               preview · {PREVIEW}
             </span>
           )}
-          {backToAssembly && backToAssembly.partDocId === activeId && (
-            <button
-              type="button"
-              className="text-btn back-to-assembly"
-              title={`Back to the assembly “${backToAssembly.name}”`}
-              onClick={() => void openDocument(backToAssembly.assemblyId).catch(() => setBackToAssembly(null))}
-            >
-              ← {backToAssembly.name}
-            </button>
-          )}
           {docFolderPath.length > 0 && (
             // Each folder is its own link: Documents opens on that folder.
             <nav className="doc-folder-path" aria-label="Folder">
@@ -7773,6 +7763,17 @@ export default function App() {
               }
             }}
           />
+          {/* Right of the part's name, where the eye already is. */}
+          {backToAssembly && backToAssembly.partDocId === activeId && (
+            <button
+              type="button"
+              className="text-btn back-to-assembly"
+              title={`Back to the assembly “${backToAssembly.name}”`}
+              onClick={() => void openDocument(backToAssembly.assemblyId).catch(() => setBackToAssembly(null))}
+            >
+              ← {backToAssembly.name}
+            </button>
+          )}
           <div className="doc-actions">
             {/* Split: the main half keeps what New always did (a part), the ▾
               half picks the kind. */}
