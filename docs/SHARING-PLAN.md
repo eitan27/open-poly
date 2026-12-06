@@ -140,8 +140,9 @@ their own documents. Nobody can edit anything through a link.
       Check it reads well.
 - [ ] A visitor who already opened a link keeps their browser's copy for up
       to 60 s after an update (`max-age=60`). Fine for now; revisit if it confuses.
-- [ ] Copy to my workspace while offline or on a dead link lands on an error
-      page with a link home. Fine, but it could go back to the viewer instead.
+- [x] Copy to my workspace failing (offline, busy) offers **Try again**,
+      **Back to the shared document** and **Go to your documents**; a dead link
+      offers only the last. The viewer's own load failure offers Try again too.
 
 ### Phase 2 — follow-ups
 

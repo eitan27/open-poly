@@ -24,9 +24,28 @@
   font-size: 18px;
   margin: 0 0 8px;
 }
+.share-boot-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px 18px;
+  margin-top: 12px;
+}
+
 .share-boot-link {
   display: inline-block;
-  margin-top: 12px;
+  color: var(--accent);
+}
+
+/* "Try again" is a button that reads as one of the links beside it. */
+button.share-boot-link {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--accent);
+  font: inherit;
+  text-decoration: underline;
+  cursor: pointer;
 }
 
 .view-only-badge {

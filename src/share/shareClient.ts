@@ -87,7 +87,7 @@ export async function fetchShared(id: string): Promise<ParsedBundle> {
   try {
     res = await fetch(`/api/view/${encodeURIComponent(id)}`);
   } catch {
-    throw new Error("Couldn't reach Open Poly. Check your connection and reload.");
+    throw new Error("Couldn't reach Open Poly. Check your connection and try again.");
   }
   if (res.status === 404) throw new ShareGoneError();
   if (res.status === 503) throw new Error("This link is busy right now. Try again in a minute.");

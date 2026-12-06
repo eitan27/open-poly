@@ -46,11 +46,31 @@ export function ShareBoot({ mode, id, children }: { mode: "view" | "copy"; id: s
           </p>
         ) : (
           <>
-            <h1>{state.gone ? "This link no longer works" : "Couldn't open this link"}</h1>
+            <h1>
+              {state.gone
+                ? "This link no longer works"
+                : mode === "copy"
+                  ? "Couldn't copy this document"
+                  : "Couldn't open this link"}
+            </h1>
             <p>{state.message}</p>
-            <a className="share-boot-link" href="/">
-              {mode === "copy" ? "Go to your documents" : "Open Open Poly"}
-            </a>
+            <div className="share-boot-actions">
+              {/* A dead link stays dead; anything else (offline, busy) may
+                  work on a second try. */}
+              {!state.gone && (
+                <button className="share-boot-link" onClick={() => location.reload()}>
+                  Try again
+                </button>
+              )}
+              {mode === "copy" && !state.gone && (
+                <a className="share-boot-link" href={`/view/${encodeURIComponent(id)}`}>
+                  Back to the shared document
+                </a>
+              )}
+              <a className="share-boot-link" href="/">
+                {mode === "copy" ? "Go to your documents" : "Open Open Poly"}
+              </a>
+            </div>
           </>
         )}
       </div>
