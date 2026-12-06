@@ -166,7 +166,8 @@ export function ShareDialog({ docId, docName, isAssembly, drive, flushSave, capt
           <p className="share-note">
             The link shows the {what} as it is when you share it. It's kept as a file in your Google Drive, in “Open
             Poly shared links”, and doesn't show your name or email.
-            {SHARE_PREVIEW_THUMBNAIL && " Its preview in chats and posts shows the model as you see it now."}
+            {SHARE_PREVIEW_THUMBNAIL &&
+              " Its preview in chats and posts pictures the model from the angle you're viewing it at now."}
           </p>
           <div className="share-actions">
             <button className="text-btn drive-primary" onClick={() => void publish(false)}>
@@ -195,7 +196,9 @@ export function ShareDialog({ docId, docName, isAssembly, drive, flushSave, capt
             )}
           </p>
           {SHARE_PREVIEW_THUMBNAIL && (
-            <p className="share-note">Updating also refreshes the link's preview picture from the current view.</p>
+            <p className="share-note">
+              Updating also retakes the link's preview picture, from the angle you're viewing the model at now.
+            </p>
           )}
           <p className="share-note">
             Removing Open Poly from your Google account doesn't stop this link. Stop it here, or delete the file in

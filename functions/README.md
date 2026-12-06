@@ -178,8 +178,8 @@ calling `/api/view`, so a view is still one Function run. A dead link still
 gets the app, with a plain card. Logic and tests: `server/share/page.ts`,
 `page.test.ts`.
 
-`GET /api/preview/<id>.jpg` serves the picture saved in the bundle (a JPEG of
-the owner's view when they shared, 1200×630). `robots.txt` allows it, and
+`GET /api/preview/<id>.jpg` serves the picture saved in the bundle (a 1200×630 JPEG of
+the model alone, from the owner's viewing angle, framed tightly on it). `robots.txt` allows it, and
 doesn't disallow `/view/`: X skips a card whose page or picture is disallowed,
 and `noindex` already keeps links out of search results.
 

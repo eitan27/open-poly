@@ -8182,7 +8182,7 @@ export default function App() {
               isAssembly={isAssembly}
               drive={drive}
               flushSave={flushSave}
-              captureThumbnail={() => makeThumbnail(viewApiRef.current?.capturePNG({ plain: true }) ?? null)}
+              captureThumbnail={async () => makeThumbnail(viewApiRef.current)}
               onClose={() => setShareDialogOpen(false)}
             />
           )}

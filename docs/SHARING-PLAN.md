@@ -152,7 +152,9 @@ their own documents. Nobody can edit anything through a link.
 - [x] Link preview cards: `/view/<id>` is a Function that names the
       document in the page's `og:`/`twitter:` tags and inlines the bundle (so a
       view is still one Function run). The picture is a 1200×630 JPEG of the
-      owner's view, captured on Create/Update and kept in the bundle
+      model alone (no grid, axes or datum planes), from the owner's current
+      angle but framed tightly on its geometry (Viewport `captureCard`), taken
+      on Create/Update and kept in the bundle
       (`thumbnail`), served by `/api/preview/<id>.jpg`. **Toggle:**
       `SHARE_PREVIEW_THUMBNAIL` in `src/share/previewConfig.ts` (off → stock
       `/og.png` on every card). `robots.txt` no longer disallows `/view/`
