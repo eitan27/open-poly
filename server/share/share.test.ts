@@ -162,8 +162,7 @@ describe("share links (mock mode)", () => {
       urls.push(u);
       return new Response(status === 200 ? "BUNDLE" : "no", { status });
     }) as typeof fetch;
-    const get = () =>
-      handleViewRequest(new Request(`${ORIGIN}/api/view/${"b".repeat(22)}`), env, { fetch: fetchFn });
+    const get = () => handleViewRequest(new Request(`${ORIGIN}/api/view/${"b".repeat(22)}`), env, { fetch: fetchFn });
     expect(await (await get()).text()).toBe("BUNDLE");
     expect(urls[0]).toBe("https://www.googleapis.com/drive/v3/files/FILE1234567?alt=media&key=k%26y");
     status = 403;

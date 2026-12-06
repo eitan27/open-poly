@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { READ_ONLY } from "./share/viewMode";
 import { entryKey, sinceLastVisit, type WhatsNewEntry, type WhatsNewItem } from "./whatsNew";
 
 // "What's new since your last visit": the update banner (useVersionCheck.ts)
@@ -53,6 +54,9 @@ export function markWhatsNewSeen(entries: WhatsNewEntry[]) {
  *  load (and recorded as seen right away), and a way to hide the line. */
 export function useWhatsNewSinceLastVisit(): { items: WhatsNewItem[]; dismiss: () => void } {
   const [items, setItems] = useState<WhatsNewItem[]>(() => {
+    // A share link's visitor may never have used Open Poly: no news, and
+    // nothing recorded.
+    if (READ_ONLY) return [];
     const { items, seen } = sinceLastVisit(__WHATS_NEW__, readSeen(), usedBefore());
     writeSeen(seen);
     return items;

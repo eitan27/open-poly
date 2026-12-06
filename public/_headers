@@ -9,3 +9,8 @@
 # replace the cached app (see src/pwa.ts).
 /sw.js
   Cache-Control: no-cache
+
+# Share links: never indexed, and never sent on to other sites in a Referer.
+/view/*
+  X-Robots-Tag: noindex
+  Referrer-Policy: no-referrer

@@ -213,6 +213,9 @@ import { screwDims, screwSize, type ScrewDims } from "./document/screw";
 import { gearReadout, gearSizing, meshCandidates } from "./document/gear";
 import { usePersistedDocuments } from "./hooks/usePersistedDocuments";
 import { useAgentBridge } from "./agent/useAgentBridge";
+import { READ_ONLY, VIEW_SHARE_ID } from "./share/viewMode";
+import { COPY_PARAM } from "./share/boot";
+import { ShareDialog } from "./share/ShareDialog";
 import type { AgentContext, AgentMesh, RegenSettle } from "./agent/commands";
 import { settleAssembly } from "./agent/assemblySummary";
 import { readSource } from "./assembly/useAssemblySources";
@@ -2127,6 +2130,7 @@ export default function App() {
     deleteDocument,
   });
   const [driveDialogOpen, setDriveDialogOpen] = useState(false);
+  const [shareDialogOpen, setShareDialogOpen] = useState(false);
 
   // The open document's folder, shown dimmed before its title. Re-read when the
   // document changes, when the Documents dialog closes, when sync changed
@@ -7725,7 +7729,7 @@ export default function App() {
               preview · {PREVIEW}
             </span>
           )}
-          {docFolderPath.length > 0 && (
+          {!READ_ONLY && docFolderPath.length > 0 && (
             // Each folder is its own link: Documents opens on that folder.
             <nav className="doc-folder-path" aria-label="Folder">
               {docFolderPath.map((f) => (
@@ -7758,7 +7762,9 @@ export default function App() {
             size={Math.min(28, Math.max(8, titleValue.length + 1))}
             value={titleValue}
             aria-label="Document name"
-            title="Rename document"
+            // A share link's viewer can't rename: it's somebody else's document.
+            readOnly={READ_ONLY}
+            title={READ_ONLY ? undefined : "Rename document"}
             onChange={(e) => setTitleDraft(e.target.value)}
             onFocus={() => {
               setTitleDraft(docName);
@@ -7794,55 +7800,82 @@ export default function App() {
               ↖ Back to assembly
             </button>
           )}
-          <div className="doc-actions">
-            {/* Split: the main half keeps what New always did (a part), the ▾
+          {READ_ONLY && (
+            // A share link's viewer (share/viewMode.ts): nothing to create or
+            // open, just the way to take a copy of your own.
+            <div className="doc-actions">
+              <span className="view-only-badge" title="You're viewing a shared document. Changes aren't saved.">
+                View only
+              </span>
+              <a
+                className="text-btn drive-primary"
+                href={`/?${COPY_PARAM}=${VIEW_SHARE_ID}`}
+                title="Add a copy of this to your own documents in Open Poly, to edit as you like"
+              >
+                Copy to my workspace
+              </a>
+            </div>
+          )}
+          {!READ_ONLY && (
+            <div className="doc-actions">
+              {/* Split: the main half keeps what New always did (a part), the ▾
               half picks the kind. */}
-            <div className="split-btn" ref={newMenuRef}>
-              <button
-                className="text-btn newdoc-btn"
-                title="Create and open a new empty part document"
-                onClick={() => void newDocument()}
-              >
-                ＋ New
+              <div className="split-btn" ref={newMenuRef}>
+                <button
+                  className="text-btn newdoc-btn"
+                  title="Create and open a new empty part document"
+                  onClick={() => void newDocument()}
+                >
+                  ＋ New
+                </button>
+                <button
+                  className="text-btn split-btn-caret"
+                  title="Create a new part or assembly"
+                  aria-label="Choose what to create"
+                  aria-expanded={newMenuOpen}
+                  onClick={() => setNewMenuOpen((o) => !o)}
+                >
+                  ▾
+                </button>
+                {newMenuOpen && (
+                  <div className="mt-menu">
+                    <button
+                      type="button"
+                      title="A document you model parts in"
+                      onClick={() => {
+                        setNewMenuOpen(false);
+                        void newDocument("part");
+                      }}
+                    >
+                      Part
+                    </button>
+                    <button
+                      type="button"
+                      title="A document that places parts from other documents and joins them with mates"
+                      onClick={() => {
+                        setNewMenuOpen(false);
+                        void newDocument("assembly");
+                      }}
+                    >
+                      Assembly
+                    </button>
+                  </div>
+                )}
+              </div>
+              <button className="text-btn docs-btn" title="Open a document" onClick={() => setDocsDialogOpen(true)}>
+                Open…
               </button>
-              <button
-                className="text-btn split-btn-caret"
-                title="Create a new part or assembly"
-                aria-label="Choose what to create"
-                aria-expanded={newMenuOpen}
-                onClick={() => setNewMenuOpen((o) => !o)}
-              >
-                ▾
-              </button>
-              {newMenuOpen && (
-                <div className="mt-menu">
-                  <button
-                    type="button"
-                    title="A document you model parts in"
-                    onClick={() => {
-                      setNewMenuOpen(false);
-                      void newDocument("part");
-                    }}
-                  >
-                    Part
-                  </button>
-                  <button
-                    type="button"
-                    title="A document that places parts from other documents and joins them with mates"
-                    onClick={() => {
-                      setNewMenuOpen(false);
-                      void newDocument("assembly");
-                    }}
-                  >
-                    Assembly
-                  </button>
-                </div>
+              {drive.config?.sharing && (
+                <button
+                  className="text-btn share-btn"
+                  title="Make a link anyone can view this document with"
+                  onClick={() => setShareDialogOpen(true)}
+                >
+                  Share…
+                </button>
               )}
             </div>
-            <button className="text-btn docs-btn" title="Open a document" onClick={() => setDocsDialogOpen(true)}>
-              Open…
-            </button>
-          </div>
+          )}
           {docInOtherTab && (
             <span
               className="tab-warning"
@@ -7854,14 +7887,16 @@ export default function App() {
           {/* Undo/redo belong to the document, so they stay on the left with it.
             The app-level chrome (?, settings, report) sits at the far right —
             see .topbar-chrome below the status chip. */}
-          <div className="topbar-actions">
-            <button className="tool-btn" onClick={undo} disabled={!canUndo} title="Undo (⌘Z)">
-              ↶
-            </button>
-            <button className="tool-btn" onClick={redo} disabled={!canRedo} title="Redo (⌘⇧Z)">
-              ↷
-            </button>
-          </div>
+          {!READ_ONLY && (
+            <div className="topbar-actions">
+              <button className="tool-btn" onClick={undo} disabled={!canUndo} title="Undo (⌘Z)">
+                ↶
+              </button>
+              <button className="tool-btn" onClick={redo} disabled={!canRedo} title="Redo (⌘⇧Z)">
+                ↷
+              </button>
+            </div>
+          )}
           {/* The right-hand cluster is one group, not three loose children: the
             topbar's own 16px gap is meant to separate sections, and applied
             between the badge, the chip and the buttons it left them adrift. */}
@@ -8077,6 +8112,16 @@ export default function App() {
                   }
                 : null
             }
+          />
+        )}
+        {shareDialogOpen && activeId && (
+          <ShareDialog
+            docId={activeId}
+            docName={docName}
+            isAssembly={isAssembly}
+            drive={drive}
+            flushSave={flushSave}
+            onClose={() => setShareDialogOpen(false)}
           />
         )}
         {driveDialogOpen && drive.config?.enabled && (
@@ -8509,14 +8554,16 @@ export default function App() {
             {insertOpen && (
               <InsertDialog onClose={() => setInsertOpen(false)} onInsert={insertParts} build={buildDocument} />
             )}
-            <OverflowToolbar
-              key={isAssembly ? "assembly" : "model"}
-              className="model-toolbar"
-              items={isAssembly ? assemblyTools : grouped ? groupedModelTools : classicModelTools}
-              dropLabels={!isAssembly && grouped}
-              showShortcuts={showShortcuts}
-              openRequest={modelMoreRequest}
-            />
+            {!READ_ONLY && (
+              <OverflowToolbar
+                key={isAssembly ? "assembly" : "model"}
+                className="model-toolbar"
+                items={isAssembly ? assemblyTools : grouped ? groupedModelTools : classicModelTools}
+                dropLabels={!isAssembly && grouped}
+                showShortcuts={showShortcuts}
+                openRequest={modelMoreRequest}
+              />
+            )}
             {/* The floating edit panel. It shows in two cases only (never on a
               plain selection — that just highlights): the constraints of the
               sketch being edited, and the parameters of a double-clicked

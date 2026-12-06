@@ -1,0 +1,65 @@
+/* Share links: the boot page, the viewer's top-bar badge, the Share dialog. */
+.share-boot {
+  position: fixed;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  background: var(--bg-app);
+  color: var(--text-2);
+  font: 14px/1.5 system-ui, sans-serif;
+}
+.share-boot-card {
+  max-width: 420px;
+  padding: 24px 28px;
+  text-align: center;
+}
+.share-boot-logo {
+  font-weight: 600;
+  margin-bottom: 12px;
+  opacity: 0.7;
+}
+.share-boot-card h1 {
+  font-size: 18px;
+  margin: 0 0 8px;
+}
+.share-boot-link {
+  display: inline-block;
+  margin-top: 12px;
+}
+
+.view-only-badge {
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--border-strong);
+  font-size: 12px;
+  opacity: 0.85;
+  white-space: nowrap;
+}
+
+.share-dialog p {
+  margin: 0 0 10px;
+}
+.share-link-row {
+  display: flex;
+  gap: 6px;
+  margin: 8px 0 12px;
+}
+.share-link-row input {
+  flex: 1;
+  min-width: 0;
+  font: inherit;
+}
+.share-note {
+  font-size: 12px;
+  opacity: 0.75;
+}
+.share-warn {
+  color: var(--warn-text);
+}
+.share-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  justify-content: flex-end;
+  margin-top: 14px;
+}

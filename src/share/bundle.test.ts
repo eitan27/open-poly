@@ -57,9 +57,9 @@ describe("share bundles", () => {
     expect(() => parseBundle("nope")).toThrow(/doesn't hold/);
     expect(() => parseBundle(JSON.stringify({ format: "x" }))).toThrow(/doesn't hold/);
     expect(() => parseBundle(JSON.stringify({ format: "openpoly-share", version: 99 }))).toThrow(/newer/);
-    expect(() =>
-      parseBundle(JSON.stringify({ format: "openpoly-share", version: 1, root: "r", docs: {} })),
-    ).toThrow(/missing or corrupt/);
+    expect(() => parseBundle(JSON.stringify({ format: "openpoly-share", version: 1, root: "r", docs: {} }))).toThrow(
+      /missing or corrupt/,
+    );
     expect(() =>
       parseBundle(JSON.stringify({ format: "openpoly-share", version: 1, root: "r", docs: { r: { format: "x" } } })),
     ).toThrow(/Not an Open Poly document/);

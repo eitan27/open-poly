@@ -14,8 +14,11 @@ import type { ShapeMeshPayload } from "../kernel/types";
 import type { SectionViewState } from "../document/sectionView";
 import type { AssemblyDoc } from "../assembly/types";
 import { deletePlacement, getPlacement, listPlacements, putPlacement } from "./folders";
+import { VIEW_DB_PREFIX, VIEW_SHARE_ID } from "../share/viewMode";
 
-const DB_NAME = "open-poly";
+// A share link's viewer works on a throwaway copy, never the user's own
+// documents (share/viewMode.ts).
+const DB_NAME = VIEW_SHARE_ID ? `${VIEW_DB_PREFIX}${VIEW_SHARE_ID}` : "open-poly";
 const DB_VERSION = 2;
 const DOCS = "documents";
 const META = "meta";
@@ -351,8 +354,11 @@ export async function listMeta(): Promise<DocMeta[]> {
 // browsing / blocked-storage contexts, and persistence is best-effort there.
 
 const ACTIVE_KEY = "openpoly.activeDocId";
+/** The viewer's pointer: in memory, so a link never moves the user's own. */
+let viewActiveId: string | null = null;
 
 export function getActiveDocId(): string | null {
+  if (VIEW_SHARE_ID) return viewActiveId;
   try {
     return localStorage.getItem(ACTIVE_KEY);
   } catch {
@@ -361,6 +367,10 @@ export function getActiveDocId(): string | null {
 }
 
 export function setActiveDocId(id: string): void {
+  if (VIEW_SHARE_ID) {
+    viewActiveId = id;
+    return;
+  }
   try {
     localStorage.setItem(ACTIVE_KEY, id);
   } catch {

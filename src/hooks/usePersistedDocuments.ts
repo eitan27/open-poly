@@ -42,6 +42,7 @@ import { SITE_TITLE } from "../lib/site";
 import { parseDocFile, serializeDocFile } from "../storage/docFile";
 import { CorruptDocError } from "../storage/docErrors";
 import type { Selection } from "../selection/types";
+import { READ_ONLY } from "../share/viewMode";
 import type { FeatureMesh, ViewportApi } from "../viewport/types";
 
 type RawMesh = { id: string; mesh: FeatureMesh["mesh"] };
@@ -571,6 +572,9 @@ export function usePersistedDocuments({
   // surface it rather than silently clobbering.
   useEffect(() => {
     if (!activeId || typeof BroadcastChannel === "undefined") return;
+    // A share link's viewer holds a throwaway copy under the original ids; it
+    // mustn't make the owner's own tab warn about it.
+    if (READ_ONLY) return;
     setDocInOtherTab(false);
     const tab = tabIdRef.current;
     const ch = new BroadcastChannel("openpoly-docs");

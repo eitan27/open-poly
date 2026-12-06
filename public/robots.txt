@@ -6,5 +6,7 @@
 User-agent: *
 Allow: /
 Disallow: /api/
+# Share links (/view/<id>) are private to whoever has them.
+Disallow: /view/
 
 Sitemap: https://openpoly.dev/sitemap.xml

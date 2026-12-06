@@ -15,6 +15,7 @@ import {
   type DriveConfig,
 } from "./brokerClient";
 import { createDriveApi, type DriveApi } from "./driveApi";
+import { READ_ONLY } from "../share/viewMode";
 import { connectNotice, RECENT_ON_CONNECT } from "./connectNotice";
 import { rescueNotice } from "./rescueNotice";
 import { SyncEngine, type OnboardingChoice, type Resolution, type SyncSnapshot } from "./engine";
@@ -136,6 +137,8 @@ export function useDriveSync(p: UseDriveSyncParams): DriveSync {
   // Availability, plus the outcome of a full-page (popup-blocked) connect,
   // which comes back as ?driveAuth=… — read once, then stripped from the URL.
   useEffect(() => {
+    // A share link's viewer never syncs: its documents are a throwaway copy.
+    if (READ_ONLY) return;
     const url = new URL(location.href);
     const result = url.searchParams.get("driveAuth") as AuthResult | null;
     if (result) {
