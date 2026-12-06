@@ -1,4 +1,4 @@
-import { useCallback, useState } from "react";
+import { useCallback, useRef, useState } from "react";
 
 // Undo/redo state container. Consecutive edits that share a `coalesceKey`
 // (e.g. typing into the same field) collapse into a single undo step, while
@@ -10,14 +10,34 @@ interface HistoryState<T> {
   lastKey?: string;
 }
 
-export function useHistory<T>(initial: T | (() => T)) {
+export interface HistoryOptions {
+  /** Refuse every user edit (`set`, `undo`, `redo`) and call this instead — a
+   *  share link's viewer, where the document is read-only. `replace` (a derived
+   *  value catching up) and `reset` (loading a document) still work. Fixed for
+   *  the hook's lifetime. */
+  locked?: () => void;
+}
+
+export function useHistory<T>(initial: T | (() => T), options: HistoryOptions = {}) {
   const [hist, setHist] = useState<HistoryState<T>>(() => ({
     past: [],
     present: typeof initial === "function" ? (initial as () => T)() : initial,
     future: [],
   }));
+  const presentRef = useRef(hist.present);
+  presentRef.current = hist.present;
+  const lockedRef = useRef(options.locked);
 
   const set = useCallback((next: T | ((prev: T) => T), coalesceKey?: string) => {
+    const locked = lockedRef.current;
+    if (locked) {
+      // Only an actual change is refused: callers often set what's already
+      // there, and that shouldn't raise the hint.
+      const prev = presentRef.current;
+      const value = typeof next === "function" ? (next as (prev: T) => T)(prev) : next;
+      if (value !== prev) locked();
+      return;
+    }
     setHist((h) => {
       const value = typeof next === "function" ? (next as (prev: T) => T)(h.present) : next;
       if (value === h.present) return h;
@@ -29,6 +49,7 @@ export function useHistory<T>(initial: T | (() => T)) {
   }, []);
 
   const undo = useCallback(() => {
+    if (lockedRef.current) return lockedRef.current();
     setHist((h) => {
       if (h.past.length === 0) return h;
       return {
@@ -41,6 +62,7 @@ export function useHistory<T>(initial: T | (() => T)) {
   }, []);
 
   const redo = useCallback(() => {
+    if (lockedRef.current) return lockedRef.current();
     setHist((h) => {
       if (h.future.length === 0) return h;
       return {

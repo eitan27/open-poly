@@ -117,8 +117,46 @@ check(
   (await visitor.page.evaluate(() => localStorage.getItem("openpoly.activeDocId"))) === visitorActive,
 );
 
+// --- the viewer refuses edits, and says so once -------------------------------
+const hint = visitor.page.locator(".view-only-hint");
+check("no view-only hint just for opening the link", (await hint.count()) === 0);
+check(
+  "…no delete, reorder, suppress, import or ＋ Variable in the sidebar",
+  (await visitor.page
+    .locator(
+      '.tree-row button[title="Delete"], .tree-row button[title^="Move"], .solid-row button[title="Delete"], .var-add',
+    )
+    .count()) === 0 && (await visitor.page.getByRole("button", { name: /Import/ }).count()) === 0,
+);
+await visitor.page
+  .locator(".viewport canvas")
+  .first()
+  .click({ position: { x: 40, y: 40 } });
+await visitor.page.keyboard.press("e"); // Extrude
+await hint.waitFor({ timeout: 5000 }).catch(() => {});
+check("an editing shortcut shows the hint", await hint.isVisible());
+await hint.getByRole("button", { name: "Dismiss" }).click();
+check("…which Dismiss puts away", (await hint.count()) === 0);
+await visitor.page.keyboard.press("ControlOrMeta+z");
+check("a quick second try doesn't repeat it", (await hint.count()) === 0);
+await visitor.page.waitForTimeout(4200);
+await visitor.page.locator(".tree-row").filter({ hasText: "Cylinder" }).dblclick();
+await hint.waitFor({ timeout: 5000 }).catch(() => {});
+check("double-clicking a feature shows the hint, not its dialog", await hint.isVisible());
+check("…and the model is unchanged", (await featureCount(visitor.page)) === ownerFeatures);
+const eye = visitor.page.locator(".solid-row").first().locator('button[title="Hide"]');
+await eye.click();
+check(
+  "hiding a part still works",
+  await visitor.page
+    .locator(".solid-row")
+    .first()
+    .evaluate((el) => el.classList.contains("dim")),
+);
+await shot(visitor.page, "viewer-hint");
+
 // --- Copy to my workspace -----------------------------------------------------
-await visitor.page.getByRole("link", { name: "Copy to my workspace" }).click();
+await visitor.page.locator(".doc-actions").getByRole("link", { name: "Copy to my workspace" }).click();
 await visitor.page.waitForURL((u) => !u.pathname.startsWith("/view/") && !u.search.includes("copyShare"), {
   timeout: 20000,
 });
@@ -152,6 +190,25 @@ check("the assembly opens in the viewer", (await title(third.page)) === "Rig");
 const rows = await third.page.locator(".asm-row, [class*='asm-'] .row-name, .asm-instance").count();
 const warn = await third.page.getByText("⚠").count();
 check("…its instance resolves (no missing-part warning)", warn === 0, `rows=${rows} warnings=${warn}`);
+check(
+  "…no hint on load (nothing tried to edit while it solved)",
+  (await third.page.locator(".view-only-hint").count()) === 0,
+);
+check(
+  "…no ＋ Insert, ＋ Mate, ＋ Relation, ground, duplicate or remove",
+  (await third.page.locator(".asm-new-mate, .asm-new-relation, .asm-ground, .asm-duplicate-btn").count()) === 0 &&
+    (await third.page.getByRole("button", { name: /Insert/ }).count()) === 0 &&
+    (await third.page.locator('button[title="Remove from the assembly"]').count()) === 0,
+);
+await third.page.locator(".asm-row").first().locator('button[title="Hide"]').click();
+check(
+  "…hiding an instance still works",
+  await third.page
+    .locator(".asm-row")
+    .first()
+    .evaluate((el) => el.classList.contains("dim")),
+);
+check("…without the hint", (await third.page.locator(".view-only-hint").count()) === 0);
 
 // --- owner: update, then stop the part's link ---------------------------------
 await owner.page.locator(".docs-btn").click();

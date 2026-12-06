@@ -214,6 +214,7 @@ import { gearReadout, gearSizing, meshCandidates } from "./document/gear";
 import { usePersistedDocuments } from "./hooks/usePersistedDocuments";
 import { useAgentBridge } from "./agent/useAgentBridge";
 import { READ_ONLY, VIEW_SHARE_ID } from "./share/viewMode";
+import { nudgeViewOnly, useViewOnlyHint } from "./share/viewOnlyHint";
 import { COPY_PARAM } from "./share/boot";
 import { ShareDialog } from "./share/ShareDialog";
 import type { AgentContext, AgentMesh, RegenSettle } from "./agent/commands";
@@ -843,6 +844,13 @@ function extrudeOptsOf(d: {
   };
 }
 
+/** The history lock for a share link's viewer (see useHistory): it refuses
+ *  every edit, whatever reached it. The controls are hidden; this is the net
+ *  under anything missed. */
+const VIEW_LOCK = READ_ONLY ? { locked: nudgeViewOnly } : {};
+/** The only shortcuts a viewer runs (the standard views always do). */
+const VIEW_ONLY_SHORTCUTS = { allowed: new Set<ShortcutId>(["app.toggleHints"]), onBlocked: nudgeViewOnly };
+
 export default function App() {
   const kernelRef = useRef<KernelClient | null>(null);
   const [ready, setReady] = useState(false);
@@ -856,19 +864,21 @@ export default function App() {
     redo: redoPart,
     canUndo: canUndoPart,
     canRedo: canRedoPart,
-  } = useHistory<Document>(seedDocument);
+  } = useHistory<Document>(seedDocument, VIEW_LOCK);
   // The working assembly, when the open document is one (null for a part). It
   // keeps its own undo history; `doc` above is then the record's empty part
   // model, and the part UI — panel, toolbar, modelling shortcuts — stands down.
   const {
     state: assembly,
     set: setAssembly,
+    replace: replaceAssembly,
     reset: resetAssembly,
     undo: undoAssembly,
     redo: redoAssembly,
     canUndo: canUndoAssembly,
     canRedo: canRedoAssembly,
-  } = useHistory<AssemblyDoc | null>(null);
+  } = useHistory<AssemblyDoc | null>(null, VIEW_LOCK);
+  const viewOnlyHint = useViewOnlyHint();
   const isAssembly = assembly !== null;
   const undo = isAssembly ? undoAssembly : undoPart;
   const redo = isAssembly ? redoAssembly : redoPart;
@@ -4336,6 +4346,7 @@ export default function App() {
   };
 
   useShortcutHandler({
+    readOnly: READ_ONLY ? VIEW_ONLY_SHORTCUTS : undefined,
     mode: isAssembly ? "assembly" : editingSketchId ? "sketch" : "modeling",
     picking,
     views: VIEW_BY_SHORTCUT,
@@ -5385,7 +5396,8 @@ export default function App() {
         assertNever(f, "feature type");
     }
   };
-  const handleTreeDoubleClick = openFeatureEditor;
+  // In a viewer a double-click would open the feature's dialog to edit it.
+  const handleTreeDoubleClick = READ_ONLY ? () => nudgeViewOnly() : openFeatureEditor;
 
   // A snapped click on the sketch plane (already in uv coords). Drives the
   // multi-click construction tools. `hv` records a horizontal/vertical inference
@@ -6999,7 +7011,10 @@ export default function App() {
   const handleSolidOpacity = (id: string, opacity: number) =>
     setDoc(setPartAppearance(doc, id, { opacity }), `opacity:${id}`);
 
-  const handleSolidHidden = (id: string, hidden: boolean) => setDoc(setPartAppearance(doc, id, { hidden }));
+  // Hiding is a view toggle, so a viewer may: through `replace`, which the
+  // viewer's lock lets through (no undo step, and only its throwaway copy).
+  const handleSolidHidden = (id: string, hidden: boolean) =>
+    (READ_ONLY ? replaceDoc : setDoc)(setPartAppearance(doc, id, { hidden }));
 
   /** Rename from the Parts panel. A sub-part's name is its own; the first part
    *  renames the feature, which is what the timeline row shows too. */
@@ -8032,6 +8047,20 @@ export default function App() {
             </button>
           </div>
         )}
+        {viewOnlyHint.visible && (
+          // Something tried to edit a share link's document (viewOnlyHint.ts).
+          <div className="update-banner view-only-hint" role="status">
+            <span>
+              <strong>View only.</strong> Copy it to your workspace to edit.
+            </span>
+            <a className="banner-link" href={`/?${COPY_PARAM}=${VIEW_SHARE_ID}`}>
+              Copy to my workspace
+            </a>
+            <button className="row-icon" title="Dismiss" aria-label="Dismiss" onClick={viewOnlyHint.dismiss}>
+              ✕
+            </button>
+          </div>
+        )}
         {docRecoveryBanner && (
           <div className="recovery-banner">
             <span>
@@ -8188,6 +8217,7 @@ export default function App() {
                       : mates.commit(updateVariable(assembly, id, field, value), `asm-var:${id}:${field}`)
                   }
                   onDelete={(id) => mates.commit(removeVariable(assembly, id))}
+                  readOnly={READ_ONLY}
                 />
                 <AssemblyPanel
                   assembly={assembly}
@@ -8207,7 +8237,8 @@ export default function App() {
                     );
                   }}
                   onToggleHidden={(id) =>
-                    setAssembly(
+                    // A view toggle: a viewer may (see handleSolidHidden).
+                    (READ_ONLY ? replaceAssembly : setAssembly)(
                       updateInstance(assembly, id, { hidden: !assembly.instances.find((i) => i.id === id)?.hidden }),
                     )
                   }
@@ -8249,6 +8280,7 @@ export default function App() {
                   }}
                   onRemoveMate={mates.remove}
                   onToggleSuppressed={mates.toggleSuppressed}
+                  readOnly={READ_ONLY}
                 />
               </>
             ) : (
@@ -8271,6 +8303,7 @@ export default function App() {
                       : setDoc(updateVariable(doc, id, field, value), `var:${id}:${field}`)
                   }
                   onDelete={(id) => setDoc(removeVariable(doc, id))}
+                  readOnly={READ_ONLY}
                 />
                 <button
                   className="params-heading collapsible"
@@ -8298,16 +8331,22 @@ export default function App() {
                       onToggleSuppress={(id) =>
                         setDoc(setSuppressed(doc, id, !doc.features.find((f) => f.id === id)?.suppressed))
                       }
-                      onToggleHidden={(id, hidden) => setDoc(setFeatureHidden(doc, id, hidden))}
+                      onToggleHidden={(id, hidden) =>
+                        (READ_ONLY ? replaceDoc : setDoc)(setFeatureHidden(doc, id, hidden))
+                      }
                       // A scrub commits at every position it passes (so the model
                       // rolls with the bar) but coalesces into ONE undo step; a plain
                       // click on a gutter is its own step, as before. Functional form:
                       // the drag captures this callback once, so it must not close
                       // over a `doc` that goes stale under it.
                       onSetRollback={(index, draggingBar) =>
-                        setDoc((prev) => setRollbackIndex(prev, index), draggingBar ? "rollback-drag" : undefined)
+                        // A viewer may scrub too, to see how it was built.
+                        READ_ONLY
+                          ? replaceDoc((prev) => setRollbackIndex(prev, index))
+                          : setDoc((prev) => setRollbackIndex(prev, index), draggingBar ? "rollback-drag" : undefined)
                       }
                       onMove={(id, delta) => setDoc(moveFeature(doc, id, delta))}
+                      readOnly={READ_ONLY}
                     />
                     <div
                       className="panel-splitter"
@@ -8325,39 +8364,41 @@ export default function App() {
                     <span className={"collapse-caret" + (partsOpen ? " open" : "")}>▶</span>
                     Parts
                   </button>
-                  <div className="parts-import" ref={importMenuRef}>
-                    <button
-                      type="button"
-                      title="Import a STEP part or a DXF sketch"
-                      onClick={() => setImportMenuOpen((o) => !o)}
-                    >
-                      ⤓ Import ▾
-                    </button>
-                    {importMenuOpen && (
-                      <div className="mt-menu mt-menu-right">
-                        <button
-                          type="button"
-                          title="Import a STEP file as a new part (⌘I / Ctrl+I)"
-                          onClick={() => {
-                            setImportMenuOpen(false);
-                            importInputRef.current?.click();
-                          }}
-                        >
-                          STEP part…
-                        </button>
-                        <button
-                          type="button"
-                          title="Import a DXF drawing as an editable sketch"
-                          onClick={() => {
-                            setImportMenuOpen(false);
-                            dxfInputRef.current?.click();
-                          }}
-                        >
-                          DXF sketch…
-                        </button>
-                      </div>
-                    )}
-                  </div>
+                  {!READ_ONLY && (
+                    <div className="parts-import" ref={importMenuRef}>
+                      <button
+                        type="button"
+                        title="Import a STEP part or a DXF sketch"
+                        onClick={() => setImportMenuOpen((o) => !o)}
+                      >
+                        ⤓ Import ▾
+                      </button>
+                      {importMenuOpen && (
+                        <div className="mt-menu mt-menu-right">
+                          <button
+                            type="button"
+                            title="Import a STEP file as a new part (⌘I / Ctrl+I)"
+                            onClick={() => {
+                              setImportMenuOpen(false);
+                              importInputRef.current?.click();
+                            }}
+                          >
+                            STEP part…
+                          </button>
+                          <button
+                            type="button"
+                            title="Import a DXF drawing as an editable sketch"
+                            onClick={() => {
+                              setImportMenuOpen(false);
+                              dxfInputRef.current?.click();
+                            }}
+                          >
+                            DXF sketch…
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  )}
                   <input
                     ref={importInputRef}
                     type="file"
@@ -8388,6 +8429,7 @@ export default function App() {
                     onExportStl={handleExportStl}
                     isolatedId={isolatedBodyId}
                     onIsolate={handleIsolate}
+                    readOnly={READ_ONLY}
                   />
                 )}
                 {/* Constraints + Parameters used to live here, below Parts, where the
@@ -8413,7 +8455,8 @@ export default function App() {
               datumVisibility={datumVisibility}
               userPlanes={visibleUserPlanes}
               ghostPlane={ghostPlaneFrame}
-              transformEdit={isAssembly ? asmTransformEdit : transformEdit}
+              // No move gizmo in a viewer: nothing it did would be kept.
+              transformEdit={READ_ONLY ? null : isAssembly ? asmTransformEdit : transformEdit}
               transformMode={isAssembly ? asmMode : transform.mode}
               onTransformInput={isAssembly ? commitInstanceMove : transform.applyDrag}
               onTransformPreview={isAssembly ? previewInstanceMove : transform.previewDrag}

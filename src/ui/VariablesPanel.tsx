@@ -13,11 +13,22 @@ interface Props {
   onAdd: () => void;
   onChange: (id: string, field: "name" | "expression", value: string) => void;
   onDelete: (id: string) => void;
+  /** A share link's viewer: names, expressions and values shown, none of them
+   *  editable; no add or delete. */
+  readOnly?: boolean;
 }
 
 /** The variable rows. Adding one is the section heading's button (see
  *  VariablesSection), so it stays in reach while the list is collapsed. */
-export function VariablesPanel({ variables, scope, errors, nameErrors, onChange, onDelete }: Omit<Props, "onAdd">) {
+export function VariablesPanel({
+  variables,
+  scope,
+  errors,
+  nameErrors,
+  onChange,
+  onDelete,
+  readOnly = false,
+}: Omit<Props, "onAdd">) {
   return (
     <div className="vars">
       {variables.map((v) => {
@@ -30,6 +41,7 @@ export function VariablesPanel({ variables, scope, errors, nameErrors, onChange,
               variable={v}
               variables={variables}
               error={nameError}
+              readOnly={readOnly}
               onCommit={(name) => onChange(v.id, "name", name)}
             />
             <span className="var-eq">=</span>
@@ -40,15 +52,18 @@ export function VariablesPanel({ variables, scope, errors, nameErrors, onChange,
               value={v.expression}
               spellCheck={false}
               disabled={!!nameError}
+              readOnly={readOnly}
               title={nameError ? "Fix the variable name first" : error}
               onChange={(e) => onChange(v.id, "expression", e.target.value)}
             />
             <span className="var-value" title={nameError ?? error ?? undefined}>
               {nameError || error ? "!" : value === undefined ? "" : formatNumber(value)}
             </span>
-            <button className="row-icon" title="Delete" onClick={() => onDelete(v.id)}>
-              ✕
-            </button>
+            {!readOnly && (
+              <button className="row-icon" title="Delete" onClick={() => onDelete(v.id)}>
+                ✕
+              </button>
+            )}
           </div>
         );
       })}
@@ -68,19 +83,21 @@ export function VariablesSection({ open, onToggle, ...panel }: Props & { open: b
           <span className={"collapse-caret" + (open ? " open" : "")}>▶</span>
           Variables ({panel.variables.length})
         </button>
-        <div className="parts-import">
-          <button
-            type="button"
-            className="var-add"
-            title="Add a variable"
-            onClick={() => {
-              panel.onAdd();
-              if (!open) onToggle();
-            }}
-          >
-            ＋ Variable
-          </button>
-        </div>
+        {!panel.readOnly && (
+          <div className="parts-import">
+            <button
+              type="button"
+              className="var-add"
+              title="Add a variable"
+              onClick={() => {
+                panel.onAdd();
+                if (!open) onToggle();
+              }}
+            >
+              ＋ Variable
+            </button>
+          </div>
+        )}
       </div>
       {open && <VariablesPanel {...panel} />}
     </>
@@ -95,11 +112,13 @@ function NameField({
   variable,
   variables,
   error,
+  readOnly,
   onCommit,
 }: {
   variable: Variable;
   variables: Variable[];
   error?: string;
+  readOnly?: boolean;
   onCommit: (name: string) => void;
 }) {
   const [draft, setDraft] = useState<string | null>(null);
@@ -116,6 +135,7 @@ function NameField({
       className={"var-name" + (draftError ? " invalid" : "")}
       value={draft ?? variable.name}
       spellCheck={false}
+      readOnly={readOnly}
       title={draftError}
       onFocus={() => setDraft(variable.name)}
       onChange={(e) => setDraft(e.target.value)}

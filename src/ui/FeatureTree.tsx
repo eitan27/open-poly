@@ -31,6 +31,9 @@ interface Props {
    *  eye already is right after a scrub. */
   busy: boolean;
   onMove: (id: string, delta: -1 | 1) => void;
+  /** A share link's viewer: only the rows, the rollback bar and a plane's eye
+   *  (both view toggles there); no reorder, suppress or delete. */
+  readOnly?: boolean;
 }
 
 /** How close to the panel edge a drag must get before the list scrolls itself,
@@ -55,6 +58,7 @@ export function FeatureTree({
   onSetRollback,
   onMove,
   busy,
+  readOnly = false,
 }: Props) {
   const { features, rollbackIndex } = doc;
   const treeRef = useRef<HTMLDivElement>(null);
@@ -260,28 +264,32 @@ export function FeatureTree({
                     ⚠
                   </span>
                 )}
-                <button
-                  className="row-icon"
-                  title="Move up (Alt+↑)"
-                  disabled={i === 0}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    onMove(feature.id, -1);
-                  }}
-                >
-                  ▲
-                </button>
-                <button
-                  className="row-icon"
-                  title="Move down (Alt+↓)"
-                  disabled={i === features.length - 1}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    onMove(feature.id, 1);
-                  }}
-                >
-                  ▼
-                </button>
+                {!readOnly && (
+                  <>
+                    <button
+                      className="row-icon"
+                      title="Move up (Alt+↑)"
+                      disabled={i === 0}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onMove(feature.id, -1);
+                      }}
+                    >
+                      ▲
+                    </button>
+                    <button
+                      className="row-icon"
+                      title="Move down (Alt+↓)"
+                      disabled={i === features.length - 1}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onMove(feature.id, 1);
+                      }}
+                    >
+                      ▼
+                    </button>
+                  </>
+                )}
                 {/* A reference plane hides rather than suppresses: hiding is a
                     view toggle, so sketches and features built on the plane keep
                     resolving instead of breaking the model. */}
@@ -297,7 +305,7 @@ export function FeatureTree({
                   >
                     <EyeIcon />
                   </button>
-                ) : (
+                ) : readOnly ? null : (
                   <button
                     className="row-icon"
                     title={feature.suppressed ? "Unsuppress (H)" : "Suppress (H): exclude from the model"}
@@ -318,16 +326,18 @@ export function FeatureTree({
                     {feature.type === "sketch" ? <EyeIcon /> : <SuppressIcon />}
                   </button>
                 )}
-                <button
-                  className="row-icon"
-                  title="Delete"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    onDelete(feature.id);
-                  }}
-                >
-                  ✕
-                </button>
+                {!readOnly && (
+                  <button
+                    className="row-icon"
+                    title="Delete"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onDelete(feature.id);
+                    }}
+                  >
+                    ✕
+                  </button>
+                )}
               </div>
               <RollbackGutter {...gutterProps(i + 1)} />
             </li>
@@ -335,7 +345,9 @@ export function FeatureTree({
         })}
       </ol>
 
-      {features.length === 0 && <p className="hint">Use the viewport toolbar to add a sketch or solid.</p>}
+      {features.length === 0 && (
+        <p className="hint">{readOnly ? "No features." : "Use the viewport toolbar to add a sketch or solid."}</p>
+      )}
     </div>
   );
 }

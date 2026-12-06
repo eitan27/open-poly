@@ -155,4 +155,25 @@ describe("useHistory", () => {
     expect(result.current.undo).toBe(first.undo);
     expect(result.current.reset).toBe(first.reset);
   });
+
+  it("when locked, refuses edits and undo/redo but still loads and catches up", () => {
+    let refused = 0;
+    const { result } = renderHook(() => useHistory("a", { locked: () => refused++ }));
+    act(() => result.current.set("b"));
+    act(() => result.current.set((prev) => prev + "!"));
+    expect(result.current.state).toBe("a");
+    expect(refused).toBe(2);
+    // Setting what's already there isn't an edit.
+    act(() => result.current.set("a"));
+    act(() => result.current.set((prev) => prev));
+    expect(refused).toBe(2);
+    act(() => result.current.undo());
+    act(() => result.current.redo());
+    expect(refused).toBe(4);
+    act(() => result.current.replace("derived"));
+    expect(result.current.state).toBe("derived");
+    act(() => result.current.reset("loaded"));
+    expect(result.current.state).toBe("loaded");
+    expect(result.current.canUndo).toBe(false);
+  });
 });

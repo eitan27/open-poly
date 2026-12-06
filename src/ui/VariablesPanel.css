@@ -81,3 +81,11 @@
 .vars {
   margin-bottom: 14px;
 }
+
+/* Read-only variables (a share link's viewer): text, not fields. */
+.var-name:read-only,
+.var-expr:read-only {
+  background: transparent;
+  border-color: transparent;
+  cursor: default;
+}

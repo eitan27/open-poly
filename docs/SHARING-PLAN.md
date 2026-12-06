@@ -94,12 +94,26 @@ their own documents. Nobody can edit anything through a link.
 
 ### Gaps found during phase 1 (do next)
 
-- [ ] **Sidebar editing is still live in the viewer**: + Variable, + Insert,
-      × on an instance, + Mate, the timeline's reorder/suppress/delete, rename
-      fields, and the modelling keyboard shortcuts. They only change the
-      throwaway copy (and a reload rewrites it from the link), but they
-      shouldn't be offered. Needs `READ_ONLY` passed into `FeatureTree`,
-      `AssemblyPanel`, `VariablesSection`, `SolidsList` and the shortcut map.
+- [x] **The viewer can't edit** (decided: no editable scratch copy; hide
+      rather than gray out; one hint for gestures that can't be hidden):
+  - Safety net: `useHistory(…, { locked })` refuses `set`/`undo`/`redo` for
+    the part and assembly histories and raises the hint. `replace` (derived
+    values) and `reset` (loading) still work. No other path writes the model.
+  - Hidden: the timeline's reorder/suppress/delete, Parts' Import and delete,
+    - Variable and variable delete, + Insert, + Mate, + Relation, ground,
+      duplicate, remove, mate/relation suppress and delete. Names, colours and
+      expressions are shown read-only. Clicking a mate or relation doesn't open
+      its editor. There's no move gizmo.
+  - Allowed, through `replace` so it isn't refused: hiding a plane, a part or
+    an instance, and scrubbing the rollback bar. Also allowed: isolate,
+    measure, section view, animate, export, and opening a part from the
+    assembly.
+  - Shortcuts: an allowlist (`app.toggleHints` and the standard views); any
+    other matched key raises the hint.
+  - Hint (`share/viewOnlyHint.ts`): "View only. Copy it to your workspace to
+    edit.", with the Copy link. Shown for 4 s, at most once every 4 s.
+  - Later: double-click a feature to see its parameters read-only, instead of
+    the hint.
 - [ ] Opening a part from the viewed assembly (double-click an instance)
       works, but nothing in the viewer leads back except ↖ Back to assembly.
       Check it reads well.
