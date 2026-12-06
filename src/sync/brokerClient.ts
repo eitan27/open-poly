@@ -9,6 +9,8 @@ export interface DriveConfig {
   apiBase?: string;
   connected?: boolean;
   email?: string | null;
+  /** Public share links can be made here (src/share). */
+  sharing?: boolean;
 }
 
 export type AuthResult = "connected" | "denied" | "scope" | "failed" | "cancelled";

@@ -1,0 +1,87 @@
+// The browser side of share links (docs/SHARING-PLAN.md): write the bundle
+// to Drive, ask the broker to make it public under a random link id, read a
+// link back, and stop one.
+import type { DriveApi, RemoteShare } from "../sync/driveApi";
+import { loadDoc } from "../storage/db";
+import { buildBundle, parseBundle, serializeBundle, type ParsedBundle, type ShareBundle } from "./bundle";
+
+export class ShareGoneError extends Error {
+  constructor() {
+    super("This link no longer works. Its owner may have stopped sharing it.");
+  }
+}
+
+export function shareUrl(id: string): string {
+  return `${location.origin}/view/${id}`;
+}
+
+async function brokerPost<T>(path: string, body: unknown): Promise<T> {
+  const res = await fetch(`/api/drive/${path}`, {
+    method: "POST",
+    credentials: "same-origin",
+    headers: { "x-openpoly": "1", "content-type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  if (res.status === 401) throw new Error("Reconnect Google Drive to manage share links.");
+  if (!res.ok) {
+    const err = ((await res.json().catch(() => ({}))) as { error?: string }).error;
+    throw new Error(`Couldn't update the share link (${err ?? res.status}).`);
+  }
+  return (await res.json()) as T;
+}
+
+/** The share of `docId` in this account's Drive, if there is one. More than
+ *  one (two devices racing) → the newest; the others are left alone. */
+export async function findShare(api: DriveApi, docId: string): Promise<RemoteShare | null> {
+  const mine = (await api.listShares()).filter((s) => s.docId === docId);
+  mine.sort((a, b) => b.sharedAt - a.sharedAt);
+  return mine[0] ?? null;
+}
+
+/** What sharing `docId` would bundle, for the dialog to check before it
+ *  publishes (`missing` = members that aren't on this device). */
+export function prepareShare(docId: string) {
+  return buildBundle(docId, loadDoc);
+}
+
+/** Write the bundle to Drive (a new file, or new content for `existing`'s)
+ *  and make sure it has a link. Resolves the share with its link id. */
+export async function publishShare(
+  api: DriveApi,
+  bundle: ShareBundle,
+  name: string,
+  existing: RemoteShare | null,
+): Promise<RemoteShare & { shareId: string }> {
+  const written = await api.putShare(existing?.fileId ?? null, {
+    name,
+    docId: bundle.root,
+    content: serializeBundle(bundle),
+    sharedAt: bundle.sharedAt,
+  });
+  // Asked every time: for an existing bundle it returns the same link (no KV
+  // writes) and re-grants the permission if it was removed in Drive.
+  const shareId = (await brokerPost<{ id: string }>("share/create", { fileId: written.fileId })).id;
+  return { ...written, shareId };
+}
+
+/** Stop the link, then put the bundle in Drive's trash. */
+export async function stopShare(api: DriveApi, share: RemoteShare): Promise<void> {
+  if (share.shareId) await brokerPost("share/delete", { id: share.shareId });
+  await api.trash(share.fileId);
+}
+
+/** A link's bundle, as anyone sees it. */
+export async function fetchShared(id: string): Promise<ParsedBundle> {
+  let res: Response;
+  try {
+    res = await fetch(`/api/view/${encodeURIComponent(id)}`);
+  } catch {
+    throw new Error("Couldn't reach Open Poly. Check your connection and reload.");
+  }
+  if (res.status === 404) throw new ShareGoneError();
+  if (res.status === 503) throw new Error("This link is busy right now. Try again in a minute.");
+  if (!res.ok || !res.headers.get("content-type")?.includes("application/json")) {
+    throw new Error(`Couldn't load this shared document (${res.status}).`);
+  }
+  return parseBundle(await res.text());
+}

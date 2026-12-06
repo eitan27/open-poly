@@ -1,0 +1,143 @@
+// The share bundle: what a public link serves (docs/SHARING-PLAN.md). One
+// JSON file holding the shared document and, for an assembly, every part
+// document it places, so a link never depends on the parts' own Drive files
+// being public. Each entry is the ordinary `.openpoly.json` envelope
+// (storage/docFile.ts): no meshes, no folders, nothing device-local.
+//
+// Pure code (no DOM/IDB): building takes a loader, so it's Node-testable.
+import type { Document } from "../document/types";
+import type { AssemblyDoc } from "../assembly/types";
+import type { StoredDoc } from "../storage/db";
+import { docFileOf, validateDocFile, type DocFile } from "../storage/docFile";
+
+export const SHARE_FORMAT = "openpoly-share";
+export const SHARE_VERSION = 1;
+
+export interface ShareBundle {
+  format: typeof SHARE_FORMAT;
+  version: number;
+  /** The shared document's id; a key of `docs`. */
+  root: string;
+  /** When the bundle was written (ms). */
+  sharedAt: number;
+  docs: Record<string, DocFile>;
+}
+
+export interface BundleDoc {
+  name: string;
+  doc: Document;
+  assembly?: AssemblyDoc;
+}
+
+export interface ParsedBundle {
+  root: string;
+  sharedAt: number;
+  docs: Map<string, BundleDoc>;
+}
+
+/** The documents a share of `rootId` carries: itself, and for an assembly the
+ *  documents its instances come from (assemblies place only parts, so one
+ *  level is all there is). */
+export function shareMembers(root: StoredDoc): string[] {
+  const ids = [root.id];
+  for (const inst of root.assembly?.instances ?? []) {
+    const id = inst?.source?.docId;
+    if (typeof id === "string" && !ids.includes(id)) ids.push(id);
+  }
+  return ids;
+}
+
+/** Collect a bundle from storage. `missing` names the members that couldn't
+ *  be loaded (deleted, or on Drive but not pulled to this device) — the caller
+ *  warns before sharing a model with holes in it. */
+export async function buildBundle(
+  rootId: string,
+  load: (id: string) => Promise<StoredDoc | undefined>,
+  now: number = Date.now(),
+): Promise<{ bundle: ShareBundle; missing: string[]; latestEdit: number } | null> {
+  const root = await load(rootId);
+  if (!root) return null;
+  const docs: Record<string, DocFile> = {};
+  const missing: string[] = [];
+  let latestEdit = 0;
+  for (const id of shareMembers(root)) {
+    const rec = id === rootId ? root : await load(id);
+    if (!rec) {
+      missing.push(id);
+      continue;
+    }
+    docs[id] = docFileOf(rec.name, rec.doc, rec.assembly);
+    latestEdit = Math.max(latestEdit, rec.updatedAt);
+  }
+  return {
+    bundle: { format: SHARE_FORMAT, version: SHARE_VERSION, root: rootId, sharedAt: now, docs },
+    missing,
+    latestEdit,
+  };
+}
+
+/** The newest edit among a share's members as they are now — compared with
+ *  the bundle's `sharedAt` to say "changed since you shared it". */
+export async function latestMemberEdit(
+  rootId: string,
+  load: (id: string) => Promise<StoredDoc | undefined>,
+): Promise<number> {
+  const root = await load(rootId);
+  if (!root) return 0;
+  let latest = root.updatedAt;
+  for (const id of shareMembers(root).slice(1)) latest = Math.max(latest, (await load(id))?.updatedAt ?? 0);
+  return latest;
+}
+
+export function serializeBundle(bundle: ShareBundle): string {
+  return JSON.stringify(bundle);
+}
+
+/** Parse + validate. Throws a readable error; never returns a bundle whose
+ *  root is missing or whose documents didn't validate. */
+export function parseBundle(text: string): ParsedBundle {
+  let raw: unknown;
+  try {
+    raw = JSON.parse(text);
+  } catch {
+    throw new Error("This link doesn't hold an Open Poly document.");
+  }
+  const b = raw as Partial<ShareBundle> | null;
+  if (!b || typeof b !== "object" || b.format !== SHARE_FORMAT) {
+    throw new Error("This link doesn't hold an Open Poly document.");
+  }
+  if (typeof b.version !== "number" || b.version > SHARE_VERSION) {
+    throw new Error("This document was shared from a newer version of Open Poly. Reload to update.");
+  }
+  if (typeof b.root !== "string" || !b.docs || typeof b.docs !== "object" || !(b.root in b.docs)) {
+    throw new Error("This shared document is missing or corrupt.");
+  }
+  const docs = new Map<string, BundleDoc>();
+  for (const [id, file] of Object.entries(b.docs)) docs.set(id, validateDocFile(file));
+  return { root: b.root, sharedAt: typeof b.sharedAt === "number" ? b.sharedAt : 0, docs };
+}
+
+/** The bundle's documents under fresh ids, with each assembly's references
+ *  rewritten to match — for Copy to my workspace, where the originals may
+ *  already exist (the owner opening their own link) and must never be
+ *  overwritten. A reference to a document the bundle lacks is left as it was:
+ *  it shows the usual "missing part" warning. */
+export function remapBundle(
+  parsed: ParsedBundle,
+  newId: () => string,
+): { root: string; docs: { id: string; doc: BundleDoc }[] } {
+  const ids = new Map([...parsed.docs.keys()].map((id) => [id, newId()]));
+  const docs = [...parsed.docs].map(([oldId, d]) => {
+    const assembly = d.assembly && {
+      ...d.assembly,
+      instances: d.assembly.instances.map((inst) => {
+        const to = ids.get(inst.source.docId);
+        return to ? { ...inst, source: { ...inst.source, docId: to } } : inst;
+      }),
+    };
+    return { id: ids.get(oldId)!, doc: assembly ? { ...d, assembly } : d };
+  });
+  // Parts first, so by the time the assembly lists its sources they exist.
+  docs.sort((a, b) => Number(!!a.doc.assembly) - Number(!!b.doc.assembly));
+  return { root: ids.get(parsed.root)!, docs };
+}

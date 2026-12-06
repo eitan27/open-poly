@@ -14,7 +14,7 @@ import {
   type AuthResult,
   type DriveConfig,
 } from "./brokerClient";
-import { createDriveApi } from "./driveApi";
+import { createDriveApi, type DriveApi } from "./driveApi";
 import { connectNotice, RECENT_ON_CONNECT } from "./connectNotice";
 import { rescueNotice } from "./rescueNotice";
 import { SyncEngine, type OnboardingChoice, type Resolution, type SyncSnapshot } from "./engine";
@@ -100,6 +100,8 @@ export interface DriveSync {
   disconnect: (revoke: boolean) => Promise<void>;
   syncNow: () => void;
   engine: SyncEngine | null;
+  /** The connected account's Drive client (null while not connected). */
+  api: DriveApi | null;
   resolve: (docId: string, r: Resolution) => Promise<void>;
   completeOnboarding: (choices: Record<string, OnboardingChoice>) => Promise<void>;
 }
@@ -152,10 +154,16 @@ export function useDriveSync(p: UseDriveSyncParams): DriveSync {
   const account = config?.enabled && config.connected && config.apiBase ? (config.email ?? null) : null;
   const apiBase = config?.apiBase;
 
-  const engine = useMemo(() => {
+  // The signed-in account's Drive client: sync's, and share links' (src/share).
+  const api = useMemo(() => {
     if (!account || !apiBase) return null;
     const tokens = createTokenSource();
-    const api = createDriveApi({ apiBase, getToken: tokens.getToken });
+    return createDriveApi({ apiBase, getToken: tokens.getToken });
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- connectEpoch only forces a rebuild
+  }, [account, apiBase, connectEpoch]);
+
+  const engine = useMemo(() => {
+    if (!account || !api) return null;
     return new SyncEngine(
       api,
       account,
@@ -176,8 +184,7 @@ export function useDriveSync(p: UseDriveSyncParams): DriveSync {
         setOnboarded: () => writeFlag(onboardedKey(account), true),
       },
     );
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- connectEpoch only forces a rebuild
-  }, [account, apiBase, host, autoUploadRef, connectEpoch]);
+  }, [account, api, host, autoUploadRef]);
 
   // Scheduling. `syncSoon` collapses bursts: one pending timer at most.
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -354,6 +361,7 @@ export function useDriveSync(p: UseDriveSyncParams): DriveSync {
     disconnect,
     syncNow: () => syncSoon(0),
     engine,
+    api,
     resolve,
     completeOnboarding,
   };

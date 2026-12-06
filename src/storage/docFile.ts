@@ -23,10 +23,14 @@ export interface DocFile {
 }
 
 export function serializeDocFile(name: string, doc: Document, assembly?: AssemblyDoc): string {
-  const file: DocFile = assembly
+  return JSON.stringify(docFileOf(name, doc, assembly), null, 2);
+}
+
+/** The envelope `serializeDocFile` writes, as an object. */
+export function docFileOf(name: string, doc: Document, assembly?: AssemblyDoc): DocFile {
+  return assembly
     ? { format: DOC_FILE_FORMAT, version: 2, name, doc, assembly }
     : { format: DOC_FILE_FORMAT, version: 1, name, doc };
-  return JSON.stringify(file, null, 2);
 }
 
 /** Parse + validate a document file. Throws a READABLE error (surfaced as-is
@@ -40,6 +44,12 @@ export function parseDocFile(text: string): { name: string; doc: Document; assem
   } catch {
     throw new Error("Not a JSON file.");
   }
+  return validateDocFile(raw);
+}
+
+/** `parseDocFile` for an envelope that's already parsed (one inside a share
+ *  bundle). Same errors, same guarantees. */
+export function validateDocFile(raw: unknown): { name: string; doc: Document; assembly?: AssemblyDoc } {
   const file = raw as Partial<DocFile> | null;
   if (!file || typeof file !== "object" || file.format !== DOC_FILE_FORMAT) {
     throw new Error("Not an Open Poly document file.");
