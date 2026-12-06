@@ -275,6 +275,17 @@ check(
   `owner ${ownerFeatures}→${updatedOwner}, visitor ${seenFresh}`,
 );
 
+// A first-time visitor (this browser never used Open Poly) copies it: the app
+// opens on the copy with no "New in Open Poly" list, which would be every
+// entry ever written.
+await fresh.page.locator(".doc-actions").getByRole("link", { name: "Copy to my workspace" }).click();
+await fresh.page.waitForURL((u) => !u.pathname.startsWith("/view/") && !u.search.includes("copyShare"), {
+  timeout: 20000,
+});
+await ready(fresh.page);
+check("a first-time visitor's copy opens", (await title(fresh.page)) === "Plate");
+check("…without the What's new banner", (await fresh.page.locator(".whats-new-banner").count()) === 0);
+
 await owner.page.getByRole("button", { name: "Stop sharing" }).click();
 await owner.page.getByRole("button", { name: "Create link" }).waitFor({ timeout: 10000 });
 check("Stop sharing returns the dialog to Create link", true);

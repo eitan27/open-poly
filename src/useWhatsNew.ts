@@ -32,15 +32,18 @@ function writeSeen(keys: string[]) {
 }
 
 /** Whether this browser used the app before the seen record existed: it has
- *  the open document's id from a past visit. Read on the first render, before
- *  this visit's boot sets it. */
-function usedBefore(): boolean {
+ *  the open document's id from a past visit. Read once, as this module loads,
+ *  so nothing this visit does first can make it look like a past one: boot
+ *  sets the id, and so does Copy to my workspace (share/boot.ts), which runs
+ *  before the app renders. A first-time visitor arriving through a share
+ *  link's copy is still a first-time visitor, and sees no news. */
+const USED_BEFORE = (() => {
   try {
     return localStorage.getItem("openpoly.activeDocId") !== null;
   } catch {
     return false;
   }
-}
+})();
 
 /** Record `entries` as seen, so a page loaded later doesn't repeat them — the
  *  update banner calls this for what it showed, as Refresh then loads them. */
@@ -57,7 +60,7 @@ export function useWhatsNewSinceLastVisit(): { items: WhatsNewItem[]; dismiss: (
     // A share link's visitor may never have used Open Poly: no news, and
     // nothing recorded.
     if (READ_ONLY) return [];
-    const { items, seen } = sinceLastVisit(__WHATS_NEW__, readSeen(), usedBefore());
+    const { items, seen } = sinceLastVisit(__WHATS_NEW__, readSeen(), USED_BEFORE);
     writeSeen(seen);
     return items;
   });
