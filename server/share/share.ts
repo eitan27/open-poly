@@ -1,0 +1,124 @@
+// Public read-only share links: the server half (the plan is
+// docs/SHARING-PLAN.md).
+//
+// The browser uploads a bundle file (the shared document, plus an assembly's
+// part documents) to the user's Drive, then asks for a link. Here:
+//   create — prove the file is this user's own Open Poly share bundle by
+//            reading it AS them, grant `anyone`/`reader` on it, and keep
+//            `share:<id>` → { fileId, sub } in KV. The link carries only <id>:
+//            a public Drive file's id would reveal its owner to anyone who
+//            looked it up in Drive.
+//   delete — only by the user who created it: remove the Drive permission
+//            and both KV records.
+//   view   — GET /api/view/<id>, no login: read the public file with an API
+//            key and return the bytes, with no Drive metadata.
+//
+// KV per link: 2 writes to create, 2 deletes to stop, 1 read per uncached
+// view (see the free-tier notes in the plan).
+import { randomToken } from "../drive/crypto";
+import type { KVLike } from "../drive/kv";
+
+/** A link id: 16 random bytes, base64url (22 characters). */
+export const SHARE_ID_RE = /^[A-Za-z0-9_-]{22}$/;
+/** Drive file ids are URL-safe; checked before they're put in a URL. */
+const FILE_ID_RE = /^[A-Za-z0-9_-]{10,200}$/;
+
+/** The appProperty values the client tags a bundle file with
+ *  (src/sync/driveApi.ts must agree). */
+export const KIND_KEY = "openpolyKind";
+export const SHARE_KIND = "share";
+export const SHARE_ID_KEY = "openpolyShareId";
+/** Google's fixed id for the `anyone` permission. */
+const ANYONE_PERMISSION = "anyoneWithLink";
+
+export interface ShareRecord {
+  fileId: string;
+  /** The Google account that created it — the only one that may stop it. */
+  sub: string;
+  createdAt: number;
+}
+
+/** A Drive v3 call already authenticated as the user: `path` starts at
+ *  `/drive/v3/…`. */
+export type UserDrive = (path: string, init?: RequestInit) => Promise<Response>;
+
+export type ShareResult<T> = { ok: true; value: T } | { ok: false; status: number; error: string };
+
+const fail = (status: number, error: string): ShareResult<never> => ({ ok: false, status, error });
+
+export async function createShare(p: {
+  kv: KVLike;
+  sub: string;
+  fileId: unknown;
+  drive: UserDrive;
+  now: () => number;
+}): Promise<ShareResult<{ id: string }>> {
+  const { kv, sub, drive } = p;
+  if (typeof p.fileId !== "string" || !FILE_ID_RE.test(p.fileId)) return fail(400, "bad_file_id");
+  const fileId = p.fileId;
+
+  // Under drive.file this answers only for files Open Poly created for this
+  // user, and the tag says it's a bundle rather than a synced document.
+  const meta = await drive(`/drive/v3/files/${fileId}?fields=id,appProperties,trashed`);
+  if (meta.status === 404 || meta.status === 403) return fail(404, "not_found");
+  if (!meta.ok) return fail(502, "upstream");
+  const file = (await meta.json()) as { appProperties?: Record<string, string>; trashed?: boolean };
+  if (file.trashed || file.appProperties?.[KIND_KEY] !== SHARE_KIND) return fail(400, "not_a_share");
+
+  // One link per bundle: asking again (a retry, a second device) returns it.
+  const prevId = await kv.get(`sharefile:${fileId}`);
+  const prevRaw = prevId ? await kv.get(`share:${prevId}`) : null;
+  const prev = prevRaw ? (JSON.parse(prevRaw) as ShareRecord) : null;
+  const id = prev && prev.sub === sub ? prevId! : randomToken(16);
+
+  // Google returns the existing permission if it's already there.
+  const perm = await drive(`/drive/v3/files/${fileId}/permissions`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ type: "anyone", role: "reader", allowFileDiscovery: false }),
+  });
+  if (!perm.ok) return fail(perm.status === 403 ? 403 : 502, "permission_failed");
+
+  if (!prev || prev.sub !== sub) {
+    const record: ShareRecord = { fileId, sub, createdAt: p.now() };
+    await kv.put(`share:${id}`, JSON.stringify(record));
+    await kv.put(`sharefile:${fileId}`, id);
+  }
+  // So every device can see this bundle's link by listing its own bundles.
+  // Best-effort: the link works without it.
+  await drive(`/drive/v3/files/${fileId}?fields=id`, {
+    method: "PATCH",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ appProperties: { [SHARE_ID_KEY]: id } }),
+  }).catch(() => undefined);
+  return { ok: true, value: { id } };
+}
+
+export async function deleteShare(p: {
+  kv: KVLike;
+  sub: string;
+  id: unknown;
+  drive: UserDrive;
+}): Promise<ShareResult<{ fileId: string | null }>> {
+  const { kv, sub, drive } = p;
+  if (typeof p.id !== "string" || !SHARE_ID_RE.test(p.id)) return fail(400, "bad_id");
+  const raw = await kv.get(`share:${p.id}`);
+  // Already gone: stopping is idempotent.
+  if (!raw) return { ok: true, value: { fileId: null } };
+  const record = JSON.parse(raw) as ShareRecord;
+  if (record.sub !== sub) return fail(403, "not_yours");
+
+  const res = await drive(`/drive/v3/files/${record.fileId}/permissions/${ANYONE_PERMISSION}`, {
+    method: "DELETE",
+  });
+  // 404: the permission (or the file) is already gone — removed in Drive.
+  if (!res.ok && res.status !== 404) return fail(502, "permission_failed");
+  await kv.delete(`share:${p.id}`);
+  await kv.delete(`sharefile:${record.fileId}`);
+  return { ok: true, value: { fileId: record.fileId } };
+}
+
+/** The cache key for a link's view response (the Cache API wants a URL). */
+export function viewCacheKey(origin: string, id: string): string {
+  return `${origin}/api/view/${id}`;
+}

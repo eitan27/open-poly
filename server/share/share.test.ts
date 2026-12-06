@@ -1,0 +1,176 @@
+// Share links end to end, in-process, in mock mode: a browser connects Drive,
+// uploads a bundle file the way the app does, asks the broker for a link, and
+// an anonymous visitor reads it through /api/view.
+import { describe, expect, it } from "vitest";
+import { handleDriveRequest, type DriveEnv } from "../drive/broker";
+import { memoryKV } from "../drive/kv";
+import { handleMockDrive } from "../drive/mockDrive";
+import { handleViewRequest } from "./view";
+
+const ORIGIN = "http://localhost:5173";
+
+function browser(env: DriveEnv) {
+  const jar = new Map<string, string>();
+  const send = async (path: string, init: RequestInit = {}) => {
+    const headers = new Headers(init.headers);
+    if (jar.size) headers.set("cookie", [...jar].map(([k, v]) => `${k}=${v}`).join("; "));
+    const res = await handleDriveRequest(new Request(new URL(path, ORIGIN), { ...init, headers }), env);
+    for (const c of res.headers.getSetCookie()) {
+      const pair = c.split(";")[0];
+      jar.set(pair.slice(0, pair.indexOf("=")), pair.slice(pair.indexOf("=") + 1));
+    }
+    return res;
+  };
+  const post = (path: string, body: unknown = {}) =>
+    send(path, {
+      method: "POST",
+      headers: { "x-openpoly": "1", "content-type": "application/json" },
+      body: JSON.stringify(body),
+    });
+  const connect = async (email: string) => {
+    let res = await send("/api/drive/auth/start?mode=popup");
+    for (let hops = 0; hops < 6; hops++) {
+      const loc = res.headers.get("location");
+      if (!loc) return;
+      const next = new URL(loc, ORIGIN);
+      if (next.pathname.endsWith("/consent")) {
+        const q = new URLSearchParams({
+          state: next.searchParams.get("state")!,
+          redirect_uri: next.searchParams.get("redirect_uri")!,
+          email,
+          decision: "allow",
+          drive: "on",
+        });
+        res = await send(`/api/drive/mock/approve?${q}`);
+      } else res = await send(next.toString());
+    }
+  };
+  /** A file in this user's mock Drive, as the app would create it. */
+  const createFile = async (appProperties: Record<string, string>, content: string) => {
+    const { accessToken } = (await (await post("/api/drive/token")).json()) as { accessToken: string };
+    const res = await handleMockDrive(
+      new Request(`${ORIGIN}/api/mock-drive/drive/v3/files`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${accessToken}`, "content-type": "application/json" },
+        body: JSON.stringify({ name: "x.json", mimeType: "application/json", appProperties }),
+      }),
+      env.DRIVE_KV!,
+    );
+    const { id } = (await res.json()) as { id: string };
+    // Content via a resumable-less path: the mock keeps content on upload only,
+    // so write it straight into the stored record.
+    const k = (await env.DRIVE_KV!.list({ prefix: "mockdrive:" })).keys.find((x) => x.name.endsWith(`:${id}`))!;
+    const f = JSON.parse((await env.DRIVE_KV!.get(k.name))!);
+    await env.DRIVE_KV!.put(k.name, JSON.stringify({ ...f, content }));
+    return id;
+  };
+  return { send, post, connect, createFile };
+}
+
+const view = (env: DriveEnv, id: string) => handleViewRequest(new Request(`${ORIGIN}/api/view/${id}`), env);
+
+describe("share links (mock mode)", () => {
+  it("creates a link, serves it anonymously, and stops it", async () => {
+    const env: DriveEnv = { DRIVE_MODE: "mock", DRIVE_KV: memoryKV() };
+    const a = browser(env);
+    await a.connect("a@example.com");
+    const fileId = await a.createFile({ openpolyKind: "share" }, '{"format":"openpoly-share"}');
+
+    const created = await a.post("/api/drive/share/create", { fileId });
+    expect(created.status).toBe(200);
+    const { id } = (await created.json()) as { id: string };
+    expect(id).toMatch(/^[A-Za-z0-9_-]{22}$/);
+    expect(id).not.toContain(fileId);
+
+    // Asking again returns the same link.
+    expect(((await (await a.post("/api/drive/share/create", { fileId })).json()) as { id: string }).id).toBe(id);
+
+    const seen = await view(env, id);
+    expect(seen.status).toBe(200);
+    expect(seen.headers.get("x-robots-tag")).toBe("noindex");
+    expect(seen.headers.get("cache-control")).toContain("max-age=60");
+    expect(await seen.text()).toBe('{"format":"openpoly-share"}');
+
+    // Another account can't stop it.
+    const b = browser(env);
+    await b.connect("b@example.com");
+    expect((await b.post("/api/drive/share/delete", { id })).status).toBe(403);
+    expect((await view(env, id)).status).toBe(200);
+
+    expect((await a.post("/api/drive/share/delete", { id })).status).toBe(200);
+    const gone = await view(env, id);
+    expect(gone.status).toBe(404);
+    expect(await gone.json()).toEqual({ error: "gone" });
+    // Stopping again is fine.
+    expect((await a.post("/api/drive/share/delete", { id })).status).toBe(200);
+  });
+
+  it("refuses a file that isn't a share bundle, or isn't the user's", async () => {
+    const env: DriveEnv = { DRIVE_MODE: "mock", DRIVE_KV: memoryKV() };
+    const a = browser(env);
+    await a.connect("a@example.com");
+    const doc = await a.createFile({ openpolyKind: "doc" }, "{}");
+    expect((await a.post("/api/drive/share/create", { fileId: doc })).status).toBe(400);
+
+    const b = browser(env);
+    await b.connect("b@example.com");
+    const bundle = await a.createFile({ openpolyKind: "share" }, "{}");
+    expect((await b.post("/api/drive/share/create", { fileId: bundle })).status).toBe(404);
+    expect((await b.post("/api/drive/share/create", { fileId: "../etc" })).status).toBe(400);
+  });
+
+  it("needs a session and the CSRF header", async () => {
+    const env: DriveEnv = { DRIVE_MODE: "mock", DRIVE_KV: memoryKV() };
+    const a = browser(env);
+    expect((await a.post("/api/drive/share/create", { fileId: "abcdefghijkl" })).status).toBe(401);
+    await a.connect("a@example.com");
+    const res = await a.send("/api/drive/share/create", { method: "POST", body: "{}" });
+    expect(res.status).toBe(403);
+  });
+
+  it("goes dark when the permission is removed in Drive itself", async () => {
+    const env: DriveEnv = { DRIVE_MODE: "mock", DRIVE_KV: memoryKV() };
+    const a = browser(env);
+    await a.connect("a@example.com");
+    const fileId = await a.createFile({ openpolyKind: "share" }, "{}");
+    const { id } = (await (await a.post("/api/drive/share/create", { fileId })).json()) as { id: string };
+    const { accessToken } = (await (await a.post("/api/drive/token")).json()) as { accessToken: string };
+    await handleMockDrive(
+      new Request(`${ORIGIN}/api/mock-drive/drive/v3/files/${fileId}/permissions/anyoneWithLink`, {
+        method: "DELETE",
+        headers: { authorization: `Bearer ${accessToken}` },
+      }),
+      env.DRIVE_KV!,
+    );
+    expect((await view(env, id)).status).toBe(404);
+  });
+
+  it("is off in google mode without an API key, and rejects malformed ids", async () => {
+    const google: DriveEnv = { DRIVE_MODE: "google", DRIVE_KV: memoryKV() };
+    expect(await (await view(google, "a".repeat(22))).json()).toEqual({ error: "disabled" });
+    const mock: DriveEnv = { DRIVE_MODE: "mock", DRIVE_KV: memoryKV() };
+    expect((await view(mock, "short")).status).toBe(404);
+  });
+
+  it("reads Google with the API key and maps its failures", async () => {
+    const kv = memoryKV();
+    await kv.put("share:" + "b".repeat(22), JSON.stringify({ fileId: "FILE1234567", sub: "s", createdAt: 0 }));
+    const env = { DRIVE_MODE: "google", DRIVE_KV: kv, GOOGLE_API_KEY: "k&y" };
+    const urls: string[] = [];
+    let status = 200;
+    const fetchFn = (async (u: string) => {
+      urls.push(u);
+      return new Response(status === 200 ? "BUNDLE" : "no", { status });
+    }) as typeof fetch;
+    const get = () =>
+      handleViewRequest(new Request(`${ORIGIN}/api/view/${"b".repeat(22)}`), env, { fetch: fetchFn });
+    expect(await (await get()).text()).toBe("BUNDLE");
+    expect(urls[0]).toBe("https://www.googleapis.com/drive/v3/files/FILE1234567?alt=media&key=k%26y");
+    status = 403;
+    expect((await get()).status).toBe(404);
+    status = 429;
+    expect((await get()).status).toBe(503);
+    status = 500;
+    expect((await get()).status).toBe(502);
+  });
+});

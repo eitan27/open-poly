@@ -1,0 +1,104 @@
+# Public read-only share links — working plan
+
+A temporary plan for the sharing work. Delete it once the work is done, after
+moving anything still true into `PLAN.md` and `functions/README.md`.
+
+## What it is
+
+A user shares a document from Open Poly and gets `openpoly.dev/view/<id>`.
+Anyone with the link sees the model read-only, with no sign-in. They can
+measure, section and orbit it, and **Copy to my workspace** imports it as
+their own documents. Nobody can edit anything through a link.
+
+## Decisions (settled in discussion)
+
+- **The link holds no Drive id.** A public Drive file's id reveals its owner
+  (`drive.google.com/file/d/<id>` and the API's `owners` field), so the link
+  holds a random id. The server keeps `share:<id>` → Drive file in KV and
+  fetches the file itself, so viewers only see the document. This makes the
+  links anonymous.
+- **One bundle file per link**, never "make every part public". The bundle is
+  `{ format: "openpoly-share", root, docs: { [docId]: DocFile } }`: the shared
+  document plus, for an assembly, every part document it places. The parts'
+  own Drive files stay private. There is one Drive permission to grant and
+  revoke, and no reference counting across links that share a part.
+- **The bundle lives in its own Drive folder**, "Open Poly shared links",
+  tagged `openpolyKind=share`. That is NOT `doc`, so sync never lists a bundle
+  as a document, and the folder sits outside the synced "Open Poly" tree.
+  Users can still see their shared files in Drive.
+- **The sharing really happens in Drive**: an `anyone`/`reader` permission
+  that users can see, and revoke, in Drive itself. The server reads the
+  bundle with a plain API key, not with the owner's login. So a link doesn't
+  break when its owner disconnects Drive, and Drive's "Shared" view stays
+  truthful.
+- **The server creates the permission**, using the user's own refresh token
+  (the broker already holds it). Before it registers a link, it reads the
+  file as that user, so nobody can point an Open Poly link at a file they
+  don't own. Under `drive.file` a user can only reach files Open Poly made.
+- **The routes that manage links live under `/api/drive/share/*`**, because
+  the session cookie is scoped to `Path=/api/drive`. Viewing is
+  `GET /api/view/<id>`, a separate Function that needs no cookie.
+- **The viewer is the real App, running against a throwaway database.** On
+  `/view/<id>` the documents database is `open-poly-view-<id>` and the
+  active-document pointer lives in memory, so the user's own documents, their
+  active document, folders and Drive sync are never touched. Sync, the agent
+  bridge and "what's new" stay off, and the editing UI is hidden. A missed
+  edit path is harmless: it can only change the throwaway copy.
+- **Copy to my workspace** navigates to `/?copyShare=<id>`. The normal app
+  fetches the bundle (cached for 60 s), imports every document under a new id
+  and rewrites the assembly's `source.docId`s to match. New ids are needed
+  because the owner might open their own link on a device that already has
+  the originals.
+
+## Edge cases and their answers
+
+| Case | Answer |
+|---|---|
+| Drive not connected | The Share dialog explains that sharing needs Drive and offers Connect. |
+| Assembly with a missing part (deleted or not yet pulled) | Warn before sharing; the viewer shows the existing ⚠ rows. |
+| Shared doc trashed or deleted in Drive / permission removed in Drive | `/api/view` gets 403/404 from Drive and answers 404 `gone`; the viewer says "This link no longer works". |
+| Stop sharing | The server deletes the permission and both KV records and clears this colo's cache entry. The client trashes the bundle file. Other colos may serve the old copy for up to 60 s. |
+| Owner removes Open Poly from their Google account | Public files stay public, and the link keeps working until it's stopped from Drive. The Share dialog says so. |
+| Viewer is the owner | Nothing special: the viewer is anonymous. Copying makes new documents. |
+| Heavy documents | Bundles carry no meshes, so the viewer rebuilds them in its kernel. This is slow for STEP-heavy models. Later: a preview mesh in the bundle. |
+| Viral link vs the free tier | Each view runs a Function (100k/day for the whole account, shared with Drive sync). Mitigations: Cache API (saves KV reads and Drive calls) and a per-link rate limit (TODO). Then Workers Paid. |
+| Search engines | `X-Robots-Tag: noindex` on `/api/view` and `/view/*`; `robots.txt` disallows `/view/`. |
+
+## Phases
+
+### Phase 1 — this branch
+
+- [x] Plan file
+- [ ] Mock Drive: `permissions` create/delete, and reading a file with `?key=`
+      and no login when it has an anyone permission
+- [ ] Server: `share/create`, `share/delete` in the broker; `/api/view/<id>`
+      with Cache API; unit tests
+- [ ] Bundle format (`src/share/bundle.ts`): build from IndexedDB, parse,
+      remap ids for copy; unit tests
+- [ ] Drive client: share folder, create/update/list/trash bundle files
+- [ ] Share dialog: create link, copy link, update shared version, stop sharing
+- [ ] Viewer: `/view/<id>` boot, throwaway database, read-only chrome, banner
+      with Copy to my workspace
+- [ ] `/?copyShare=<id>` import into the real workspace
+- [ ] `functions/README.md`: the `GOOGLE_API_KEY` env var and the routes
+- [ ] Privacy page: shared documents pass through our server
+- [ ] One end-to-end pass in mock mode (Playwright)
+
+### Phase 2 — follow-ups
+
+- [ ] Auto-update the bundle when the shared doc or one of its parts is saved
+      (hook into the sync engine's push), instead of only a manual "Update"
+- [ ] Per-link rate limit (Cloudflare Rate Limiting binding, or a KV counter
+      per minute) that answers a friendly "busy" page instead of failing
+- [ ] Link preview cards (og:image from the Drive thumbnail, via the server)
+- [ ] Preview mesh in the bundle for an instant first paint
+- [ ] One pass against REAL Google: `permissions.create` under `drive.file`,
+      the API-key read of a public file, resource keys (should be absent on
+      files we create)
+- [ ] Takedown: a way to disable a link id without its owner (KV flag)
+
+## Configuration added
+
+| Env var | Purpose |
+|---|---|
+| `GOOGLE_API_KEY` | Browser-type API key restricted to the Drive API, used by `/api/view` to read public bundle files. Unset → sharing is off (the Share button hides). Mock mode needs none. |

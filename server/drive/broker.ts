@@ -15,6 +15,11 @@
 //   POST token           → { accessToken, expiresIn, email } for the session
 //   POST disconnect      → forget this browser's session; {revoke:true} also
 //                          revokes the grant at Google (every device)
+//   POST share/create    → { id } — a public read-only link for one of the
+//                          user's share bundles (server/share/share.ts)
+//   POST share/delete    → stop a link this user made
+// The share routes live here, not under /api/share, because the session
+// cookie is scoped to /api/drive.
 // DRIVE_MODE=mock adds a fake Google (mock/consent, mock/approve, mock/revoke)
 // so the whole flow runs locally with no Google project — see functions/README.
 import {
@@ -28,6 +33,9 @@ import {
 } from "./crypto";
 import type { KVLike } from "./kv";
 import { DRIVE_FILE_SCOPE, googleProvider, mockCode, mockProvider, type OAuthProvider } from "./oauth";
+import { handleMockDrive } from "./mockDrive";
+import { createShare, deleteShare, viewCacheKey, type UserDrive } from "../share/share";
+import { sharingMode } from "../share/view";
 
 export interface DriveEnv {
   /** "google" or "mock"; anything else (or unset) disables Drive sync. */
@@ -42,11 +50,15 @@ export interface DriveEnv {
   DRIVE_TRUST_FORWARDED?: string;
   /** Mock mode: access-token lifetime in seconds (tests shorten it). */
   MOCK_TOKEN_TTL?: string;
+  /** Enables share links (server/share/view.ts); not needed in mock mode. */
+  GOOGLE_API_KEY?: string;
 }
 
 export interface BrokerDeps {
   fetch?: typeof fetch;
   now?: () => number;
+  /** The Cache API's cache, so stopping a link can evict its cached view. */
+  cache?: Cache | null;
 }
 
 const SESSION_COOKIE = "op_drive_sid";
@@ -119,6 +131,7 @@ export async function handleDriveRequest(request: Request, env: DriveEnv, deps: 
       apiBase: mode === "mock" ? MOCK_API_BASE : GOOGLE_API_BASE,
       connected: !!(session && user),
       email: user ? (JSON.parse(user) as StoredUser).email : null,
+      sharing: !!sharingMode(env),
     });
   }
   if (!mode) return json(404, { error: "drive sync is not configured" });
@@ -230,9 +243,11 @@ export async function handleDriveRequest(request: Request, env: DriveEnv, deps: 
     ]);
   }
 
-  if (path === "token" && request.method === "POST") {
-    const csrf = checkCsrf(request, origin);
-    if (csrf) return csrf;
+  /** A fresh access token for this browser's session, or the response that
+   *  says why there is none. */
+  const mintAccessToken = async (): Promise<
+    { accessToken: string; expiresIn: number; email: string; sub: string } | Response
+  > => {
     const session = await readSession(request, kv);
     if (!session) return json(401, { error: "not_connected" });
     const userRaw = await kv.get(`user:${session.sub}`);
@@ -258,7 +273,43 @@ export async function handleDriveRequest(request: Request, env: DriveEnv, deps: 
       return json(401, { error: "reauth" });
     }
     const email = (JSON.parse(userRaw) as StoredUser).email;
-    return json(200, { accessToken: grant.accessToken, expiresIn: grant.expiresIn, email });
+    return { accessToken: grant.accessToken, expiresIn: grant.expiresIn, email, sub: session.sub };
+  };
+
+  if (path === "token" && request.method === "POST") {
+    const csrf = checkCsrf(request, origin);
+    if (csrf) return csrf;
+    const minted = await mintAccessToken();
+    if (minted instanceof Response) return minted;
+    return json(200, { accessToken: minted.accessToken, expiresIn: minted.expiresIn, email: minted.email });
+  }
+
+  if ((path === "share/create" || path === "share/delete") && request.method === "POST") {
+    const csrf = checkCsrf(request, origin);
+    if (csrf) return csrf;
+    if (!sharingMode(env)) return json(404, { error: "sharing is not configured" });
+    const minted = await mintAccessToken();
+    if (minted instanceof Response) return minted;
+    const doFetch = deps.fetch ?? fetch;
+    // Drive as this user. Mock mode answers in-process: its base is a path on
+    // this same deployment, which a Function can't reliably fetch.
+    const drive: UserDrive = (p, init = {}) => {
+      const headers = new Headers(init.headers);
+      headers.set("authorization", `Bearer ${minted.accessToken}`);
+      return mode === "mock"
+        ? handleMockDrive(new Request(`${origin}${MOCK_API_BASE}${p}`, { ...init, headers }), kv, { now })
+        : doFetch(`${GOOGLE_API_BASE}${p}`, { ...init, headers });
+    };
+    const body = (await request.json().catch(() => ({}))) as { fileId?: unknown; id?: unknown };
+    if (path === "share/create") {
+      const r = await createShare({ kv, sub: minted.sub, fileId: body.fileId, drive, now });
+      return r.ok ? json(200, r.value) : json(r.status, { error: r.error });
+    }
+    const r = await deleteShare({ kv, sub: minted.sub, id: body.id, drive });
+    if (!r.ok) return json(r.status, { error: r.error });
+    // Only this colo's copy; others age out within VIEW_MAX_AGE.
+    await deps.cache?.delete(viewCacheKey(origin, body.id as string)).catch(() => false);
+    return json(200, { ok: true });
   }
 
   if (path === "disconnect" && request.method === "POST") {
