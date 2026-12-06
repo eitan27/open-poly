@@ -89,8 +89,10 @@ Google Cloud console, once:
    `.../auth/drive.file`. **Publish to Production** — in Testing, refresh
    tokens expire after 7 days and only listed test users can sign in.
 3. Credentials → OAuth client ID → Web application. Authorized redirect URIs:
-   `https://openpoly.dev/api/drive/auth/callback`, plus
-   `http://localhost:5173/api/drive/auth/callback` for local testing.
+   `https://openpoly.dev/api/drive/auth/callback`,
+   `https://drive-test.open-poly.pages.dev/api/drive/auth/callback` for
+   previews (below), and `http://localhost:5173/api/drive/auth/callback` for
+   local testing.
 
 Cloudflare, once:
 
@@ -100,6 +102,22 @@ npx wrangler pages secret put GOOGLE_CLIENT_SECRET --project-name open-poly
 npx wrangler pages secret put DRIVE_TOKEN_KEY --project-name open-poly
 # and plain vars DRIVE_MODE=google, GOOGLE_CLIENT_ID=… in the dashboard
 ```
+
+### Testing real Drive on a preview: drive-test.open-poly.pages.dev
+
+Google signs users back in only at registered addresses, and each branch's
+preview (`<branch>.open-poly.pages.dev`) has its own, so real sign-in fails
+there with `redirect_uri_mismatch`. One fixed preview is registered instead:
+**https://drive-test.open-poly.pages.dev**. CI deploys a branch there too
+(`.github/workflows/ci.yml`) when:
+
+- the commit you push has `[drive-test]` in its message, or
+- you run it by hand: GitHub → Actions → CI → Run workflow, pick the branch,
+  leave "Also deploy to drive-test" ticked. (The button appears once this
+  workflow is on `main`.)
+
+It stays on the last branch put there; the run's summary names it. It uses the
+Preview environment's variables, like every branch preview. Never main.
 
 ### Local development — no Google account needed
 
