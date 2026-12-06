@@ -28,6 +28,23 @@ export interface TransformDragValues {
   scale: number;
 }
 
+/** Which panel tab to open when re-editing a transform: the one whose value was
+ *  actually changed, so clicking a rotation shows Rotate rather than Move. When
+ *  several are set, rotate wins over scale, and scale over move (move is the
+ *  default anyway). A field holding an expression rather than a plain number
+ *  counts as set: someone typed it on purpose. */
+export function transformModeFor(f: Pick<TransformFeature, "tx" | "ty" | "tz" | "angle" | "scale">): TransformMode {
+  const differs = (expr: string, identity: number) => {
+    const t = expr.trim();
+    if (t === "") return false;
+    const n = Number(t);
+    return Number.isNaN(n) ? true : n !== identity;
+  };
+  if (differs(f.angle, 0)) return "rotate";
+  if (differs(f.scale, 1)) return "scale";
+  return "translate";
+}
+
 /** The fields Cancel restores when reverting an edit (rather than deleting). */
 type TransformSnapshot = Pick<TransformFeature, "tx" | "ty" | "tz" | "angle" | "axis" | "scale" | "copy">;
 
@@ -157,7 +174,7 @@ export function useTransformSession(deps: TransformSessionDeps): TransformSessio
 
   const edit = (feature: TransformFeature, at: PanelAt) => {
     selectFeature(feature.id);
-    setMode("translate");
+    setMode(transformModeFor(feature));
     setEditId(feature.id);
     setPanelAt(at);
     setOrigin({

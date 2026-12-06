@@ -7,10 +7,22 @@
 // is dragged and takes typed ones: how far the part has moved since it was
 // selected, or, for a part one mate positions, that mate's own values. Done
 // keeps the move; Cancel (or Esc) puts back what this session moved.
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { DraggableDialog } from "../ui/DraggableDialog";
 import type { MateType } from "./types";
 import { ExprInput } from "../ui/ExprInput";
+import { MateIcon } from "./MateIcon";
+
+/** A mate the part takes part in, as the panel lists it. */
+export interface MoveMateRow {
+  id: string;
+  name: string;
+  type: MateType;
+  /** The part on the mate's other end. */
+  other: string;
+  /** Why the solver couldn't apply it, if it couldn't. */
+  problem?: string;
+}
 
 /** One number in the panel: shown live, typed to set. */
 export interface MoveField {
@@ -44,6 +56,13 @@ interface Props {
   onDone: () => void;
   /** Put back what this session moved, and close. */
   onCancel: () => void;
+  /** The mates this part takes part in. */
+  mates: MoveMateRow[];
+  /** The pointer is over one of them (null: it left): the side panel scrolls
+   *  to its row and its connectors show. */
+  onHoverMate: (id: string | null) => void;
+  /** Open one of them for editing. */
+  onEditMate: (id: string) => void;
 }
 
 export function MoveDialog(p: Props) {
@@ -57,6 +76,7 @@ export function MoveDialog(p: Props) {
       <div className="ed-title" data-drag-handle>
         {p.name}
       </div>
+      <MateList mates={p.mates} onHover={p.onHoverMate} onEdit={p.onEditMate} />
       {p.grounded ? (
         <>
           <p className="ed-hint">Grounded: it stays where it is.</p>
@@ -107,6 +127,63 @@ export function MoveDialog(p: Props) {
         </>
       )}
     </DraggableDialog>
+  );
+}
+
+/** The part's mates, small, under its name. Hovering one jumps the side panel's
+ *  Mates list to it; clicking opens it. */
+function MateList({
+  mates,
+  onHover,
+  onEdit,
+}: {
+  mates: MoveMateRow[];
+  onHover: (id: string | null) => void;
+  onEdit: (id: string) => void;
+}) {
+  // A row hovered as the panel closes (Done, Esc, another part) would otherwise
+  // leave its mate highlighted.
+  const hovering = useRef(false);
+  useEffect(
+    () => () => {
+      if (hovering.current) onHover(null);
+    },
+    // Only on unmount: onHover is a fresh closure every render.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [],
+  );
+  if (mates.length === 0) return null;
+  return (
+    <ul className="asm-move-mates" aria-label="Mates">
+      {mates.map((m) => (
+        <li
+          key={m.id}
+          className={m.problem ? "bad" : undefined}
+          title={m.problem ? `⚠ ${m.problem}` : `${m.name}: click to edit`}
+          onMouseEnter={() => {
+            hovering.current = true;
+            onHover(m.id);
+          }}
+          onMouseLeave={() => {
+            hovering.current = false;
+            onHover(null);
+          }}
+          onClick={() => {
+            hovering.current = false;
+            onHover(null);
+            onEdit(m.id);
+          }}
+        >
+          <span className="asm-mate-icon">
+            <MateIcon type={m.type} size={12} />
+          </span>
+          <span>
+            {m.problem ? "⚠ " : ""}
+            {m.name} · {m.other}
+          </span>
+        </li>
+      ))}
+    </ul>
   );
 }
 

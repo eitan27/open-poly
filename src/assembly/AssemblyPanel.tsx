@@ -26,7 +26,7 @@ interface Props {
   /** Ask how many copies of the instance (or of all selected, if it's one). */
   onDuplicate: (id: string) => void;
   /** Open the instance's source document, to edit the part itself. */
-  onOpenSource: (docId: string) => void;
+  onOpenSource: (docId: string, instanceId: string) => void;
   onInsert: () => void;
   /** Save the assembly as a file (exportAssembly.ts). */
   onExport: (kind: AssemblyExportKind) => void;
@@ -39,6 +39,9 @@ interface Props {
   mateValues: ReadonlyMap<string, Partial<Record<Dof, number>>>;
   /** The pointer is over a mate's row (null: it left): its connectors show. */
   onHoverMate: (id: string | null) => void;
+  /** The mate hovered anywhere (its row, or the Move panel's list): its row is
+   *  highlighted and scrolled into view, its section unfolded. */
+  hoveredMateId: string | null;
   /** Instances a mate positions. */
   drivenIds: { has(id: string): boolean };
   editingMateId: string | null;
@@ -64,6 +67,12 @@ interface Props {
   onRemoveRelation: (id: string) => void;
   /** Show the shortcut keys on the buttons (the ? toggle). */
   showShortcuts: boolean;
+}
+
+/** Scroll the row carrying `attr="id"` inside `list` into view, if it isn't. */
+function scrollToRow(list: HTMLElement | null, attr: string, id: string) {
+  const row = list?.querySelector(`[${attr}="${CSS.escape(id)}"]`);
+  row?.scrollIntoView({ block: "nearest" });
 }
 
 const hex = (c: number) => `#${c.toString(16).padStart(6, "0")}`;
@@ -107,6 +116,27 @@ export function AssemblyPanel(p: Props) {
       next.delete(s);
       return next;
     });
+  const instanceRows = useRef<HTMLDivElement>(null);
+  const mateRows = useRef<HTMLDivElement>(null);
+  // A part picked in the view: bring its row into sight, as a timeline row is
+  // when its feature is picked. "nearest" leaves a row already in view alone.
+  const soleSelected = p.selectedIds.size === 1 ? [...p.selectedIds][0] : null;
+  useEffect(() => {
+    if (soleSelected) scrollToRow(instanceRows.current, "data-instance-id", soleSelected);
+  }, [soleSelected]);
+  // A mate hovered in the Move panel's list: unfold Mates and scroll to it.
+  const hoveredMate = p.hoveredMateId;
+  useEffect(() => {
+    if (!hoveredMate) return;
+    setClosed((c) => {
+      if (!c.has("mates")) return c;
+      const next = new Set(c);
+      next.delete("mates");
+      return next;
+    });
+    // After the unfold has rendered the list.
+    requestAnimationFrame(() => scrollToRow(mateRows.current, "data-mate-id", hoveredMate));
+  }, [hoveredMate]);
   return (
     <>
       <div className="parts-header">
@@ -134,7 +164,7 @@ export function AssemblyPanel(p: Props) {
       ) : assembly.instances.length === 0 ? (
         <p className="asm-empty">No parts placed yet. Insert one from a part document.</p>
       ) : (
-        <div className="tree-list asm-list">
+        <div className="tree-list asm-list" ref={instanceRows}>
           {assembly.instances.map((inst) => {
             const src = sources.get(inst.source.docId);
             const part = src?.status === "ready" ? src.parts.find((x) => x.partId === inst.source.partId) : undefined;
@@ -144,11 +174,12 @@ export function AssemblyPanel(p: Props) {
             return (
               <div
                 key={inst.id}
+                data-instance-id={inst.id}
                 className={
                   "solid-row asm-row" + (p.selectedIds.has(inst.id) ? " selected" : "") + (inst.hidden ? " dim" : "")
                 }
                 onClick={(e) => p.onSelect(inst.id, e.shiftKey || e.metaKey || e.ctrlKey)}
-                onDoubleClick={() => p.onOpenSource(inst.source.docId)}
+                onDoubleClick={() => p.onOpenSource(inst.source.docId, inst.id)}
               >
                 {color !== undefined ? (
                   <input
@@ -256,16 +287,18 @@ export function AssemblyPanel(p: Props) {
           {assembly.instances.length < 2 ? "Insert two parts to mate them." : "No mates yet."}
         </p>
       ) : (
-        <div className="tree-list asm-list">
+        <div className="tree-list asm-list" ref={mateRows}>
           {assembly.mates.map((m) => {
             const name = (id: string) => assembly.instances.find((i) => i.id === id)?.name ?? "?";
             const bad = p.mateProblems.get(m.id);
             return (
               <div
                 key={m.id}
+                data-mate-id={m.id}
                 className={
                   "solid-row asm-row asm-mate-row" +
                   (p.editingMateId === m.id || p.animatingMateId === m.id ? " selected" : "") +
+                  (p.hoveredMateId === m.id ? " hovered" : "") +
                   (m.suppressed ? " dim" : "")
                 }
                 onClick={() => p.onEditMate(m.id)}

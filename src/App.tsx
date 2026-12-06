@@ -2226,6 +2226,33 @@ export default function App() {
     viewApi: viewApiRef,
     kernel: kernelRef,
   });
+  // Opened a part from an assembly's instance row: a "Back to <assembly>" chip in
+  // the top bar takes you straight back, with that instance selected again. It
+  // lasts while you're in that part — editing it is the point — and goes the
+  // moment you open any other document, the assembly included.
+  const [backToAssembly, setBackToAssembly] = useState<{
+    assemblyId: string;
+    name: string;
+    partDocId: string;
+    instanceId: string;
+  } | null>(null);
+  useEffect(() => {
+    if (!backToAssembly || activeId === backToAssembly.partDocId) return;
+    // Declared after the workspace's own reset-on-switch effect, so this
+    // selection lands after it is cleared.
+    if (activeId === backToAssembly.assemblyId) setAsmSelected([backToAssembly.instanceId]);
+    setBackToAssembly(null);
+    // Only a document switch decides; setting the chip (still on the assembly)
+    // must not clear it on the spot.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeId]);
+  /** Open a mate for editing, from its side-panel row or the Move panel's list. */
+  const editMate = (id: string) => {
+    setAsmSelected([]);
+    mateAnimation.close();
+    mateRelations.close();
+    mates.openEdit(id);
+  };
   // The first-connect choice and auth outcomes need the user: bring the dialog
   // up for them. Later issues (conflicts…) only badge the button — they never
   // interrupt modelling.
@@ -7673,6 +7700,16 @@ export default function App() {
               preview · {PREVIEW}
             </span>
           )}
+          {backToAssembly && backToAssembly.partDocId === activeId && (
+            <button
+              type="button"
+              className="back-to-assembly"
+              title={`Back to the assembly “${backToAssembly.name}”`}
+              onClick={() => void openDocument(backToAssembly.assemblyId).catch(() => setBackToAssembly(null))}
+            >
+              ← {backToAssembly.name}
+            </button>
+          )}
           {docFolderPath.length > 0 && (
             // Each folder is its own link: Documents opens on that folder.
             <nav className="doc-folder-path" aria-label="Folder">
@@ -8108,7 +8145,10 @@ export default function App() {
                     setAssembly(removeInstances(asmNow() ?? assembly, [id]));
                     setAsmSelected((cur) => cur.filter((x) => x !== id));
                   }}
-                  onOpenSource={(docId) => void openDocument(docId).catch(() => {})}
+                  onOpenSource={(docId, instanceId) => {
+                    setBackToAssembly({ assemblyId: activeId!, name: docName, partDocId: docId, instanceId });
+                    void openDocument(docId).catch(() => setBackToAssembly(null));
+                  }}
                   onInsert={() => setInsertOpen(true)}
                   onDuplicate={askDuplicate}
                   onExport={(kind) => {
@@ -8122,12 +8162,8 @@ export default function App() {
                   drivenIds={mates.solution?.mated ?? NO_PROBLEMS}
                   editingMateId={mates.editingId}
                   onNewMate={() => openMateDialog()}
-                  onEditMate={(id) => {
-                    setAsmSelected([]);
-                    mateAnimation.close();
-                    mateRelations.close();
-                    mates.openEdit(id);
-                  }}
+                  onEditMate={editMate}
+                  hoveredMateId={mates.hoveredMateId}
                   relationProblems={mates.solution?.relationProblems ?? NO_PROBLEMS}
                   editingRelationId={mateRelations.editingId}
                   relateBlocker={mateRelations.relateBlocker}
@@ -8393,6 +8429,20 @@ export default function App() {
                   cancelInstanceMove();
                   clearAssemblySelection();
                 }}
+                mates={assembly!.mates
+                  .filter((m) => m.a.instanceId === asmMoveTarget.id || m.b.instanceId === asmMoveTarget.id)
+                  .map((m) => {
+                    const otherId = m.a.instanceId === asmMoveTarget.id ? m.b.instanceId : m.a.instanceId;
+                    return {
+                      id: m.id,
+                      name: m.name,
+                      type: m.type,
+                      other: assembly!.instances.find((i) => i.id === otherId)?.name ?? "?",
+                      problem: mates.solution?.problems.get(m.id),
+                    };
+                  })}
+                onHoverMate={mates.hoverMate}
+                onEditMate={editMate}
               />
             )}
             {mates.dialog && <MateDialog {...mates.dialog} showShortcuts={showShortcuts} />}
