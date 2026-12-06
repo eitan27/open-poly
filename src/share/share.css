@@ -48,13 +48,25 @@ button.share-boot-link {
   cursor: pointer;
 }
 
+.doc-actions.view-actions {
+  align-items: center;
+  gap: 12px;
+}
+
+/* A label, not a control: an eye and muted text, centred on the button
+   beside it by flexbox rather than by padding and line-height. */
 .view-only-badge {
-  padding: 2px 8px;
-  border-radius: 999px;
-  border: 1px solid var(--border-strong);
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
   font-size: 12px;
-  opacity: 0.85;
+  line-height: 1;
+  color: var(--text-6);
   white-space: nowrap;
+  cursor: default;
+}
+.view-only-badge svg {
+  flex: none;
 }
 
 .share-dialog p {
