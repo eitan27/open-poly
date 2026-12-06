@@ -116,7 +116,9 @@ there with `redirect_uri_mismatch`. One fixed preview is registered instead:
   leave "Also deploy to drive-test" ticked. (The button appears once this
   workflow is on `main`.)
 
-It stays on the last branch put there; the run's summary names it. It uses the
+It stays on the last branch put there (the run's summary names it) until that
+branch is deleted: `preview-cleanup.yml` then deletes drive-test's deployments
+too, so the address stops resolving rather than showing an older branch. It uses the
 Preview environment's variables, like every branch preview. Never main.
 
 ### Local development — no Google account needed

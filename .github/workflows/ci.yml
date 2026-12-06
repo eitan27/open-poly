@@ -22,7 +22,8 @@ name: CI
 # Drive: Google signs users back in only at registered addresses, and each
 # branch's preview has its own, so only that one is registered. A branch goes
 # there when the pushed commit's message contains [drive-test], or from Run
-# workflow above. It stays on the last branch put there.
+# workflow above. It stays on the last branch put there, until that branch is
+# deleted (preview-cleanup.yml then deletes drive-test's deployments too).
 
 on:
   push:
@@ -136,7 +137,9 @@ jobs:
           apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           wranglerVersion: "4.151.1"
-          command: pages deploy dist --project-name open-poly --branch drive-test --commit-hash ${{ github.sha }}
+          # The commit message names the source branch, for preview-cleanup.yml:
+          # deleting that branch takes drive-test down too.
+          command: pages deploy dist --project-name open-poly --branch drive-test --commit-hash ${{ github.sha }} --commit-message=from:${{ github.ref_name }}
       - name: Say which branch drive-test runs
         if: >-
           github.ref_name != 'main' &&
