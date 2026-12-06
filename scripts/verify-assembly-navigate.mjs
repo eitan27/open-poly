@@ -200,6 +200,17 @@ await page.mouse.move(cb.x + 5, cb.y + 5);
 await page.waitForTimeout(200);
 check("leaving it unlights the row", !(await hingeRow.evaluate((r) => r.classList.contains("hovered"))));
 
+// A pick with Instances folded unfolds it and still reaches the row.
+await page.keyboard.press("Escape");
+await page.waitForTimeout(300);
+await page.locator(".params-heading", { hasText: "Instances" }).click();
+await page.waitForTimeout(200);
+check("Instances folds", (await armRow.count()) === 0);
+await page.mouse.click(cb.x + sc.x, cb.y + sc.y);
+await page.waitForTimeout(600);
+check("picking with Instances folded unfolds it", (await armRow.count()) === 1);
+check("…and scrolls to the row", await inView(armRow));
+
 // --- 3. Into the part and back ------------------------------------------------------
 let was = await page.locator(".doc-title").inputValue();
 await armRow.locator(".asm-source").dblclick();
@@ -241,6 +252,30 @@ await apply({ op: "openDocument", id: idOf("NavBase") });
 await waitIdle();
 await page.waitForTimeout(400);
 check("opening another document drops the chip", (await chip.count()) === 0);
+await apply({ op: "openDocument", id: idOf("NavBuild") });
+await waitIdle();
+was = "NavBuild";
+await armRow.locator(".asm-source").dblclick();
+await waitTitle(was);
+// The assembly gone while you're in the part: Back says so rather than vanishing silently.
+const buildId = idOf("NavBuild");
+await page.evaluate(
+  (id) =>
+    new Promise((resolve) => {
+      const req = indexedDB.open("open-poly");
+      req.onsuccess = () => {
+        const tx = req.result.transaction("documents", "readwrite");
+        tx.objectStore("documents").delete(id);
+        tx.oncomplete = () => resolve();
+      };
+    }),
+  buildId,
+);
+await chip.click();
+await page.waitForTimeout(1200);
+const hud = (await page.locator("body").textContent()) ?? "";
+check("Back to a deleted assembly says why", /no longer exists|deleted/i.test(hud));
+check("…and stays in the part", (await page.locator(".doc-title").inputValue()) === "NavArm");
 
 await browser.close();
 console.log(failures ? `${failures} FAILED` : "ALL PASSED");

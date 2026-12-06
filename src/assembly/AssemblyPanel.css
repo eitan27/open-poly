@@ -358,7 +358,7 @@
 }
 .asm-interference-volume {
   flex: 0 0 auto;
-  color: var(--warn-text);
+  color: var(--danger-text);
   font-variant-numeric: tabular-nums;
 }
 
@@ -392,6 +392,9 @@
 }
 .asm-move-mates li.bad {
   color: var(--warn-text);
+}
+.asm-move-mates li.suppressed {
+  opacity: 0.55;
 }
 
 /* The Move panel's title with its "Open part" button. */

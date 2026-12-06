@@ -40,8 +40,11 @@ interface Props {
   /** The pointer is over a mate's row (null: it left): its connectors show. */
   onHoverMate: (id: string | null) => void;
   /** The mate hovered anywhere (its row, or the Move panel's list): its row is
-   *  highlighted and scrolled into view, its section unfolded. */
+   *  highlighted. */
   hoveredMateId: string | null;
+  /** The mate hovered in the Move panel's list: its row is scrolled into view,
+   *  its section unfolded. */
+  revealMateId: string | null;
   /** Instances a mate positions. */
   drivenIds: { has(id: string): boolean };
   editingMateId: string | null;
@@ -71,10 +74,20 @@ interface Props {
   visible: boolean;
 }
 
-/** Scroll the row carrying `attr="id"` inside `list` into view, if it isn't. */
-function scrollToRow(list: HTMLElement | null, attr: string, id: string) {
+/** Scroll the row carrying `attr="id"` inside `list` into view, if it isn't.
+ *  False when there is no such row (yet). */
+function scrollToRow(list: HTMLElement | null, attr: string, id: string): boolean {
   const row = list?.querySelector(`[${attr}="${CSS.escape(id)}"]`);
   row?.scrollIntoView({ block: "nearest" });
+  return !!row;
+}
+
+/** The folded sections with `s` unfolded (the same set if it wasn't folded). */
+function unfolded<T>(closed: ReadonlySet<T>, s: T): ReadonlySet<T> {
+  if (!closed.has(s)) return closed;
+  const next = new Set(closed);
+  next.delete(s);
+  return next;
 }
 
 const hex = (c: number) => `#${c.toString(16).padStart(6, "0")}`;
@@ -111,43 +124,36 @@ export function AssemblyPanel(p: Props) {
       if (!next.delete(s)) next.add(s);
       return next;
     });
-  const reveal = (s: Section) =>
-    setClosed((c) => {
-      if (!c.has(s)) return c;
-      const next = new Set(c);
-      next.delete(s);
-      return next;
-    });
+  const reveal = (s: Section) => setClosed((c) => unfolded(c, s));
   const instanceRows = useRef<HTMLDivElement>(null);
   const mateRows = useRef<HTMLDivElement>(null);
   // A part picked in the view: bring its row into sight, as a timeline row is
-  // when its feature is picked. "nearest" leaves a row already in view alone.
-  // While the panel is hidden (a phone's closed drawer) this waits until it
-  // opens: scrolling a list no one can see does nothing.
+  // when its feature is picked, unfolding Instances if need be. "nearest"
+  // leaves a row already in view alone. While the panel is hidden (a phone's
+  // closed drawer) this waits until it opens: scrolling a list no one can see
+  // does nothing. Only a row actually reached counts as revealed.
   const soleSelected = p.selectedIds.size === 1 ? [...p.selectedIds][0] : null;
   const revealed = useRef<string | null>(null);
+  const instancesOpen = isOpen("instances");
   useEffect(() => {
     if (!soleSelected) {
       revealed.current = null;
       return;
     }
     if (!p.visible || revealed.current === soleSelected) return;
-    revealed.current = soleSelected;
-    scrollToRow(instanceRows.current, "data-instance-id", soleSelected);
-  }, [soleSelected, p.visible]);
-  // A mate hovered in the Move panel's list: unfold Mates and scroll to it.
-  const hoveredMate = p.hoveredMateId;
+    // Folded: unfold, and this runs again once the rows are there.
+    if (!instancesOpen) return setClosed((c) => unfolded(c, "instances"));
+    if (scrollToRow(instanceRows.current, "data-instance-id", soleSelected)) revealed.current = soleSelected;
+  }, [soleSelected, p.visible, instancesOpen]);
+  // A mate hovered in the Move panel's list (not one of this list's own rows,
+  // which would scroll under the pointer): unfold Mates and scroll to it.
+  const revealMate = p.revealMateId;
+  const matesOpen = isOpen("mates");
   useEffect(() => {
-    if (!hoveredMate) return;
-    setClosed((c) => {
-      if (!c.has("mates")) return c;
-      const next = new Set(c);
-      next.delete("mates");
-      return next;
-    });
-    // After the unfold has rendered the list.
-    requestAnimationFrame(() => scrollToRow(mateRows.current, "data-mate-id", hoveredMate));
-  }, [hoveredMate]);
+    if (!revealMate) return;
+    if (!matesOpen) return setClosed((c) => unfolded(c, "mates"));
+    scrollToRow(mateRows.current, "data-mate-id", revealMate);
+  }, [revealMate, matesOpen]);
   return (
     <>
       <div className="parts-header">

@@ -22,6 +22,8 @@ export interface MoveMateRow {
   other: string;
   /** Why the solver couldn't apply it, if it couldn't. */
   problem?: string;
+  /** Left out for now: it doesn't hold the part. */
+  suppressed: boolean;
 }
 
 /** One number in the panel: shown live, typed to set. */
@@ -84,7 +86,7 @@ export function MoveDialog(p: Props) {
         <button
           type="button"
           className="text-btn asm-move-open"
-          title={`Open ${p.sourceName ?? "its part document"} to edit the part (as double-clicking its row does)`}
+          title={`Open ${p.sourceName ?? "its part document"} to edit the part, keeping any move made here (as double-clicking its row does)`}
           onClick={p.onOpenPart}
         >
           Open part ↗
@@ -155,12 +157,23 @@ function MateList({
   onHover: (id: string | null) => void;
   onEdit: (id: string) => void;
 }) {
-  // A row hovered as the panel closes (Done, Esc, another part) would otherwise
-  // leave its mate highlighted.
-  const hovering = useRef(false);
+  // The row under the pointer, if any. It must be let go when the panel closes
+  // (Done, Esc, another part) or when the row itself goes (its mate deleted):
+  // no mouseleave comes then, and the mate would stay highlighted.
+  const hovered = useRef<string | null>(null);
+  const hover = (id: string | null) => {
+    hovered.current = id;
+    onHover(id);
+  };
+  const ids = mates.map((m) => m.id).join(" ");
+  useEffect(() => {
+    if (hovered.current && !mates.some((m) => m.id === hovered.current)) hover(null);
+    // Only when the list's mates change; hover is a fresh closure every render.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [ids]);
   useEffect(
     () => () => {
-      if (hovering.current) onHover(null);
+      if (hovered.current) onHover(null);
     },
     // Only on unmount: onHover is a fresh closure every render.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -172,19 +185,12 @@ function MateList({
       {mates.map((m) => (
         <li
           key={m.id}
-          className={m.problem ? "bad" : undefined}
-          title={m.problem ? `⚠ ${m.problem}` : `${m.name}: click to edit`}
-          onMouseEnter={() => {
-            hovering.current = true;
-            onHover(m.id);
-          }}
-          onMouseLeave={() => {
-            hovering.current = false;
-            onHover(null);
-          }}
+          className={[m.problem && "bad", m.suppressed && "suppressed"].filter(Boolean).join(" ") || undefined}
+          title={m.problem ? `⚠ ${m.problem}` : `${m.name}${m.suppressed ? " (suppressed)" : ""}: click to edit`}
+          onMouseEnter={() => hover(m.id)}
+          onMouseLeave={() => hover(null)}
           onClick={() => {
-            hovering.current = false;
-            onHover(null);
+            hover(null);
             onEdit(m.id);
           }}
         >
@@ -194,6 +200,7 @@ function MateList({
           <span>
             {m.problem ? "⚠ " : ""}
             {m.name} · {m.other}
+            {m.suppressed ? " · suppressed" : ""}
           </span>
         </li>
       ))}
