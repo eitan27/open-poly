@@ -122,13 +122,10 @@ export function AssemblyPanel(p: Props) {
   const mateRows = useRef<HTMLDivElement>(null);
   // A part picked in the view: bring its row into sight, as a timeline row is
   // when its feature is picked. "nearest" leaves a row already in view alone.
-  // It also flashes, so the eye finds it; a row clicked here needs no flash.
-  // While the panel is hidden (a phone's closed drawer) the reveal waits until
-  // it opens: scrolling a list no one can see does nothing.
+  // While the panel is hidden (a phone's closed drawer) this waits until it
+  // opens: scrolling a list no one can see does nothing.
   const soleSelected = p.selectedIds.size === 1 ? [...p.selectedIds][0] : null;
-  const clickedHere = useRef<string | null>(null);
   const revealed = useRef<string | null>(null);
-  const [flashId, setFlashId] = useState<string | null>(null);
   useEffect(() => {
     if (!soleSelected) {
       revealed.current = null;
@@ -137,16 +134,7 @@ export function AssemblyPanel(p: Props) {
     if (!p.visible || revealed.current === soleSelected) return;
     revealed.current = soleSelected;
     scrollToRow(instanceRows.current, "data-instance-id", soleSelected);
-    const fromHere = clickedHere.current === soleSelected;
-    clickedHere.current = null;
-    if (fromHere) return;
-    setFlashId(soleSelected);
   }, [soleSelected, p.visible]);
-  useEffect(() => {
-    if (!flashId) return;
-    const t = setTimeout(() => setFlashId(null), 1600);
-    return () => clearTimeout(t);
-  }, [flashId]);
   // A mate hovered in the Move panel's list: unfold Mates and scroll to it.
   const hoveredMate = p.hoveredMateId;
   useEffect(() => {
@@ -199,15 +187,9 @@ export function AssemblyPanel(p: Props) {
                 key={inst.id}
                 data-instance-id={inst.id}
                 className={
-                  "solid-row asm-row" +
-                  (p.selectedIds.has(inst.id) ? " selected" : "") +
-                  (flashId === inst.id ? " flash" : "") +
-                  (inst.hidden ? " dim" : "")
+                  "solid-row asm-row" + (p.selectedIds.has(inst.id) ? " selected" : "") + (inst.hidden ? " dim" : "")
                 }
-                onClick={(e) => {
-                  clickedHere.current = inst.id;
-                  p.onSelect(inst.id, e.shiftKey || e.metaKey || e.ctrlKey);
-                }}
+                onClick={(e) => p.onSelect(inst.id, e.shiftKey || e.metaKey || e.ctrlKey)}
                 onDoubleClick={() => p.onOpenSource(inst.source.docId, inst.id)}
               >
                 {color !== undefined ? (

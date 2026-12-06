@@ -7708,7 +7708,7 @@ export default function App() {
           {backToAssembly && backToAssembly.partDocId === activeId && (
             <button
               type="button"
-              className="back-to-assembly"
+              className="text-btn back-to-assembly"
               title={`Back to the assembly “${backToAssembly.name}”`}
               onClick={() => void openDocument(backToAssembly.assemblyId).catch(() => setBackToAssembly(null))}
             >

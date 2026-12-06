@@ -83,7 +83,7 @@ export function MoveDialog(p: Props) {
         </div>
         <button
           type="button"
-          className="asm-move-open"
+          className="text-btn asm-move-open"
           title={`Open ${p.sourceName ?? "its part document"} to edit the part (as double-clicking its row does)`}
           onClick={p.onOpenPart}
         >

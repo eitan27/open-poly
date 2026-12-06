@@ -195,34 +195,12 @@
   border-bottom-left-radius: 0;
 }
 
-/* "← <assembly>": back to the assembly this part was opened from. An accent pill
-   so it reads as a way out, not as part of the document's name. */
+/* "← <assembly>": back to the assembly this part was opened from. A regular
+   button; only its width is its own, so a long name truncates. */
 .back-to-assembly {
   flex: 0 1 auto;
   max-width: 220px;
-  padding: 3px 10px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: 12px;
-  color: var(--accent-palest);
-  background: var(--accent-surface);
-  border: 1px solid var(--accent-border);
-  border-radius: 999px;
-  cursor: pointer;
-  animation: back-to-assembly-in 0.25s ease-out;
-}
-.back-to-assembly:hover {
-  border-color: var(--accent);
-}
-@keyframes back-to-assembly-in {
-  from {
-    opacity: 0;
-    transform: translateX(-6px);
-  }
-}
-@media (prefers-reduced-motion: reduce) {
-  .back-to-assembly {
-    animation: none;
-  }
 }

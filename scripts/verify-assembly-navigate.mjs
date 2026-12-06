@@ -6,7 +6,8 @@
 //    panel's Mates list to it and lights its row;
 //  - double-clicking an instance row opens its part with a "← <assembly>" chip
 //    in the top bar, which goes back with that instance selected again, and
-//    which goes away as soon as another document is opened.
+//    which goes away as soon as another document is opened; the panel's
+//    "Open part" button does the same as the double-click.
 // NB if the local open-poly MCP hub is running, this headless tab connects to
 // it and can take the bridge from your own tab; reload yours after.
 import { chromium } from "playwright";
@@ -175,9 +176,6 @@ await page.mouse.click(cb.x + sc.x, cb.y + sc.y);
 await page.waitForTimeout(600);
 check("picking the arm in the view selects its row", await armRow.evaluate((r) => r.classList.contains("selected")));
 check("…and scrolls it into sight", await inView(armRow));
-check("…and flashes it", await armRow.evaluate((r) => r.classList.contains("flash")));
-await page.waitForTimeout(1800);
-check("…only for a moment", !(await armRow.evaluate((r) => r.classList.contains("flash"))));
 
 // --- The Move panel lists its mates; hovering one finds it in the panel ---------
 const moveMates = page.locator(".asm-move .asm-move-mates li");
@@ -198,7 +196,6 @@ await page.waitForTimeout(500);
 check("hovering it lights the mate's row", await hingeRow.evaluate((r) => r.classList.contains("hovered")));
 check("the hinge's row was out of sight before", !wasInView);
 check("…and hovering scrolls it into sight", await inView(hingeRow));
-await page.screenshot({ path: "/tmp/asm-navigate-move.png" });
 await page.mouse.move(cb.x + 5, cb.y + 5);
 await page.waitForTimeout(200);
 check("leaving it unlights the row", !(await hingeRow.evaluate((r) => r.classList.contains("hovered"))));
@@ -210,14 +207,8 @@ await waitTitle(was);
 check("double-clicking the row opens the part", (await page.locator(".doc-title").inputValue()) === "NavArm");
 const chip = page.locator(".back-to-assembly");
 check("…with a chip back to the assembly", (await chip.count()) === 1 && /NavBuild/.test(await chip.textContent()));
-await page.screenshot({ path: "/tmp/asm-navigate-chip.png" });
 was = "NavArm";
 await chip.click();
-const flashedOnReturn = await page
-  .locator(`.asm-row.flash[data-instance-id="${arm.id}"]`)
-  .waitFor({ timeout: 8000 })
-  .then(() => true)
-  .catch(() => false);
 await waitTitle(was);
 await page.waitForTimeout(400);
 check("the chip goes back to the assembly", (await page.locator(".doc-title").inputValue()) === "NavBuild");
@@ -225,17 +216,6 @@ check("…with the arm selected again", await armRow.evaluate((r) => r.classList
 check("…its row in sight", await inView(armRow));
 check("…and the chip gone", (await chip.count()) === 0);
 
-check("a row reselected by the chip's return flashes", flashedOnReturn);
-// Clicking a row in the list itself: no flash (it's under the pointer).
-await page.locator(".asm-list > .asm-row").nth(2).click();
-await page.waitForTimeout(200);
-check(
-  "a row clicked in the list doesn't flash",
-  !(await page
-    .locator(".asm-list > .asm-row")
-    .nth(2)
-    .evaluate((r) => r.classList.contains("flash"))),
-);
 await armRow.click();
 await page.waitForTimeout(300);
 
