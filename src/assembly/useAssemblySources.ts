@@ -60,8 +60,13 @@ export function sourceParts(doc: Document, meshes: { id: string; mesh: ShapeMesh
   });
 }
 
-/** Read one document as a source, building it first if it never was. */
-export async function readSource(docId: string, build: BuildDocument | null): Promise<SourceState> {
+/** Read one document as a source, building it first if it never was.
+ *  `onBuilding` hears its name as that build starts (for the progress card). */
+export async function readSource(
+  docId: string,
+  build: BuildDocument | null,
+  onBuilding?: (name: string) => void,
+): Promise<SourceState> {
   const rec = await loadDoc(docId);
   if (!rec || rec.assembly) return { status: "missing" };
   let doc: Document;
@@ -74,6 +79,7 @@ export async function readSource(docId: string, build: BuildDocument | null): Pr
     return { status: "ready", name: rec.name, updatedAt: rec.updatedAt, parts: sourceParts(doc, rec.meshes) };
   if (!build) return { status: "building", name: rec.name };
   let meshes: { id: string; mesh: ShapeMeshPayload }[];
+  onBuilding?.(rec.name);
   try {
     meshes = await build(doc);
   } catch (e) {
@@ -153,7 +159,9 @@ export function useAssemblySources({
         if (!stale) continue;
         inFlight.current.add(id);
         if (!cur) update((m) => m.set(id, { status: "loading" }));
-        readSource(id, buildRef.current)
+        readSource(id, buildRef.current, (name) => {
+          if (gen === generation.current) update((m) => m.set(id, { status: "building", name }));
+        })
           .then((s) => {
             if (gen === generation.current) update((m) => m.set(id, s));
           })

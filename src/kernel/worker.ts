@@ -41,6 +41,7 @@ import type {
   MeshedEdges,
   MeshedFaces,
   RegenFeatureResult,
+  RegenStep,
   ProfileSegment,
   ResolvedEdgeRef,
   ResolvedFaceRef,
@@ -5774,6 +5775,7 @@ function buildBodies(
   features: ResolvedFeature[],
   used: Set<string> = new Set(),
   usedDressUps: Set<string> = new Set(),
+  onStep?: (step: RegenStep) => void,
 ): {
   bodies: Body[];
   previews: Body[];
@@ -5797,7 +5799,8 @@ function buildBodies(
   // Body keys already known to hold exactly one solid — see splitPartsPass.
   const singleSolid = new Set<string>();
 
-  for (const feature of features) {
+  for (const [index, feature] of features.entries()) {
+    onStep?.({ phase: "build", index, total: features.length, featureId: feature.id });
     const t0 = performance.now();
     const warn: Warn = (msg) => {
       warnings[feature.id] = warnings[feature.id] ? `${warnings[feature.id]}; ${msg}` : msg;
@@ -6943,17 +6946,20 @@ function regenerate(
   features: ResolvedFeature[],
   emit?: (result: RegenFeatureResult) => void,
   onMeshProgress?: (featureId: string, done: number, total: number) => void,
+  onStep?: (step: RegenStep) => void,
 ): { results: RegenFeatureResult[]; warnings: Record<string, string> } {
   const buildT0 = performance.now();
   const usedBuilders = new Set<string>();
   const usedDressUps = new Set<string>();
-  const { bodies, previews, failures, timings, warnings } = buildBodies(features, usedBuilders, usedDressUps);
+  const { bodies, previews, failures, timings, warnings } = buildBodies(features, usedBuilders, usedDressUps, onStep);
   const buildMs = performance.now() - buildT0;
   const meshTimings: { id: string; ms: number; hit: boolean }[] = [];
   const usedMeshes = new Set<string>();
   // Preview bodies tessellate on exactly the same path as real ones (they're
   // ordinary solids); they differ only in that no feature can reference them.
-  const meshes: RegenFeatureResult[] = [...bodies, ...previews].map((b) => {
+  const toMesh = [...bodies, ...previews];
+  const meshes: RegenFeatureResult[] = toMesh.map((b, index) => {
+    onStep?.({ phase: "mesh", index, total: toMesh.length, featureId: b.id });
     let result: RegenFeatureResult;
     const mt0 = performance.now();
     const meshHit = meshCache.has(b.key);
@@ -7186,6 +7192,7 @@ ctx.onmessage = async (event: MessageEvent<KernelRequest>) => {
           (result) => ctx.postMessage({ id: req.id, ok: true, op: "regenerate-progress", result }),
           (featureId, done, total) =>
             ctx.postMessage({ id: req.id, ok: true, op: "mesh-progress", featureId, done, total }),
+          (step) => ctx.postMessage({ id: req.id, ok: true, op: "regen-step", ...step }),
         );
         res = { id: req.id, ok: true, op: "regenerate", results, warnings };
         break;

@@ -9,6 +9,7 @@ import type {
   Kernel,
   RegenFeatureResult,
   RegenOutcome,
+  RegenStep,
   ResolvedFeature,
 } from "./types";
 import type { KernelRequest, KernelResponse } from "./protocol";
@@ -20,6 +21,7 @@ type Pending =
       reject: (reason: Error) => void;
       onProgress?: (result: RegenFeatureResult) => void;
       onMeshProgress?: (featureId: string, done: number, total: number) => void;
+      onStep?: (step: RegenStep) => void;
     }
   | { op: "export"; resolve: (value: Blob) => void; reject: (reason: Error) => void }
   | { op: "interfere"; resolve: (value: InterferenceResult[][]) => void; reject: (reason: Error) => void };
@@ -41,6 +43,11 @@ export class KernelClient implements Kernel {
       // and keep the request pending (don't resolve or delete it yet).
       if (res.ok && res.op === "regenerate-progress") {
         if (p.op === "regenerate") p.onProgress?.(res.result);
+        return;
+      }
+      if (res.ok && res.op === "regen-step") {
+        if (p.op === "regenerate")
+          p.onStep?.({ phase: res.phase, index: res.index, total: res.total, featureId: res.featureId });
         return;
       }
       if (res.ok && res.op === "mesh-progress") {
@@ -74,11 +81,12 @@ export class KernelClient implements Kernel {
     features: ResolvedFeature[],
     onProgress?: (result: RegenFeatureResult) => void,
     onMeshProgress?: (featureId: string, done: number, total: number) => void,
+    onStep?: (step: RegenStep) => void,
   ): Promise<RegenOutcome> {
     const id = this.nextId++;
     const req: KernelRequest = { id, op: "regenerate", features };
     return new Promise<RegenOutcome>((resolve, reject) => {
-      this.pending.set(id, { op: "regenerate", resolve, reject, onProgress, onMeshProgress });
+      this.pending.set(id, { op: "regenerate", resolve, reject, onProgress, onMeshProgress, onStep });
       this.worker.postMessage(req);
     });
   }

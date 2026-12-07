@@ -23,6 +23,17 @@ const browser = await chromium.launch(process.env.CHROMIUM_PATH ? { executablePa
 
 async function person(label, path = "") {
   const context = await browser.newContext({ viewport: { width: 1500, height: 900 } });
+  // Every text the build progress card showed, in order (it can come and go
+  // between polls, so it's watched from inside the page).
+  await context.addInitScript(() => {
+    window.__progressSeen = [];
+    new MutationObserver(() => {
+      const card = document.querySelector(".build-progress");
+      if (!card) return;
+      const text = card.innerText.replace(/\s+/g, " ").trim();
+      if (window.__progressSeen.at(-1) !== text) window.__progressSeen.push(text);
+    }).observe(document, { childList: true, subtree: true, characterData: true });
+  });
   const page = await context.newPage();
   page.on("pageerror", (e) => console.log(`[${label} pageerror] ${e.message}`));
   await page.goto(new globalThis.URL(path, URL).toString(), { waitUntil: "domcontentloaded" });
@@ -223,6 +234,13 @@ const third = await person("third", asmLink);
 await third.page.locator(".view-only-badge").waitFor({ timeout: 20000 });
 await ready(third.page);
 await shot(third.page, "viewer-assembly");
+const asmProgress = await third.page.evaluate(() => window.__progressSeen);
+console.log("  assembly progress:", JSON.stringify(asmProgress));
+check(
+  "the assembly's progress card, if it showed, named a part and is gone now",
+  asmProgress.every((t) => /Loading part|Placing parts|Opening/.test(t)) &&
+    (await third.page.locator(".build-progress").count()) === 0,
+);
 check("the assembly opens in the viewer", (await title(third.page)) === "Rig");
 const rows = await third.page.locator(".asm-row, [class*='asm-'] .row-name, .asm-instance").count();
 const warn = await third.page.getByText("⚠").count();
@@ -314,7 +332,19 @@ await owner.page.keyboard.press("Escape");
 
 const inspector = await person("inspector", bracketLink);
 await inspector.page.locator(".view-only-badge").waitFor({ timeout: 20000 });
+await inspector.page
+  .locator(".build-progress")
+  .waitFor({ timeout: 5000 })
+  .then(() => shot(inspector.page, "build-progress"))
+  .catch(() => {});
 await ready(inspector.page);
+const partProgressSeen = await inspector.page.evaluate(() => window.__progressSeen);
+console.log("  part progress:", JSON.stringify(partProgressSeen));
+check(
+  "a part's progress card, if it showed, named its steps and is gone now",
+  partProgressSeen.every((t) => /Building step \d+ of \d+|Preparing the view|Opening the model/.test(t)) &&
+    (await inspector.page.locator(".build-progress").count()) === 0,
+);
 const view = inspector.page.locator(".dialog-view-only");
 for (const [name, title] of [
   ["Lid plane", "Plane"],

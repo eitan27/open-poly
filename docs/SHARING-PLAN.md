@@ -136,6 +136,12 @@ their own documents. Nobody can edit anything through a link.
   - Sketches (whose editor is sketch mode) and transforms (the gizmo) still
     get the hint. **Next:** a read-only sketch view (constraints and
     dimensions shown, no tools), and transform values in a view panel.
+- [x] Build progress card while a link's model is first built: "Building
+      step 4 of 12 · Fillet 2", then "Preparing the view"; for an assembly
+      "Loading part 2 of 5 · Wheel", then "Placing parts". The kernel reports
+      each step (`regen-step`). Also for your own documents opened with no
+      saved model drawn; `SHOW_BUILD_PROGRESS_FOR_OWN_DOCUMENTS` in
+      `src/ui/buildProgress.ts` turns that off.
 - [ ] Opening a part from the viewed assembly (double-click an instance)
       works, but nothing in the viewer leads back except ↖ Back to assembly.
       Check it reads well.

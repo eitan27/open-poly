@@ -5,6 +5,7 @@ import type {
   InterferencePair,
   InterferenceResult,
   RegenFeatureResult,
+  RegenStep,
   ResolvedFeature,
 } from "./types";
 
@@ -25,6 +26,8 @@ export type KernelResponse =
   // Coarse progress while meshing a huge body face-by-face (a long import), so the
   // UI can show "processing N/M faces". `featureId` is the body being meshed.
   | { id: number; ok: true; op: "mesh-progress"; featureId: string; done: number; total: number }
+  // Each timeline step as it starts, then each body as it's meshed (RegenStep).
+  | ({ id: number; ok: true; op: "regen-step" } & RegenStep)
   | { id: number; ok: true; op: "export"; blob: Blob }
   | { id: number; ok: true; op: "interfere"; results: InterferenceResult[][] }
   | { id: number; ok: false; error: string };

@@ -218,6 +218,13 @@ import { nudgeViewOnly, useViewOnlyHint } from "./share/viewOnlyHint";
 import { ReadOnlyDialogsContext } from "./ui/dialogReadOnly";
 import { COPY_PARAM } from "./share/boot";
 import { ShareDialog } from "./share/ShareDialog";
+import { BuildProgress } from "./ui/BuildProgress";
+import {
+  SHOW_BUILD_PROGRESS_FOR_OWN_DOCUMENTS,
+  assemblyProgress,
+  partProgress,
+  type NamedStep,
+} from "./ui/buildProgress";
 import { makeThumbnail } from "./share/thumbnail";
 import type { AgentContext, AgentMesh, RegenSettle } from "./agent/commands";
 import { settleAssembly } from "./agent/assemblySummary";
@@ -2087,6 +2094,16 @@ export default function App() {
   // assembly's is its sources having loaded (the empty part model behind it
   // settles too, before anything is drawn, so it mustn't count).
   const [paintSeq, setPaintSeq] = useState(0);
+  const paintSeqRef = useRef(paintSeq);
+  paintSeqRef.current = paintSeq;
+  // The build progress card (ui/BuildProgress.tsx): set when a document opens
+  // whose model isn't drawn yet, until it paints (paintSeq passes `atSeq`).
+  // While it's set, the kernel's steps are kept in `regenStep` for the card;
+  // otherwise they're ignored, so editing never re-renders for them.
+  const [loadWatch, setLoadWatch] = useState<{ atSeq: number } | null>(null);
+  const loadWatchRef = useRef(loadWatch);
+  loadWatchRef.current = loadWatch;
+  const [regenStep, setRegenStep] = useState<NamedStep | null>(null);
   useEffect(() => {
     if (regenSettledSeq && !isAssembly) setPaintSeq((s) => s + 1);
     // isAssembly is read, not a trigger: switching kinds isn't a paint.
@@ -2135,7 +2152,10 @@ export default function App() {
     // rather than knowing about VARS_OPEN_THRESHOLD.
     // A dialog belongs to the document it was opened on: switching documents
     // (New, Open, Duplicate) closes it and its ghost.
-    onDocumentAdopted: (next) => {
+    onDocumentAdopted: (next, { drawn }) => {
+      const watch = !drawn && (READ_ONLY || SHOW_BUILD_PROGRESS_FOR_OWN_DOCUMENTS);
+      setLoadWatch(watch ? { atSeq: paintSeqRef.current } : null);
+      setRegenStep(null);
       setVariablesOpen(next.variables.length < VARS_OPEN_THRESHOLD);
       closeDialogsRef.current();
     },
@@ -2193,7 +2213,11 @@ export default function App() {
     const kernel = kernelRef.current;
     if (!ready || !kernel) return null;
     return async (d) => {
-      const { results } = await kernel.regenerate(resolveDocument(d).features);
+      const { results } = await kernel.regenerate(resolveDocument(d).features, undefined, undefined, (step) => {
+        if (loadWatchRef.current)
+          setRegenStep({ ...step, name: d.features.find((f) => f.id === step.featureId)?.name });
+      });
+      if (loadWatchRef.current) setRegenStep(null);
       return results.flatMap((r) => (r.ok ? [{ id: r.id, mesh: r.mesh }] : []));
     };
   }, [ready]);
@@ -2555,6 +2579,10 @@ export default function App() {
           },
           (_featureId, done, total) => {
             if (!cancelled) setMeshProgress(done < total ? { done, total } : null);
+          },
+          (step) => {
+            if (cancelled || !loadWatchRef.current) return;
+            setRegenStep({ ...step, name: docRef.current.features.find((f) => f.id === step.featureId)?.name });
           },
         )
         .then(({ results, warnings: regenWarnings }) => {
@@ -6817,6 +6845,30 @@ export default function App() {
     ...Object.entries(resolved.variableErrors).map(([k, msg]) => `Variable ${k}: ${msg}`),
     ...Object.entries(resolved.variableNameErrors).map(([k, msg]) => `Variable name ${k}: ${msg}`),
   ].join("\n");
+  // The build progress card: gone once the document paints, or if the kernel
+  // failed outright (nothing will paint).
+  useEffect(() => {
+    if (loadWatch && (paintSeq > loadWatch.atSeq || fatal)) {
+      setLoadWatch(null);
+      setRegenStep(null);
+    }
+  }, [loadWatch, paintSeq, fatal]);
+  const buildProgressView = !loadWatch
+    ? null
+    : isAssembly
+      ? assemblyProgress(
+          [...new Set((assembly?.instances ?? []).map((i) => i.source.docId))].map((id) => {
+            const s = asmSources.get(id);
+            return {
+              name: s && "name" in s ? s.name : undefined,
+              ready: !!s && s.status !== "loading" && s.status !== "building",
+            };
+          }),
+          regenStep,
+          meshProgress,
+        )
+      : partProgress(regenStep, meshProgress);
+
   // How far a long rebuild has got, when the worker reports it. Kept beside the
   // spinner: the glyph says "working", this says "and how far".
   const meshPercent =
@@ -8487,6 +8539,7 @@ export default function App() {
               )}
             </aside>
             <main className="viewport" ref={viewportElRef}>
+              {buildProgressView && <BuildProgress key={activeId ?? ""} view={buildProgressView} />}
               <Viewport
                 // An assembly's instances are whole-body picks: the selection is
                 // shown as the whole-body highlight, and the gizmo moves the one
