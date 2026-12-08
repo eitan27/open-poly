@@ -49,6 +49,7 @@ import {
 import { getSketchFont, loadSketchFont, textToContours } from "../document/text";
 import { hiddenDashColor } from "./ghostContrast";
 import { meshBounds } from "./meshBounds";
+import { onDialogRoom, roomForDialog } from "../ui/dialogRoom";
 import { sameSelection, type DatumId, type Selection, type SelectionFilter } from "../selection/types";
 import type {
   ExtrudeGizmo,
@@ -1877,6 +1878,85 @@ export function Viewport({
     const goToView = (name: ViewName) => goToDir(VIEWS[name].dir, VIEWS[name].up);
     // Navigate to a ViewCube face (named view) or corner (an iso 3/4 direction).
     const goToCube = (hit: CubeHit) => ("view" in hit ? goToView(hit.view) : goToDir(hit.dir, hit.up));
+
+    // --- Making room for a dialog (phones; see ui/dialogRoom.ts) ---
+    /** A dialog that asked for room while the camera was mid-tween (entering a
+     *  sketch, a view change): served once the tween lands. */
+    let pendingRoom: HTMLElement | null = null;
+    const makeRoom = (dialog: HTMLElement) => {
+      if (!dialog.isConnected) return;
+      if (state.tween) {
+        pendingRoom = dialog;
+        return;
+      }
+      const rect = renderer.domElement.getBoundingClientRect();
+      if (!rect.width || !rect.height) return;
+      const d = dialog.getBoundingClientRect();
+      const dlg = {
+        left: d.left - rect.left,
+        top: d.top - rect.top,
+        right: d.right - rect.left,
+        bottom: d.bottom - rect.top,
+      };
+      // The model's on-screen bounds: bodies and drawn sketches, from a sample
+      // of their vertices (capped, so a dense mesh costs no more than a light
+      // one), clipped to the canvas — what's off screen now stays off screen.
+      camera.updateMatrixWorld();
+      const v = new THREE.Vector3();
+      let [x0, y0, x1, y1] = [Infinity, Infinity, -Infinity, -Infinity];
+      const take = (obj: THREE.Object3D) => {
+        const pos = (obj as THREE.Mesh).geometry?.getAttribute("position");
+        if (!pos || !obj.visible) return;
+        obj.updateWorldMatrix(true, false);
+        const step = Math.max(1, Math.floor(pos.count / 3000));
+        for (let i = 0; i < pos.count; i += step) {
+          v.fromBufferAttribute(pos, i).applyMatrix4(obj.matrixWorld).project(camera);
+          if (v.z > 1 || v.z < -1) continue; // behind the camera / past the far plane
+          const px = ((v.x + 1) / 2) * rect.width;
+          const py = ((1 - v.y) / 2) * rect.height;
+          x0 = Math.min(x0, px);
+          y0 = Math.min(y0, py);
+          x1 = Math.max(x1, px);
+          y1 = Math.max(y1, py);
+        }
+      };
+      for (const c of group.children)
+        if (c instanceof THREE.Mesh && c.userData.featureId && !c.userData.isRegion) take(c);
+      for (const c of sketchGroup.children) if (c instanceof THREE.LineSegments && c.userData.sketchId) take(c);
+      if (x0 > x1) return;
+      const content = {
+        left: Math.max(0, x0),
+        top: Math.max(0, y0),
+        right: Math.min(rect.width, x1),
+        bottom: Math.min(rect.height, y1),
+      };
+      const move = roomForDialog({ width: rect.width, height: rect.height }, dlg, content);
+      if (!move || (move.scale === 1 && Math.abs(move.dx) < 1 && Math.abs(move.dy) < 1)) return;
+
+      // Zoom out about the view centre, then pan: shifting what's on screen by
+      // (dx, dy) px moves the camera the other way.
+      const toCam = camera.position.clone().sub(controls.target);
+      const dir = toCam.clone().normalize();
+      let dist = toCam.length() || VIEW_DISTANCE;
+      let unitsPerPx: number;
+      if ((camera as THREE.OrthographicCamera).isOrthographicCamera) {
+        const oc = camera as THREE.OrthographicCamera;
+        oc.zoom *= move.scale;
+        oc.updateProjectionMatrix();
+        unitsPerPx = (oc.top - oc.bottom) / oc.zoom / rect.height;
+      } else {
+        dist /= move.scale;
+        unitsPerPx = (2 * dist * Math.tan(THREE.MathUtils.degToRad(CAMERA_FOV) / 2)) / rect.height;
+      }
+      const camRight = new THREE.Vector3().crossVectors(camera.up, dir).normalize();
+      const camUp = new THREE.Vector3().crossVectors(dir, camRight).normalize();
+      const target = controls.target
+        .clone()
+        .addScaledVector(camRight, -move.dx * unitsPerPx)
+        .addScaledVector(camUp, move.dy * unitsPerPx);
+      startTween(target.clone().addScaledVector(dir, dist), camera.up.clone(), target);
+    };
+    const offDialogRoom = onDialogRoom(makeRoom);
     // --- Body-edge lookup (shared by the Project/Convert tool's id- and
     // name-based edge queries). Edge groups carry a build-local `edgeId` and a
     // persistent `name`; the LineSegments buffer is consecutive world-space pairs
@@ -3849,7 +3929,14 @@ export function Viewport({
         const e = 1 - Math.pow(1 - t, 3);
         camera.position.lerpVectors(tw.from, tw.to, e);
         camera.up.copy(tw.up);
-        if (t >= 1) state.tween = null;
+        if (t >= 1) {
+          state.tween = null;
+          if (pendingRoom) {
+            const el = pendingRoom;
+            pendingRoom = null;
+            makeRoom(el);
+          }
+        }
       }
       controls.update();
       syncClipPlanes();
@@ -3864,6 +3951,7 @@ export function Viewport({
 
     return () => {
       cancelAnimationFrame(frame);
+      offDialogRoom();
       observer.disconnect();
       renderer.domElement.removeEventListener("pointerdown", onGizmoDown, true);
       renderer.domElement.removeEventListener("pointerleave", onGizmoLeave);

@@ -12,6 +12,7 @@ import {
 } from "react";
 import { SearchIcon } from "./icons";
 import { MoreFlyout } from "./MoreFlyout";
+import { PHONE_QUERY } from "./phone";
 import { fitLabels, splitFace, toRows, type ToolbarChoice, type ToolbarItem, type ToolbarRow } from "./toolbarOverflow";
 import { shortcutHint } from "../settings/shortcuts";
 import { useLatest } from "../hooks/useLatest";
@@ -31,10 +32,6 @@ interface Props {
    *  straight into More. */
   dropLabels?: boolean;
 }
-
-/** A phone: narrow, and driven by a finger. Matches the stylesheet's 820px
- *  breakpoint, where the side panel becomes a drawer. */
-const TOUCH_QUERY = "(max-width: 820px) and (pointer: coarse)";
 
 function useMediaQuery(query: string): boolean {
   const get = () => {
@@ -105,7 +102,7 @@ export function OverflowToolbar({ className, items, showShortcuts, openRequest, 
 
   // On a phone the grouped bar scrolls instead of fitting: every button stays
   // on it, icon-only.
-  const touch = useMediaQuery(TOUCH_QUERY);
+  const touch = useMediaQuery(PHONE_QUERY);
   const scrolling = dropLabels && touch;
 
   const [fit, setFit] = useState({ visible: items.length, compactFrom: items.length });
