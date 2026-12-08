@@ -264,6 +264,8 @@ check(
     .evaluate((el) => el.classList.contains("dim")),
 );
 check("…without the hint", (await third.page.locator(".view-only-hint").count()) === 0);
+// Done with it: with no GPU every open page draws its 3D view on the CPU.
+await third.context.close();
 
 // --- owner: update, then stop the part's link ---------------------------------
 await owner.page.locator(".docs-btn").click();
@@ -274,6 +276,12 @@ await owner.page
   .click();
 await owner.page.waitForFunction(() => document.querySelector(".doc-title")?.value === "Plate");
 await apply(owner.page, { op: "addPrimitive", kind: "sphere" });
+// …and a change the visitor's copy will also make, differently.
+const cyl = (await owner.page.evaluate(() => window.__openpoly.read({ read: "document" }))).features.find(
+  (f) => f.kind === "cylinder",
+);
+const cylParam = Object.keys(cyl.params)[0];
+await apply(owner.page, { op: "setParam", featureId: cyl.id, name: cylParam, value: "33" });
 await owner.page.waitForTimeout(1200);
 await owner.page.locator(".share-btn").click();
 await owner.page.getByText("You've changed it since").waitFor({ timeout: 10000 });
@@ -304,6 +312,80 @@ await ready(fresh.page);
 check("a first-time visitor's copy opens", (await title(fresh.page)) === "Plate");
 check("…without the What's new banner", (await fresh.page.locator(".whats-new-banner").count()) === 0);
 
+// --- the visitor's copy takes in the owner's update ---------------------------
+const readDoc = (page) => page.evaluate(() => window.__openpoly.read({ read: "document" }));
+const cylValue = async (page) => (await readDoc(page)).features.find((f) => f.id === cyl.id).params[cylParam];
+// The visitor's own edits to their copy: a box, and the cylinder changed
+// the other way.
+await apply(visitor.page, { op: "addPrimitive", kind: "box", name: "My box" });
+await apply(visitor.page, { op: "setParam", featureId: cyl.id, name: cylParam, value: "44" });
+await visitor.page.waitForTimeout(1500); // autosave
+await visitor.page.reload({ waitUntil: "domcontentloaded" });
+await ready(visitor.page);
+const banner = visitor.page.locator(".share-update-banner");
+await banner.filter({ hasText: "shared a new version" }).waitFor({ timeout: 15000 });
+check("the copy offers the owner's new version", true);
+await banner.getByRole("button", { name: "Review update" }).click();
+const review = visitor.page.locator(".share-update-dialog");
+await review.getByText("Changed by both").waitFor({ timeout: 15000 });
+const reviewText = await review.innerText();
+check("…the review lists the owner's changes", /The owner[\s\S]*Added Sphere/i.test(reviewText), reviewText);
+check("…and the visitor's", /You[\s\S]*Added My box/i.test(reviewText));
+const conflictRow = review.locator(".update-conflict").filter({ hasText: "Cylinder" });
+check("…and asks about the cylinder both changed", (await conflictRow.count()) === 1);
+await shot(visitor.page, "update-review");
+await conflictRow.getByRole("radio", { name: "Owner's" }).click();
+await review.getByRole("button", { name: "Update my copy" }).click();
+await banner.filter({ hasText: "is updated to" }).waitFor({ timeout: 15000 });
+await visitor.page.waitForTimeout(800);
+const merged = await readDoc(visitor.page);
+check(
+  "the update merges both sides' steps",
+  merged.features.length === ownerFeatures + 2 && merged.features.some((f) => f.name === "My box"),
+  merged.features.map((f) => f.name).join(", "),
+);
+check("…with the owner's cylinder, as chosen", (await cylValue(visitor.page)) === "33");
+await banner.getByRole("button", { name: "Undo" }).click();
+for (let i = 0; i < 60 && (await featureCount(visitor.page)) !== ownerFeatures + 1; i++) {
+  await visitor.page.waitForTimeout(1000);
+}
+check(
+  "Undo puts the copy back",
+  (await featureCount(visitor.page)) === ownerFeatures + 1 && (await cylValue(visitor.page)) === "44",
+);
+await visitor.page.reload({ waitUntil: "domcontentloaded" });
+await ready(visitor.page);
+await banner.filter({ hasText: "shared a new version" }).waitFor({ timeout: 15000 });
+await banner.getByRole("button", { name: "Review update" }).click();
+await review.getByText("Changed by both").waitFor({ timeout: 15000 });
+await review.getByRole("button", { name: "Update my copy" }).click(); // keeping theirs: ours
+await banner.filter({ hasText: "is updated to" }).waitFor({ timeout: 15000 });
+await visitor.page.waitForTimeout(800);
+check(
+  "updating again, keeping the visitor's cylinder",
+  (await featureCount(visitor.page)) === ownerFeatures + 2 && (await cylValue(visitor.page)) === "44",
+);
+await visitor.page.reload({ waitUntil: "domcontentloaded" });
+await ready(visitor.page);
+await visitor.page.waitForTimeout(2000);
+check("…after which nothing more is offered", (await banner.count()) === 0);
+
+// Copying the link again: there's a copy already.
+await visitor.page.goto(new globalThis.URL(`/?copyShare=${link.split("/view/")[1]}`, URL).toString());
+await visitor.page.getByRole("heading", { name: "You already have a copy" }).waitFor({ timeout: 15000 });
+check("copying again says there's a copy already", true);
+await visitor.page.getByRole("button", { name: "Open my copy" }).click();
+await ready(visitor.page);
+check("…and Open my copy opens it", (await title(visitor.page)) === "Plate");
+await fresh.page.goto(new globalThis.URL(`/?copyShare=${link.split("/view/")[1]}`, URL).toString());
+await fresh.page.getByRole("button", { name: "Make another copy" }).click();
+await ready(fresh.page);
+check("Make another copy numbers its name", (await title(fresh.page)) === "Plate 2", await title(fresh.page));
+check(
+  "…and says why",
+  (await fresh.page.locator(".share-update-banner").innerText()).includes("already had a document named “Plate”"),
+);
+
 await owner.page.getByRole("button", { name: "Stop sharing" }).click();
 await owner.page.getByRole("button", { name: "Create link" }).waitFor({ timeout: 10000 });
 check("Stop sharing returns the dialog to Create link", true);
@@ -314,7 +396,7 @@ check("a stopped link says it no longer works", true);
 
 // The visitors are done. Close their pages: with no GPU here every open page
 // draws its 3D view on the CPU each frame, and five at once starve the next.
-for (const p of [visitor, third, fresh, late]) await p.context.close();
+for (const p of [visitor, fresh, late]) await p.context.close();
 
 // --- feature dialogs open as views of the feature ------------------------------
 await owner.page.keyboard.press("Escape"); // the Share dialog, left open by Stop sharing

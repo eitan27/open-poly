@@ -151,6 +151,24 @@ their own documents. Nobody can edit anything through a link.
       Remove from this device doesn't stop it. If the link can't be stopped
       (offline), the delete doesn't happen. A link whose document was deleted
       without Drive connected shows as "Document deleted" in the list.
+- [x] Updates reach copies. Copy to my workspace remembers, per document,
+      the link and the version copied (`src/share/origins.ts`, a database of
+      its own, device-local). Opening a copy checks the link (at most every
+      5 minutes); a newer version shows "The owner of … shared a new version
+      — Review update / Not now". The review (`ShareUpdateDialog`) lists what
+      the owner changed and what you changed, and asks per thing changed by
+      both (Yours / Owner's, default Yours). Update my copy merges in place
+      (`src/share/merge.ts`: three-way, by id; a sketch is one unit; solved
+      placements aren't asked about), with Undo right after while nothing was
+      edited since. Get it as a separate copy imports it as "Name (Dec 8, …)"
+      and stops offering that version. Not now asks again next visit.
+- [x] Name clashes: copied documents whose names are taken get a number
+      ("Plate 2") and a note says so; a part the owner added, or their rename,
+      is numbered the same way; new timeline steps, instances, mates and
+      relations named like the copy's are numbered ("Fillet 4",
+      "Bracket <3>"); two variables added under one name are a choice, since
+      formulas name them. Copying a link you already have a copy of asks:
+      Open my copy, or Make another copy.
 - [ ] Opening a part from the viewed assembly (double-click an instance)
       works, but nothing in the viewer leads back except ↖ Back to assembly.
       Check it reads well.

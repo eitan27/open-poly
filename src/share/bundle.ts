@@ -129,7 +129,7 @@ export function parseBundle(text: string): ParsedBundle {
 export function remapBundle(
   parsed: ParsedBundle,
   newId: () => string,
-): { root: string; docs: { id: string; doc: BundleDoc }[] } {
+): { root: string; docs: { id: string; sourceId: string; doc: BundleDoc }[] } {
   const ids = new Map([...parsed.docs.keys()].map((id) => [id, newId()]));
   const docs = [...parsed.docs].map(([oldId, d]) => {
     const assembly = d.assembly && {
@@ -139,7 +139,7 @@ export function remapBundle(
         return to ? { ...inst, source: { ...inst.source, docId: to } } : inst;
       }),
     };
-    return { id: ids.get(oldId)!, doc: assembly ? { ...d, assembly } : d };
+    return { id: ids.get(oldId)!, sourceId: oldId, doc: assembly ? { ...d, assembly } : d };
   });
   // Parts first, so by the time the assembly lists its sources they exist.
   docs.sort((a, b) => Number(!!a.doc.assembly) - Number(!!b.doc.assembly));

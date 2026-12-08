@@ -60,7 +60,11 @@ export function useAssemblyWorkspace({
   const onPaintedRef = useRef(onPainted);
   onPaintedRef.current = onPainted;
   const asmDocIds = useMemo(() => (assembly ? referencedDocIds(assembly) : []), [assembly]);
-  const { sources: asmSources, settled: asmSourcesSettled } = useAssemblySources({
+  const {
+    sources: asmSources,
+    settled: asmSourcesSettled,
+    refresh: refreshSources,
+  } = useAssemblySources({
     assemblyId: isAssembly ? activeId : null,
     docIds: asmDocIds,
     build: buildDocument,
@@ -463,6 +467,8 @@ export function useAssemblyWorkspace({
     asmSelectedSet,
     asmSources,
     asmSourcesSettled,
+    /** Re-read the part documents (one was changed outside the editor). */
+    refreshSources,
     asmTransformEdit,
     asmVariables,
     asmVariablesOpen,

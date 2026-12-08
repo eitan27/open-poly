@@ -216,7 +216,10 @@ import { useAgentBridge } from "./agent/useAgentBridge";
 import { READ_ONLY, VIEW_SHARE_ID } from "./share/viewMode";
 import { nudgeViewOnly, useViewOnlyHint } from "./share/viewOnlyHint";
 import { ReadOnlyDialogsContext } from "./ui/dialogReadOnly";
-import { COPY_PARAM } from "./share/boot";
+import { COPY_PARAM, copyBundleIntoWorkspace, takeCopyResult, type CopyResult } from "./share/boot";
+import { useShareUpdate } from "./share/useShareUpdate";
+import { ShareUpdateDialog } from "./share/ShareUpdateDialog";
+import { versionDate } from "./share/update";
 import { ShareDialog } from "./share/ShareDialog";
 import { BuildProgress } from "./ui/BuildProgress";
 import {
@@ -866,6 +869,16 @@ const VIEW_ONLY_SHORTCUTS = {
   allowed: new Set<ShortcutId>(["app.toggleHints", "view.home"]),
   onBlocked: nudgeViewOnly,
 };
+
+/** What to say after Copy to my workspace when names were taken. */
+function copyNoteOf(r: CopyResult | null): string | null {
+  if (!r?.renamed.length) return null;
+  if (r.renamed.length === 1) {
+    const [{ from, to }] = r.renamed;
+    return `You already had a document named “${from}”, so the copy is named “${to}”.`;
+  }
+  return `Some names were taken, so the copies are named ${r.renamed.map((x) => `“${x.to}”`).join(", ")}.`;
+}
 
 export default function App() {
   const kernelRef = useRef<KernelClient | null>(null);
@@ -2184,6 +2197,20 @@ export default function App() {
   // The account's share links (share/useShares.ts), while sharing is on and
   // Drive is connected: for the Shared links dialog, the Documents dialog's
   // marks, and stopping a deleted document's link.
+  // A copy of a share link: a newer version of the link is offered, to merge
+  // in (share/useShareUpdate.ts).
+  const shareUpdate = useShareUpdate(activeId, !READ_ONLY);
+  const [shareUpdateOpen, setShareUpdateOpen] = useState(false);
+  /** A one-line note about a copy: names it had to number, an undo that
+   *  couldn't put everything back. */
+  const [copyNote, setCopyNote] = useState<string | null>(() => copyNoteOf(takeCopyResult()));
+  /** After an update or its undo: show the open document's new content, and
+   *  an open assembly's new parts. */
+  const showWritten = (written: { id: string }[]) => {
+    const mine = written.find((r) => r.id === docIdRef.current);
+    if (mine) adoptExternalRecord(mine as Parameters<typeof adoptExternalRecord>[0]);
+    if (isAssembly) refreshSources();
+  };
   const shares = useShares(drive.config?.sharing ? drive.api : null);
   // Re-read when the Documents dialog opens, so its marks are current.
   useEffect(() => {
@@ -2257,6 +2284,7 @@ export default function App() {
     asmSelectedSet,
     asmSources,
     asmSourcesSettled,
+    refreshSources,
     asmTransformEdit,
     asmVariables,
     asmVariablesOpen,
@@ -8178,6 +8206,51 @@ export default function App() {
               </button>
             </div>
           )}
+          {shareUpdate.pending && !shareUpdateOpen && (
+            <div className="update-banner share-update-banner" role="status">
+              <span>
+                The owner of “{shareUpdate.pending.name}” shared a new version (
+                {versionDate(shareUpdate.pending.parsed.sharedAt)}).
+              </span>
+              <button className="banner-link" onClick={() => setShareUpdateOpen(true)}>
+                Review update
+              </button>
+              <button className="banner-link" onClick={shareUpdate.notNow}>
+                Not now
+              </button>
+            </div>
+          )}
+          {shareUpdate.applied && (
+            <div className="update-banner share-update-banner" role="status">
+              <span>
+                “{shareUpdate.applied.name}” is updated to the owner's {versionDate(shareUpdate.applied.sharedAt)}{" "}
+                version.
+              </span>
+              <button
+                className="banner-link"
+                onClick={async () => {
+                  await flushSave();
+                  const r = await shareUpdate.undo();
+                  if (!r) return;
+                  showWritten(r.written);
+                  if (!r.complete) setCopyNote("Documents edited since the update were left as they are.");
+                }}
+              >
+                Undo
+              </button>
+              <button className="banner-link" onClick={shareUpdate.dismissApplied}>
+                Dismiss
+              </button>
+            </div>
+          )}
+          {copyNote && (
+            <div className="update-banner share-update-banner" role="status">
+              <span>{copyNote}</span>
+              <button className="banner-link" onClick={() => setCopyNote(null)}>
+                Dismiss
+              </button>
+            </div>
+          )}
           {docRecoveryBanner && (
             <div className="recovery-banner">
               <span>
@@ -8281,6 +8354,28 @@ export default function App() {
                 setShareDialogOpen(false);
                 setSharedLinksOpen(true);
               }}
+            />
+          )}
+          {shareUpdateOpen && shareUpdate.pending && (
+            <ShareUpdateDialog
+              pending={shareUpdate.pending}
+              flushSave={flushSave}
+              onApplied={(written) => {
+                const p = shareUpdate.pending!;
+                setShareUpdateOpen(false);
+                shareUpdate.markApplied(p);
+                showWritten(written);
+              }}
+              onSeparateCopy={async () => {
+                const p = shareUpdate.pending!;
+                const name = `${p.parsed.docs.get(p.parsed.root)!.name} (${versionDate(p.parsed.sharedAt)})`;
+                const result = await copyBundleIntoWorkspace(p.parsed, p.group[0].shareId, { rootName: name });
+                await shareUpdate.skip(p);
+                setShareUpdateOpen(false);
+                setCopyNote(copyNoteOf(result));
+                await openDocument(result.root);
+              }}
+              onClose={() => setShareUpdateOpen(false)}
             />
           )}
           {sharedLinksOpen && drive.api && (

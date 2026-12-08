@@ -2,28 +2,36 @@
 // "loading" while the bundle is fetched and stored (boot.ts), then the app —
 // or, if the link is dead, a page that says so.
 import { useEffect, useState, type ReactNode } from "react";
-import { COPY_PARAM, copyShareIntoWorkspace, loadShareIntoViewer } from "./boot";
+import { COPY_PARAM, copyShareIntoWorkspace, loadShareIntoViewer, type CopyOutcome } from "./boot";
+import { setActiveDocId } from "../storage/db";
 import { ShareGoneError } from "./shareClient";
 import "./share.css";
 
-type State = { kind: "loading" } | { kind: "ready" } | { kind: "error"; message: string; gone: boolean };
+type State =
+  | { kind: "loading" }
+  | { kind: "ready" }
+  | { kind: "existing"; docId: string; name: string }
+  | { kind: "error"; message: string; gone: boolean };
 
 // Once per page, not per mount: StrictMode mounts twice in development, and
 // a copy run twice would import everything twice.
-let started: Promise<void> | null = null;
+let started: Promise<CopyOutcome> | null = null;
 
 export function ShareBoot({ mode, id, children }: { mode: "view" | "copy"; id: string; children: ReactNode }) {
   const [state, setState] = useState<State>({ kind: "loading" });
-  useEffect(() => {
-    started ??= mode === "view" ? loadShareIntoViewer(id).then(() => undefined) : copyShareIntoWorkspace(id);
+  const run = (again: boolean) => {
+    started ??=
+      mode === "view"
+        ? loadShareIntoViewer(id).then(() => ({ kind: "copied" as const }))
+        : copyShareIntoWorkspace(id, { again });
     started.then(
-      () => {
-        if (mode === "copy") {
-          const url = new URL(location.href);
-          url.searchParams.delete(COPY_PARAM);
-          history.replaceState(history.state, "", url.toString());
+      (outcome) => {
+        if (outcome.kind === "existing") {
+          started = null; // a choice to make: either answer runs again
+          setState({ kind: "existing", docId: outcome.docId, name: outcome.name });
+          return;
         }
-        setState({ kind: "ready" });
+        ready();
       },
       (e: unknown) =>
         setState({
@@ -32,9 +40,58 @@ export function ShareBoot({ mode, id, children }: { mode: "view" | "copy"; id: s
           gone: e instanceof ShareGoneError,
         }),
     );
+  };
+  const ready = () => {
+    if (mode === "copy") {
+      const url = new URL(location.href);
+      url.searchParams.delete(COPY_PARAM);
+      history.replaceState(history.state, "", url.toString());
+    }
+    setState({ kind: "ready" });
+  };
+  useEffect(() => {
+    run(false);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [mode, id]);
 
   if (state.kind === "ready") return <>{children}</>;
+  if (state.kind === "existing") {
+    return (
+      <div className="share-boot">
+        <div className="share-boot-card">
+          <div className="share-boot-logo">Open Poly</div>
+          <h1>You already have a copy</h1>
+          <p>
+            “{state.name}” in your documents is a copy of this link. Open it to keep working on it: if the owner has
+            shared a newer version, you can bring their changes into it there.
+          </p>
+          <div className="share-boot-actions">
+            <button
+              className="share-boot-link"
+              onClick={() => {
+                setActiveDocId(state.docId);
+                ready();
+              }}
+            >
+              Open my copy
+            </button>
+            <button
+              className="share-boot-link"
+              onClick={() => {
+                setState({ kind: "loading" });
+                run(true);
+              }}
+            >
+              Make another copy
+            </button>
+            <a className="share-boot-link" href={`/view/${encodeURIComponent(id)}`}>
+              Back to the shared document
+            </a>
+          </div>
+        </div>
+      </div>
+    );
+  }
   return (
     <div className="share-boot">
       <div className="share-boot-card">

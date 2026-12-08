@@ -153,3 +153,69 @@ a.text-btn {
   align-self: center;
   margin-right: auto;
 }
+
+/* Reviewing an update of a copy (ShareUpdateDialog). */
+.share-update-dialog {
+  width: min(600px, calc(100vw - 32px));
+}
+.update-docs {
+  max-height: min(56vh, 520px);
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.update-doc h3 {
+  margin: 0 0 4px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-3);
+}
+.update-tag {
+  font-weight: 400;
+  color: var(--text-6);
+}
+.update-who {
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--text-6);
+  margin: 8px 0 2px;
+}
+.update-changes {
+  margin: 0;
+  padding-left: 18px;
+  font-size: 12px;
+  color: var(--text-4);
+}
+.update-conflicts {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.update-conflict {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 4px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+.update-conflict:last-child {
+  border-bottom: 0;
+}
+.update-conflict-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+.update-choice {
+  display: flex;
+  gap: 4px;
+  flex: none;
+}
+.update-choice .text-btn.active {
+  border-color: var(--accent);
+  color: var(--text-2);
+}
