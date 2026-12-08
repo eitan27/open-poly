@@ -221,6 +221,11 @@ button:disabled .kbd-hint {
 /* Kernel at work. A ring with one quarter missing, so the rotation is legible
    at 11px; `currentColor` picks up whichever state colour .status is wearing. */
 .status-spinner {
+  /* A <span>: without this, inside running text (a <p>), width and height
+     are ignored and only the border draws: a spinning vertical bar. */
+  display: inline-block;
+  vertical-align: -1px;
+  flex: none;
   width: 11px;
   height: 11px;
   border: 2px solid currentColor;
