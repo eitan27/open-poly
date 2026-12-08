@@ -4,6 +4,7 @@
 // Pure: the dialog re-plans on every choice; useShareUpdate.ts writes it.
 import type { StoredDoc } from "../storage/db";
 import { dedupeName } from "../storage/docNames";
+import { migrateDocument } from "../document/document";
 import type { ParsedBundle } from "./bundle";
 import {
   changesBetween,
@@ -93,7 +94,9 @@ export function planUpdate(p: {
         return to ? { ...inst, source: { ...inst.source, docId: to } } : inst;
       }),
     };
-    const theirs: Version = { name: d.name, doc: d.doc, ...(assembly ? { assembly } : {}) };
+    // Brought up to this build's document format, as the copy's own were
+    // (and deterministically: share/merge compares the two).
+    const theirs: Version = { name: d.name, doc: migrateDocument(d.doc), ...(assembly ? { assembly } : {}) };
     const origin = bySource.get(sourceId);
     const rec = current.get(localId);
     if (!origin || !rec || origin.docId !== localId) {

@@ -59,6 +59,29 @@ async function freshId(kv: KVLike): Promise<string> {
   }
 }
 
+/** Drive's 403 reasons that mean "too much, try later", not "no access":
+ *  a popular public file's download quota, and the API's rate limits. */
+const BUSY_REASONS = new Set([
+  "downloadQuotaExceeded",
+  "rateLimitExceeded",
+  "userRateLimitExceeded",
+  "dailyLimitExceeded",
+  "quotaExceeded",
+  "sharingRateLimitExceeded",
+]);
+
+/** Whether a Drive 403 is a quota or rate limit (read from a clone, so the
+ *  caller can still read the body). */
+export async function isDriveBusy(res: Response): Promise<boolean> {
+  if (res.status !== 403) return false;
+  try {
+    const body = (await res.clone().json()) as { error?: { errors?: { reason?: string }[] } };
+    return (body.error?.errors ?? []).some((e) => !!e.reason && BUSY_REASONS.has(e.reason));
+  } catch {
+    return false;
+  }
+}
+
 export async function createShare(p: {
   kv: KVLike;
   sub: string;
@@ -73,6 +96,7 @@ export async function createShare(p: {
   // Under drive.file this answers only for files Open Poly created for this
   // user, and the tag says it's a bundle rather than a synced document.
   const meta = await drive(`/drive/v3/files/${fileId}?fields=id,appProperties,trashed`);
+  if (await isDriveBusy(meta)) return fail(503, "busy");
   if (meta.status === 404 || meta.status === 403) return fail(404, "not_found");
   if (!meta.ok) return fail(502, "upstream");
   const file = (await meta.json()) as { appProperties?: Record<string, string>; trashed?: boolean };
@@ -90,6 +114,7 @@ export async function createShare(p: {
     headers: { "content-type": "application/json" },
     body: JSON.stringify({ type: "anyone", role: "reader", allowFileDiscovery: false }),
   });
+  if (await isDriveBusy(perm)) return fail(503, "busy");
   if (!perm.ok) return fail(perm.status === 403 ? 403 : 502, "permission_failed");
 
   if (!prev || prev.sub !== sub) {

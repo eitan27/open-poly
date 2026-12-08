@@ -4,17 +4,14 @@
 // "Updated — Reload" rather than swapping the model under the visitor.
 import { useEffect, useState } from "react";
 import { viewerSharedAt } from "./boot";
+import { fetchSharedVersion } from "./shareClient";
 
 const CHECK_EVERY_MS = 5 * 60_000;
 
 /** The link's `sharedAt`, or null if it can't be read (offline, stopped). */
 async function linkVersion(id: string): Promise<number | null> {
   try {
-    // Revalidated, not taken from this browser's cache of the link.
-    const res = await fetch(`/api/view/${encodeURIComponent(id)}`, { cache: "no-cache" });
-    if (!res.ok) return null;
-    const at = ((await res.json()) as { sharedAt?: unknown }).sharedAt;
-    return typeof at === "number" ? at : null;
+    return await fetchSharedVersion(id);
   } catch {
     return null;
   }

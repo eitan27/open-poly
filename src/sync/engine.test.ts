@@ -268,6 +268,7 @@ describe("steady state", () => {
       givenName: "Bracket",
       base: { name: "Bracket", doc: withVar(String(sharedAt)) },
       undo: {
+        changed: true,
         base: { name: "Bracket", doc: createDocument() },
         sharedAt: 0,
         givenName: "Bracket",

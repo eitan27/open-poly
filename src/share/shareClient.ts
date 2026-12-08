@@ -5,6 +5,7 @@ import type { DriveApi, RemoteShare } from "../sync/driveApi";
 import { loadDoc } from "../storage/db";
 import { buildBundle, parseBundle, serializeBundle, type ParsedBundle, type ShareBundle } from "./bundle";
 
+/** The link was stopped or its document deleted: it won't come back. */
 export class ShareGoneError extends Error {
   constructor() {
     super("Its owner may have stopped sharing it, or deleted it.");
@@ -79,29 +80,48 @@ function takeInlineBundle(id: string): string | null {
   return el.textContent;
 }
 
-/** Stop every link of these documents (a deleted document's link goes with
- *  it). Reads the list fresh, so a link made on another device is caught too.
- *  Throws if a stop fails, before the caller deletes anything. */
-export async function stopSharesOf(api: DriveApi, docIds: Iterable<string>): Promise<number> {
-  const ids = new Set(docIds);
-  const doomed = (await api.listShares()).filter((s) => s.docId && ids.has(s.docId));
-  for (const share of doomed) await stopShare(api, share);
-  return doomed.length;
+/** Why a link can't be read, from a failed /api/view answer. */
+async function viewFailure(res: Response): Promise<Error> {
+  if (res.status === 404) {
+    // Only "gone" means the link is dead; "disabled" is this site not
+    // offering links (a preview without the API key), which says nothing
+    // about the link.
+    const err = ((await res.json().catch(() => ({}))) as { error?: string }).error;
+    if (err === "disabled") return new Error("Share links aren't available on this site.");
+    return new ShareGoneError();
+  }
+  if (res.status === 503) return new Error("This link is busy right now. Try again in a minute.");
+  return new Error(`Couldn't load this shared document (${res.status}).`);
+}
+
+/** Only the link's version (its `sharedAt`): what a page holding a copy asks
+ *  to know whether it's out of date, without downloading the documents.
+ *  Revalidated, never this browser's cached answer. */
+export async function fetchSharedVersion(id: string): Promise<number> {
+  let res: Response;
+  try {
+    res = await fetch(`/api/view/${encodeURIComponent(id)}?version`, { cache: "no-cache" });
+  } catch {
+    throw new Error("Couldn't reach Open Poly. Check your connection and try again.");
+  }
+  if (!res.ok) throw await viewFailure(res);
+  const at = ((await res.json()) as { sharedAt?: unknown }).sharedAt;
+  if (typeof at !== "number") throw new Error("Couldn't read this link's version.");
+  return at;
 }
 
 /** A link's bundle, as anyone sees it. */
-export async function fetchShared(id: string): Promise<ParsedBundle> {
+export async function fetchShared(id: string, opts: { fresh?: boolean } = {}): Promise<ParsedBundle> {
   const inline = takeInlineBundle(id);
   if (inline) return parseBundle(inline);
   let res: Response;
   try {
-    res = await fetch(`/api/view/${encodeURIComponent(id)}`);
+    res = await fetch(`/api/view/${encodeURIComponent(id)}`, opts.fresh ? { cache: "no-cache" } : {});
   } catch {
     throw new Error("Couldn't reach Open Poly. Check your connection and try again.");
   }
-  if (res.status === 404) throw new ShareGoneError();
-  if (res.status === 503) throw new Error("This link is busy right now. Try again in a minute.");
-  if (!res.ok || !res.headers.get("content-type")?.includes("application/json")) {
+  if (!res.ok) throw await viewFailure(res);
+  if (!res.headers.get("content-type")?.includes("application/json")) {
     throw new Error(`Couldn't load this shared document (${res.status}).`);
   }
   return parseBundle(await res.text());

@@ -214,6 +214,19 @@ check(
   (await title(visitor.page)) === "Plate" && !(await visitor.page.locator(".view-only-badge").count()),
 );
 check("…with the same features", (await featureCount(visitor.page)) === ownerFeatures);
+await visitor.page
+  .locator(".fork-status-btn", { hasText: "Up to date" })
+  .waitFor({ timeout: 15000 })
+  .catch(() => {});
+check(
+  "…and says it's a copy of a shared document, up to date",
+  /Copy of a shared document[\s\S]*Up to date/.test(
+    (await visitor.page
+      .locator(".fork-status-btn")
+      .innerText()
+      .catch(() => "")) ?? "",
+  ),
+);
 await visitor.page.locator(".docs-btn").click();
 await visitor.page.locator(".docs-name-text").first().waitFor({ timeout: 10000 });
 const names = await visitor.page.locator(".docs-name-text").allTextContents();
@@ -366,22 +379,36 @@ check(
   "Undo puts the copy back",
   (await featureCount(visitor.page)) === ownerFeatures + 1 && (await cylValue(visitor.page)) === "44",
 );
+// Undo declined that version: not announced again, and the status line
+// says it was skipped; its menu can still review it.
+const forkBtn = visitor.page.locator(".fork-status-btn");
 await visitor.page.reload({ waitUntil: "domcontentloaded" });
 await ready(visitor.page);
-await banner.filter({ hasText: "shared a new version" }).waitFor({ timeout: 15000 });
-await banner.getByRole("button", { name: "Review update" }).click();
+await forkBtn
+  .filter({ hasText: "Update skipped" })
+  .waitFor({ timeout: 15000 })
+  .catch(() => {});
+check("after Undo, the status line says the update was skipped", /Update skipped/.test(await forkBtn.innerText()));
+check("…and nothing is announced", (await banner.filter({ hasText: "shared a new version" }).count()) === 0);
+await forkBtn.click();
+await shot(visitor.page, "fork-menu");
+await visitor.page.getByRole("button", { name: "Review it anyway" }).click();
 await review.getByText("Changed by both").waitFor({ timeout: 15000 });
-await review.getByRole("button", { name: "Update my copy" }).click(); // keeping theirs: ours
+await review.getByRole("button", { name: "Update my copy" }).click(); // keeping the visitor's cylinder
 await banner.filter({ hasText: "is updated to" }).waitFor({ timeout: 15000 });
 await visitor.page.waitForTimeout(800);
 check(
-  "updating again, keeping the visitor's cylinder",
+  "reviewing it anyway, then updating, keeping the visitor's cylinder",
   (await featureCount(visitor.page)) === ownerFeatures + 2 && (await cylValue(visitor.page)) === "44",
 );
 await visitor.page.reload({ waitUntil: "domcontentloaded" });
 await ready(visitor.page);
-await visitor.page.waitForTimeout(2000);
-check("…after which nothing more is offered", (await banner.count()) === 0);
+await forkBtn
+  .filter({ hasText: "Up to date" })
+  .waitFor({ timeout: 15000 })
+  .catch(() => {});
+check("…after which it's up to date", /Up to date/.test(await forkBtn.innerText()));
+check("…and nothing is announced", (await banner.filter({ hasText: "shared a new version" }).count()) === 0);
 
 // The watcher's page, opened before the update, says there's a newer one
 // (asked when the tab comes back into view, after a while).
@@ -407,6 +434,16 @@ check("copying again says there's a copy already", true);
 await visitor.page.getByRole("button", { name: "Open my copy" }).click();
 await ready(visitor.page);
 check("…and Open my copy opens it", (await title(visitor.page)) === "Plate");
+// Stop following: the copy is just the visitor's own.
+await forkBtn.click();
+await visitor.page.getByRole("button", { name: "Stop following…" }).click();
+await visitor.page.getByRole("button", { name: "Stop following", exact: true }).click();
+await forkBtn.waitFor({ state: "detached", timeout: 10000 }).catch(() => {});
+check("Stop following removes the status line", (await forkBtn.count()) === 0);
+await visitor.page.reload({ waitUntil: "domcontentloaded" });
+await ready(visitor.page);
+await visitor.page.waitForTimeout(1500);
+check("…for good", (await forkBtn.count()) === 0 && (await featureCount(visitor.page)) === ownerFeatures + 2);
 await fresh.page.goto(new globalThis.URL(`/?copyShare=${link.split("/view/")[1]}`, URL).toString());
 await fresh.page.getByRole("button", { name: "Make another copy" }).click();
 await ready(fresh.page);

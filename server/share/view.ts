@@ -6,7 +6,7 @@
 // browsers keep the answer for 60 s, so a refresh costs nothing.
 import type { KVLike } from "../drive/kv";
 import { handleMockDrive } from "../drive/mockDrive";
-import { SHARE_ID_RE, viewCacheKey, type ShareRecord } from "./share";
+import { isDriveBusy, SHARE_ID_RE, viewCacheKey, type ShareRecord } from "./share";
 
 export interface ViewEnv {
   DRIVE_MODE?: string;
@@ -52,6 +52,30 @@ export async function handleViewRequest(request: Request, env: ViewEnv, deps: Vi
   if (!mode) return json(404, { error: "disabled" });
   if (!SHARE_ID_RE.test(id)) return json(404, { error: "gone" });
 
+  const bundle = await readBundle(url, id, mode, env, deps);
+  if (!bundle.ok) return bundle;
+  // `?version`: only the version (`sharedAt`), for a page checking whether
+  // it's out of date — read from the same cached bundle, so it costs no
+  // Drive call when the bundle is cached, and the browser downloads bytes.
+  if (url.searchParams.has("version")) {
+    try {
+      const { sharedAt } = (await bundle.json()) as { sharedAt?: unknown };
+      return json(200, { sharedAt: typeof sharedAt === "number" ? sharedAt : 0 });
+    } catch {
+      return json(502, { error: "upstream" });
+    }
+  }
+  return bundle;
+}
+
+/** The bundle's response: from the cache, or Drive (then cached). */
+async function readBundle(
+  url: URL,
+  id: string,
+  mode: "google" | "mock",
+  env: ViewEnv,
+  deps: ViewDeps,
+): Promise<Response> {
   const cache = deps.cache ?? null;
   const key = viewCacheKey(url.origin, id);
   const hit = cache ? await cache.match(key) : undefined;
@@ -75,10 +99,11 @@ export async function handleViewRequest(request: Request, env: ViewEnv, deps: Vi
   } catch {
     return json(502, { error: "upstream" });
   }
+  // Too many downloads or requests (a popular link): busy, not gone.
+  if (res.status === 429 || (await isDriveBusy(res))) return json(503, { error: "busy" }, { "retry-after": "60" });
   // Not public any more, trashed or deleted — in Drive itself, or by a stop
   // whose KV delete hasn't reached this colo yet.
   if (res.status === 404 || res.status === 403) return json(404, { error: "gone" });
-  if (res.status === 429) return json(503, { error: "busy" }, { "retry-after": "60" });
   if (!res.ok) return json(502, { error: "upstream" });
 
   const out = new Response(res.body, {

@@ -7,7 +7,7 @@ import { genId } from "../document/document";
 import { listMeta, loadDoc, type StoredDoc } from "../storage/db";
 import { choiceKey, mapIds, planUpdate, versionDate } from "./update";
 import type { Change, Side } from "./merge";
-import { applyUpdate, type PendingUpdate } from "./useShareUpdate";
+import { applyUpdate, type PendingUpdate } from "./updateOps";
 import { checkPlanBuilds, type BuildCheck, type BuildProblems } from "./buildCheck";
 import "../ui/DocumentsDialog.css";
 import "../ui/DriveDialog.css";

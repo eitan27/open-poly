@@ -135,6 +135,22 @@ describe("mergeVersions", () => {
     expect(mergeVersions(base, ours, theirs, () => "theirs").doc.variables.map((x) => x.id)).toEqual(["vt"]);
   });
 
+  it("asks when the owner renames a variable to a name the copy just added", () => {
+    const b0 = { ...base, doc: { ...base.doc, variables: [{ id: "v1", name: "a", expression: "1" }] } };
+    const ours = {
+      ...b0,
+      doc: { ...b0.doc, variables: [...b0.doc.variables, { id: "v2", name: "w", expression: "2" }] },
+    };
+    const theirs = { ...b0, doc: { ...b0.doc, variables: [{ id: "v1", name: "w", expression: "1" }] } };
+    const kept = mergeVersions(b0, ours, theirs);
+    // Yours: the owner's variable keeps its old name.
+    expect(kept.doc.variables.map((v) => `${v.id}=${v.name}`)).toEqual(["v1=a", "v2=w"]);
+    expect(groupConflicts(kept.conflicts, ours, theirs)[0].label).toBe("Variable “w”");
+    // The owner's: yours (new) gives the name up, and goes.
+    const taken = mergeVersions(b0, ours, theirs, () => "theirs");
+    expect(taken.doc.variables.map((v) => `${v.id}=${v.name}`)).toEqual(["v1=w"]);
+  });
+
   it("takes a rename made only by the owner, and asks when both renamed", () => {
     expect(mergeVersions(base, base, { ...base, name: "Plate v2" }).name).toBe("Plate v2");
     const r = mergeVersions(base, { ...base, name: "Mine" }, { ...base, name: "Theirs" });

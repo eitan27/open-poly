@@ -1,7 +1,7 @@
 // Pure helpers for reading and updating the document. Every mutation returns a
 // new Document (immutable updates) so React state and undo/redo stay simple.
 import { BOOLEAN_OP_LABELS, FEATURE_DEFS } from "./featureDefs";
-import { newBodyColor, randomSolidColor } from "./colors";
+import { colorForId, newBodyColor, randomSolidColor } from "./colors";
 import { clamp } from "../lib/clamp";
 import { evaluateExpression, renameIdentifier, RESERVED_NAMES, type Scope } from "./expression";
 import {
@@ -113,9 +113,11 @@ export function migrateDocument(doc: Document): Document {
     // them — read through a loose view to test for that.
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const f = feat as any;
-    // Backfills below stay on randomSolidColor, NOT the user's "new body
-    // colour" preference: opening an old document isn't creating a body, and
-    // repainting its whole history one flat colour would be a nasty surprise.
+    // Backfills below pick from the palette by the feature's id, NOT the
+    // user's "new body colour" preference: opening an old document isn't
+    // creating a body, and repainting its whole history one flat colour would
+    // be a nasty surprise. By id, not at random: data that isn't re-saved is
+    // migrated again on each load, and must come out the same every time.
     // Transforms gained copy/color/opacity (copy = a body-producing duplicate),
     // and later a uniform `scale` (1 = the translate+rotate-only original).
     if (
@@ -126,7 +128,7 @@ export function migrateDocument(doc: Document): Document {
       return {
         ...feat,
         copy: f.copy ?? false,
-        color: f.color ?? randomSolidColor(),
+        color: f.color ?? colorForId(feat.id),
         opacity: f.opacity ?? 1,
         scale: f.scale ?? "1",
       };
@@ -145,7 +147,7 @@ export function migrateDocument(doc: Document): Document {
     // Reference planes gained a color after they first shipped.
     if (feat.type === "plane" && f.color === undefined) {
       changed = true;
-      return { ...feat, color: randomSolidColor() };
+      return { ...feat, color: colorForId(feat.id) };
     }
     // Revolve gained a `symmetric` flag (one-sided was the only prior behavior).
     if (feat.type === "revolve" && f.symmetric === undefined) {
@@ -191,7 +193,10 @@ export function migrateDocument(doc: Document): Document {
     // merge would have made them. (Nothing to do for sketches that already carry
     // them: missingJoints only ever adds what isn't there.)
     if (feat.type === "sketch") {
-      const joints = missingJoints(feat.entities, feat.constraints, genId);
+      // Ids from the sketch's own, not random: data that isn't re-saved is
+      // migrated again on each load, and must come out the same every time.
+      let n = 0;
+      const joints = missingJoints(feat.entities, feat.constraints, () => `${feat.id}.joint${++n}`);
       if (joints.length) {
         changed = true;
         return { ...feat, constraints: [...feat.constraints, ...joints] };

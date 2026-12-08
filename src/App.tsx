@@ -220,6 +220,8 @@ import { COPY_PARAM, copyBundleIntoWorkspace, takeCopyResult, type CopyResult } 
 import { useShareUpdate } from "./share/useShareUpdate";
 import { useViewerUpdate } from "./share/useViewerUpdate";
 import { ShareUpdateDialog } from "./share/ShareUpdateDialog";
+import { ForkStatusLine } from "./share/ForkStatus";
+import type { PendingUpdate } from "./share/updateOps";
 import { versionDate } from "./share/update";
 import type { BuildCheck } from "./share/buildCheck";
 import { ShareDialog } from "./share/ShareDialog";
@@ -2204,7 +2206,17 @@ export default function App() {
   const shareUpdate = useShareUpdate(activeId, !READ_ONLY);
   /** The viewer: the owner has shared a newer version since this page opened. */
   const viewerOutdated = useViewerUpdate(VIEW_SHARE_ID);
-  const [shareUpdateOpen, setShareUpdateOpen] = useState(false);
+  /** The update being reviewed (ShareUpdateDialog). */
+  const [reviewing, setReviewing] = useState<PendingUpdate | null>(null);
+  const openReview = async () => {
+    try {
+      const p = await shareUpdate.review();
+      if (p) setReviewing(p);
+      else setCopyNote("Your copy already has the owner's latest version.");
+    } catch (e) {
+      setCopyNote(`Couldn't read the owner's new version. ${(e as Error).message}`);
+    }
+  };
   /** A one-line note about a copy: names it had to number, an undo that
    *  couldn't put everything back. */
   const [copyNote, setCopyNote] = useState<string | null>(() => copyNoteOf(takeCopyResult()));
@@ -2221,11 +2233,17 @@ export default function App() {
     if (docsDialogOpen) void shares.refresh();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [docsDialogOpen]);
-  /** Delete a document, stopping its share link first: a link must not
-   *  outlive its document. If stopping fails, nothing is deleted. */
+  /** Delete a document and stop its share link: a link must not outlive its
+   *  document. Never held up by Drive (share/useShares.ts): a link that can't
+   *  be stopped now is stopped when Drive next answers. */
   const deleteDocumentAndLink = async (id: string, del: (id: string) => Promise<void>) => {
     await shares.stopFor([id]);
-    await del(id);
+    try {
+      await del(id);
+    } catch (e) {
+      shares.unqueue([id]);
+      throw e;
+    }
   };
 
   // The open document's folder, shown dimmed before its title. Re-read when the
@@ -7966,6 +7984,18 @@ export default function App() {
                 ↖ Back to assembly
               </button>
             )}
+            {!READ_ONLY && shareUpdate.fork && (
+              // A copy of a share link: where it stands against the original.
+              <ForkStatusLine
+                fork={shareUpdate.fork}
+                onReview={() => void openReview()}
+                onCheck={() => void shareUpdate.recheck()}
+                onStop={async () => {
+                  await flushSave();
+                  await shareUpdate.stop();
+                }}
+              />
+            )}
             {READ_ONLY && (
               // A share link's viewer (share/viewMode.ts): nothing to create or
               // open, just the way to take a copy of your own.
@@ -8230,13 +8260,13 @@ export default function App() {
               </button>
             </div>
           )}
-          {shareUpdate.pending && !shareUpdateOpen && (
+          {shareUpdate.announce && !reviewing && shareUpdate.fork?.state.kind === "available" && (
             <div className="update-banner share-update-banner" role="status">
               <span>
-                The owner of “{shareUpdate.pending.name}” shared a new version (
-                {versionDate(shareUpdate.pending.parsed.sharedAt)}).
+                The owner of “{shareUpdate.fork.name}” shared a new version (
+                {versionDate(shareUpdate.fork.state.sharedAt)}).
               </span>
-              <button className="banner-link" onClick={() => setShareUpdateOpen(true)}>
+              <button className="banner-link" onClick={() => void openReview()}>
                 Review update
               </button>
               <button className="banner-link" onClick={shareUpdate.notNow}>
@@ -8257,7 +8287,15 @@ export default function App() {
                   const r = await shareUpdate.undo();
                   if (!r) return;
                   showWritten(r.written);
-                  if (!r.complete) setCopyNote("Documents edited since the update were left as they are.");
+                  // A document the update added was open: it's gone again.
+                  if (docIdRef.current && r.deleted.includes(docIdRef.current) && r.rootId) {
+                    await openDocument(r.rootId);
+                  }
+                  setCopyNote(
+                    r.complete
+                      ? "Undone. That version won't be offered again; a newer one will."
+                      : "Undone, except documents edited since the update, which were left as they are. That version won't be offered again.",
+                  );
                 }}
               >
                 Undo
@@ -8346,8 +8384,8 @@ export default function App() {
                       onOpenCloud: async (fileId) => openDocument(await drive.engine!.download(fileId)),
                       onTrashCloud: async (fileId) => {
                         const docId = drive.snapshot!.cloudOnly.find((r) => r.fileId === fileId)?.docId;
-                        if (docId) await shares.stopFor([docId]);
-                        await drive.engine!.trashRemote(fileId);
+                        if (!docId) return drive.engine!.trashRemote(fileId);
+                        await deleteDocumentAndLink(docId, () => drive.engine!.trashRemote(fileId));
                       },
                       onDeleteEverywhere: (id) => deleteDocumentAndLink(id, (x) => drive.engine!.deleteEverywhere(x)),
                       shared: shares.sharedDocIds,
@@ -8380,26 +8418,25 @@ export default function App() {
               }}
             />
           )}
-          {shareUpdateOpen && shareUpdate.pending && (
+          {reviewing && (
             <ShareUpdateDialog
-              pending={shareUpdate.pending}
+              pending={reviewing}
               flushSave={flushSave}
               onApplied={(written) => {
-                const p = shareUpdate.pending!;
-                setShareUpdateOpen(false);
-                shareUpdate.markApplied(p);
+                setReviewing(null);
+                shareUpdate.markApplied(reviewing);
                 showWritten(written);
               }}
               onSeparateCopy={async () => {
-                const p = shareUpdate.pending!;
+                const p = reviewing;
                 const name = `${p.parsed.docs.get(p.parsed.root)!.name} (${versionDate(p.parsed.sharedAt)})`;
                 const result = await copyBundleIntoWorkspace(p.parsed, p.group[0].shareId, { rootName: name });
                 await shareUpdate.skip(p);
-                setShareUpdateOpen(false);
+                setReviewing(null);
                 setCopyNote(copyNoteOf(result));
                 await openDocument(result.root);
               }}
-              onClose={() => setShareUpdateOpen(false)}
+              onClose={() => setReviewing(null)}
               checkBuild={checkBuild}
             />
           )}

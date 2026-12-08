@@ -6,6 +6,7 @@
 // keys in different orders.
 import type { Document } from "../document/types";
 import type { AssemblyDoc } from "../assembly/types";
+import type { SyncedOrigin } from "../share/origins";
 
 function canonical(value: unknown): string {
   if (value === null || typeof value !== "object") return JSON.stringify(value) ?? "null";
@@ -19,9 +20,17 @@ function canonical(value: unknown): string {
 
 /** `assembly` is left out of the canonical form when absent (undefined keys
  *  are dropped), so a part's hash is what it was before assemblies existed —
- *  no synced part looks edited after the upgrade. */
-export async function docHash(name: string, doc: Document, assembly?: AssemblyDoc): Promise<string> {
-  const bytes = new TextEncoder().encode(canonical({ name, doc, assembly }));
+ *  no synced part looks edited after the upgrade. Likewise `origin` (where a
+ *  copy of a share link came from, share/origins.ts): only copies carry one,
+ *  and a change to it (an update taken or skipped, "stop following") is a
+ *  change to sync. */
+export async function docHash(
+  name: string,
+  doc: Document,
+  assembly?: AssemblyDoc,
+  origin?: SyncedOrigin,
+): Promise<string> {
+  const bytes = new TextEncoder().encode(canonical({ name, doc, assembly, origin }));
   const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
   return [...digest].map((b) => b.toString(16).padStart(2, "0")).join("");
 }

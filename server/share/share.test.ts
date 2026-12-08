@@ -192,6 +192,25 @@ describe("share links (mock mode)", () => {
     expect((await get()).status).toBe(502);
   });
 
+  it("calls a quota or rate-limit 403 busy, not gone; answers ?version from the bundle", async () => {
+    const kv = memoryKV();
+    await kv.put("share:" + "c".repeat(12), JSON.stringify({ fileId: "FILE1234567", sub: "s", createdAt: 0 }));
+    const env = { DRIVE_MODE: "google", DRIVE_KV: kv, GOOGLE_API_KEY: "k" };
+    let reply = () => new Response(JSON.stringify({ format: "openpoly-share", sharedAt: 42, docs: {} }));
+    const fetchFn = (async () => reply()) as typeof fetch;
+    const get = (q = "") =>
+      handleViewRequest(new Request(`${ORIGIN}/api/view/${"c".repeat(12)}${q}`), env, { fetch: fetchFn });
+    expect(await (await get("?version")).json()).toEqual({ sharedAt: 42 });
+    const forbidden = (reason: string) => () =>
+      new Response(JSON.stringify({ error: { code: 403, errors: [{ reason }] } }), { status: 403 });
+    reply = forbidden("downloadQuotaExceeded");
+    expect((await get()).status).toBe(503);
+    reply = forbidden("userRateLimitExceeded");
+    expect((await get("?version")).status).toBe(503);
+    reply = forbidden("forbidden");
+    expect(await (await get()).json()).toEqual({ error: "gone" });
+  });
+
   it("serves repeat views from the cache, and evicts on update and on stop", async () => {
     const env: DriveEnv = { DRIVE_MODE: "mock", DRIVE_KV: memoryKV() };
     const { m, cache } = memoryCache();

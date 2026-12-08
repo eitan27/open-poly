@@ -160,7 +160,11 @@ export function useAssemblySources({
         inFlight.current.add(id);
         if (!cur) update((m) => m.set(id, { status: "loading" }));
         readSource(id, buildRef.current, (name) => {
-          if (gen === generation.current) update((m) => m.set(id, { status: "building", name }));
+          // A part already on screen stays on screen, old geometry and all,
+          // until its rebuild lands: only a first load shows as building.
+          if (gen !== generation.current) return;
+          if (sourcesRef.current.get(id)?.status === "ready") return;
+          update((m) => m.set(id, { status: "building", name }));
         })
           .then((s) => {
             if (gen === generation.current) update((m) => m.set(id, s));

@@ -222,3 +222,66 @@ a.text-btn {
 .update-breaks {
   margin-top: 4px;
 }
+
+/* The top bar's line for a copy of a share link (ForkStatus.tsx). */
+.fork-status {
+  position: relative;
+  display: flex;
+  align-items: center;
+  min-width: 0;
+}
+.fork-status-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 8px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: none;
+  color: var(--text-6);
+  font: inherit;
+  font-size: 12px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.fork-status-btn:hover,
+.fork-status-btn[aria-expanded="true"] {
+  border-color: var(--border-control);
+  color: var(--text-4);
+}
+.fork-status-state {
+  color: var(--text-5);
+}
+.fork-status--accent .fork-status-state {
+  color: var(--accent);
+}
+.fork-status--muted .fork-status-state {
+  color: var(--text-7);
+}
+.fork-menu {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  z-index: 40;
+  width: 340px;
+  padding: 12px;
+  background: rgba(var(--hud-rgb), 0.98);
+  border: 1px solid var(--border-control);
+  border-radius: 8px;
+  box-shadow: 0 8px 24px var(--shadow-soft);
+  font-size: 12px;
+  color: var(--text-4);
+}
+.fork-menu p {
+  margin: 0 0 8px;
+  line-height: 1.45;
+}
+.fork-menu-state {
+  color: var(--text-3);
+}
+.fork-menu-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 4px;
+}

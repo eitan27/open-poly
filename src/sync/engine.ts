@@ -662,7 +662,7 @@ export class SyncEngine {
   private async loadLocal(id: string): Promise<{ record: StoredDoc; hash: string } | null> {
     const record = await loadDoc(id);
     if (!record) return null;
-    return { record, hash: await docHash(record.name, record.doc, record.assembly) };
+    return { record, hash: await docHash(record.name, record.doc, record.assembly, await originFor(id)) };
   }
 
   /** Download and parse a Drive document. The name comes from the Drive FILE
@@ -676,7 +676,7 @@ export class SyncEngine {
       doc,
       ...(assembly ? { assembly } : {}),
       ...(parsed.origin ? { origin: parsed.origin } : {}),
-      hash: await docHash(remote.name, doc, assembly),
+      hash: await docHash(remote.name, doc, assembly, parsed.origin),
     };
   }
 

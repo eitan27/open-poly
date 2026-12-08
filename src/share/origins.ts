@@ -28,19 +28,26 @@ export interface Origin {
   /** The name this workspace gave the document (the owner's, or numbered when
    *  that was taken): still this name means the user hasn't renamed it. */
   givenName: string;
-  /** A version the user took as a separate copy instead: not offered again. */
+  /** A version the user declined (undid, or took as a separate copy): not
+   *  offered again; a newer one is. */
   skipped?: number;
-  /** The link was stopped: nothing more will come. */
-  gone?: true;
-  /** The update last applied, so it can be undone. */
+  /** The user stopped following the original: the copy is just theirs now,
+   *  and nothing is checked or offered. Kept (and synced) rather than the
+   *  origin deleted, so every device learns it. */
+  detached?: true;
+  /** The update last applied, so it can be undone (Undo = skip it). */
   undo?: {
-    /** What the document was before (absent: the update created it). */
+    /** The update changed this document's content (false: only its record
+     *  of the version moved on). */
+    changed: boolean;
+    /** What the document was before (absent with `changed`: the update
+     *  created it). */
     before?: Version;
     base: Version;
     sharedAt: number;
     givenName: string;
-    /** What the update wrote: undo only while the document still is that
-     *  (nothing edited since). */
+    /** What the document was after the update: undo only while it still is
+     *  that (nothing edited since). */
     after: Version;
   };
 }

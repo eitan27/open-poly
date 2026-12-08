@@ -160,11 +160,29 @@ their own documents. Nobody can edit anything through a link.
       both (Yours / Owner's, default Yours). Update my copy merges in place
       (`src/share/merge.ts`: three-way, by id; a sketch is one unit; solved
       placements aren't asked about), with Undo right after while nothing was
-      edited since. Get it as a separate copy imports it as "Name (Dec 8, …)"
-      and stops offering that version. Not now asks again next visit.
+      edited since; Undo declines that version (it isn't offered again, a
+      newer one is). Get it as a separate copy imports it as "Name (Dec 8,
+      …)" and declines that version too. Not now asks again next visit.
+- [x] A copy is a fork: the top bar says "Copy of a shared document · Up to
+      date / Update available / Update skipped / No longer shared"
+      (`ForkStatus.tsx`). Its menu: Review update (or Review it anyway, for
+      a skipped one), Check now, Open the original, Stop following… — which
+      keeps the copy as it is and stops offering updates on every device
+      (`detached`, synced). Editing a copy doesn't detach it: its edits are
+      merged with the owner's, as a fork's are with upstream. The check asks
+      `/api/view/<id>?version` (the version only, from the cached bundle).
+- [x] Deleting a document never waits on Drive: the links known here stop
+      first, and the document is queued, so any other link of it (made on
+      another device, or one a stop that failed offline left running) stops
+      the next time the list is read (`useShares.ts`).
+- [x] A Drive 403 for quota or rate limits (a popular link) is "busy", not
+      "gone"; a site without links says so rather than calling the link
+      dead. Old documents' missing colours and sketch joints are backfilled
+      by id, not at random, so a share update never sees phantom changes.
 - [x] The copy's origin syncs: Drive sync carries it in the document's file
-      (`origin` in the envelope; never in a share bundle or an export), so
-      the user's other devices are offered updates too. An update's undo
+      (`origin` in the envelope, and in its content hash; never in a share
+      bundle or an export), so the user's other devices are offered updates
+      too, and learn of a skip or a stop. An update's undo
       stays on the device that made it. Deleting a document deletes its
       origin (removing it from a device only: it comes back with the file).
 - [x] Before an update is applied, the review builds each changed part as

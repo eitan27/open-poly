@@ -167,29 +167,38 @@ function numberClashes<T extends { id: string; name: string }>(merged: T[], base
   });
 }
 
-/** A variable both sides added under one name (different ids): a conflict on
- *  the name, at `variables/name:<name>`. Choosing ours drops theirs, and the
- *  other way round; formulas name variables, so they then mean the one kept. */
+/** Two variables that would share a name once merged (formulas name them,
+ *  so it would be ambiguous): both sides added one called `width`, or one
+ *  side renamed a variable to a name the other just gave one. A conflict on
+ *  the name, at `<list>/name:<name>`. The side that loses gives the name up:
+ *  its variable goes back to the name it had there, or, if it's new, goes. */
 function settleVariableClashes(
   merged: { id: string; name: string }[],
-  base: { id: string }[],
   ours: { id: string; name: string }[],
   theirs: { id: string; name: string }[],
   path: Path,
   opts: Opts,
 ): { id: string; name: string }[] {
-  const baseIds = new Set(base.map((v) => v.id));
-  const drop = new Set<string>();
-  for (const t of theirs) {
-    if (baseIds.has(t.id) || ours.some((o) => o.id === t.id)) continue;
-    const o = merged.find((v) => v.name === t.name && v.id !== t.id);
-    if (!o) continue;
-    const mineOne = ours.find((x) => x.id === o.id);
-    const c: Conflict = { path: [...path, `name:${t.name}`], base: undefined, ours: mineOne, theirs: t };
+  const nameIn = (list: { id: string; name: string }[], id: string) => list.find((v) => v.id === id)?.name;
+  let out = merged;
+  const names = [...new Set(merged.map((v) => v.name))];
+  for (const name of names) {
+    const same = out.filter((v) => v.name === name);
+    if (same.length < 2) continue;
+    // The one the copy calls this, and another the owner calls this.
+    const o = same.find((v) => nameIn(ours, v.id) === name);
+    const t = same.find((v) => v !== o && nameIn(theirs, v.id) === name);
+    if (!o || !t) continue; // a clash one side already had: not this merge's
+    const c: Conflict = { path: [...path, `name:${name}`], base: undefined, ours: o, theirs: t };
     opts.conflicts.push(c);
-    drop.add((opts.choose(c) ?? "ours") === "ours" ? t.id : o.id);
+    const [loser, from] = (opts.choose(c) ?? "ours") === "ours" ? [t, ours] : [o, theirs];
+    const before = nameIn(from, loser.id);
+    out =
+      before && before !== name
+        ? out.map((v) => (v.id === loser.id ? { ...v, name: before } : v))
+        : out.filter((v) => v.id !== loser.id);
   }
-  return merged.filter((v) => !drop.has(v.id));
+  return out;
 }
 
 /** The side of a record a merge reads: what a copy stores, and a bundle holds. */
@@ -237,7 +246,6 @@ export function mergeVersions(
   doc.features = numberClashes(doc.features ?? [], base.doc.features, ours.doc.features);
   doc.variables = settleVariableClashes(
     doc.variables ?? [],
-    base.doc.variables,
     ours.doc.variables,
     theirs.doc.variables,
     ["doc", "variables"],
@@ -267,7 +275,6 @@ export function mergeVersions(
     if (a.relations) a.relations = numberClashes(a.relations, b.relations ?? [], o.relations ?? []);
     a.variables = settleVariableClashes(
       a.variables ?? [],
-      b.variables,
       o.variables,
       (theirs.assembly ?? empty).variables,
       ["assembly", "variables"],
@@ -385,7 +392,7 @@ export function groupConflicts(conflicts: Conflict[], ours: Version, theirs: Ver
     const whole = c.path.length <= 3 || group === "name";
     if (whole && c.ours === undefined) g.details.push("You deleted it; the owner changed it.");
     else if (whole && c.theirs === undefined) g.details.push("The owner deleted it; you changed it.");
-    else if (group.includes("/name:")) g.details.push("You and the owner each added one with this name.");
+    else if (group.includes("/name:")) g.details.push("Yours and the owner's would have the same name.");
     else {
       const field =
         c.path
