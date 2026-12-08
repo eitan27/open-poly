@@ -1,7 +1,6 @@
-import { useEffect, useLayoutEffect, useRef, useState, type HTMLAttributes, type PointerEvent } from "react";
+import { useLayoutEffect, useRef, useState, type HTMLAttributes, type PointerEvent } from "react";
 import { shiftIntoView } from "./dialogFit";
-import { requestDialogRoom } from "./dialogRoom";
-import { isPhone } from "./phone";
+import { isPhone, keepKeyboardDown } from "./phone";
 
 /** Where a feature dialog sits on a phone, relative to its positioned parent:
  *  the view's top-left corner, below the modelling toolbar and right of the
@@ -33,9 +32,9 @@ function phoneCorner(el: HTMLElement): { left: number; top: number } {
  *  desktop placement is unchanged.
  *
  *  On a phone a feature dialog (class `feature-dialog`) opens in the view's
- *  top-left corner instead of at its anchor, and asks the viewport to move the
- *  model into the space left beside it (see dialogRoom.ts): anchored at the
- *  geometry, it covered the very faces and edges you then had to tap. */
+ *  top-left corner instead of at its anchor — anchored at the geometry, it
+ *  covered the very faces and edges you then had to tap — and with no field
+ *  focused, so the keyboard doesn't come up over the model either. */
 export function DraggableDialog({
   baseTransform,
   style,
@@ -51,13 +50,8 @@ export function DraggableDialog({
   useLayoutEffect(() => {
     if (wantPin && ref.current) setPin(phoneCorner(ref.current));
   }, [wantPin]);
-  // Once it sits in its corner (a frame later, so it has its final size),
-  // clear the model out from under it.
-  useEffect(() => {
-    if (!pin) return;
-    const raf = requestAnimationFrame(() => ref.current && requestDialogRoom(ref.current));
-    return () => cancelAnimationFrame(raf);
-  }, [pin]);
+  // On a phone, a feature dialog opens without the keyboard (see keepKeyboardDown).
+  useLayoutEffect(() => (wantPin && ref.current ? keepKeyboardDown(ref.current) : undefined), [wantPin]);
 
   // Re-run whenever the dialog moves (drag, or the caller re-anchoring it).
   // Converges in one step: once shifted, shiftIntoView returns {0, 0}.
