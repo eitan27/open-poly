@@ -60,6 +60,9 @@ export interface RemoteShare {
   docId?: string;
   /** The link id, once the server has made the link. */
   shareId?: string;
+  /** The shared document's name when it was shared (from the file's name),
+   *  so a link outlives its document in the list. */
+  name: string;
   /** When the bundle's content was written (Drive's modifiedTime, which we set). */
   sharedAt: number;
 }
@@ -139,6 +142,7 @@ function toRemoteShare(f: RawFile): RemoteShare {
     fileId: f.id,
     ...(f.appProperties?.[DOC_ID] ? { docId: f.appProperties[DOC_ID] } : {}),
     ...(f.appProperties?.[SHARE_ID] ? { shareId: f.appProperties[SHARE_ID] } : {}),
+    name: f.name.endsWith(SHARE_SUFFIX) ? f.name.slice(0, -SHARE_SUFFIX.length) : f.name,
     sharedAt: Date.parse(f.modifiedTime) || 0,
   };
 }
@@ -330,7 +334,7 @@ export function createDriveApi(opts: DriveApiOptions) {
         fileId ? meta : { ...meta, mimeType: "application/json", parents: [await ensureShareFolder()] },
         p.content,
       );
-      return { fileId: created.fileId, docId: p.docId, sharedAt: p.sharedAt };
+      return { fileId: created.fileId, docId: p.docId, name: p.name, sharedAt: p.sharedAt };
     },
 
     /** Every Open Poly document file in the user's Drive (not trashed). */

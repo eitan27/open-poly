@@ -127,3 +127,30 @@ describe("offline (no connection to Google Drive)", () => {
     expect(folderDeleteCopy(facts({ drive: true, inDrive: 0, offline: true })).choices[1].disabled).toBeFalsy();
   });
 });
+
+describe("delete copy: share links", () => {
+  it("warns that deleting a shared document stops its link", () => {
+    expect(docDeleteCopy({ name: "Plate", inDrive: false, usedIn: [], shared: true }).warning).toBe(
+      "It has a public link, which stops working when it's deleted.",
+    );
+    expect(docDeleteCopy({ name: "Plate", inDrive: true, usedIn: ["Rig"], shared: true }).warning).toBe(
+      "It's used in “Rig”. It has a public link. Deleting it everywhere stops the link; removing it from this device doesn't.",
+    );
+    expect(docDeleteCopy({ name: "Plate", inDrive: false, usedIn: [] }).warning).toBeNull();
+  });
+
+  it("counts a folder's shared documents", () => {
+    const facts = { name: "F", parentName: null, docs: 3, folders: 0, drive: true, inDrive: 3, usedIn: [] };
+    expect(folderDeleteCopy({ ...facts, shared: 1 }).warning).toBe(
+      "1 document in it has a public link: deleting everything in it stops that link.",
+    );
+    expect(folderDeleteCopy({ ...facts, shared: 2 }).warning).toBe(
+      "2 documents in it have public links: deleting everything in it stops them.",
+    );
+    expect(folderDeleteCopy(facts).warning).toBeNull();
+  });
+
+  it("and a Drive-only one", () => {
+    expect(cloudDeleteCopy("Plate", false, true).warning).toMatch(/public link/);
+  });
+});

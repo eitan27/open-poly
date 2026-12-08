@@ -22,6 +22,8 @@ interface Props {
   /** The link preview picture of the current view (thumbnail.ts), or null. */
   captureThumbnail: () => Promise<string | null>;
   onClose: () => void;
+  /** Open the list of every shared link. */
+  onManage: () => void;
 }
 
 type State =
@@ -33,7 +35,16 @@ type State =
 
 const when = (ms: number) => new Date(ms).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
 
-export function ShareDialog({ docId, docName, isAssembly, drive, flushSave, captureThumbnail, onClose }: Props) {
+export function ShareDialog({
+  docId,
+  docName,
+  isAssembly,
+  drive,
+  flushSave,
+  captureThumbnail,
+  onClose,
+  onManage,
+}: Props) {
   const api = drive.api;
   const [state, setState] = useState<State>({ kind: "loading" });
   const [error, setError] = useState<string | null>(null);
@@ -215,6 +226,13 @@ export function ShareDialog({ docId, docName, isAssembly, drive, flushSave, capt
         </>
       )}
       {error && <p className="share-warn">{error}</p>}
+      {api && (
+        <p className="share-note share-manage">
+          <button className="banner-link" onClick={onManage}>
+            All your shared links…
+          </button>
+        </p>
+      )}
     </Modal>
   );
 }

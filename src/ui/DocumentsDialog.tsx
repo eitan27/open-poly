@@ -63,6 +63,8 @@ export interface DocsDriveProps {
   onUpload: (id: string) => Promise<void>;
   /** Open the Drive dialog, where issues are resolved. */
   onReview: () => void;
+  /** Documents with a public share link (deleting one stops it). */
+  shared?: Record<string, true>;
 }
 
 const SYNC_LABEL: Record<DocSyncState, string> = {
@@ -448,6 +450,9 @@ export function DocumentsDialog({
             drive: !!drive,
             inDrive: docIds.filter(inDrive).length + cloud,
             offline,
+            shared:
+              docIds.filter((id) => drive?.shared?.[id]).length +
+              cloudIn(d.id).filter((r) => r.docId && drive?.shared?.[r.docId]).length,
             // Assemblies outside the folder that place parts inside it.
             usedIn: (metas ?? [])
               .filter((x) => !docIds.includes(x.id) && x.referencedDocIds?.some((r) => docIds.includes(r)))
@@ -468,7 +473,7 @@ export function DocumentsDialog({
       if (!r || !drive) return null;
       return (
         <DeleteDialog
-          copy={cloudDeleteCopy(r.name, offline)}
+          copy={cloudDeleteCopy(r.name, offline, !!(r.docId && drive.shared?.[r.docId]))}
           busy={busy}
           onCancel={close}
           onPick={() => {
@@ -486,6 +491,7 @@ export function DocumentsDialog({
           name: m.name,
           inDrive: inDrive(m.id),
           offline,
+          shared: !!drive?.shared?.[m.id],
           // A part an assembly places: deleting it leaves those instances
           // with nothing to show.
           usedIn:
@@ -798,6 +804,14 @@ export function DocumentsDialog({
                 <>
                   {" · "}
                   <span className={`docs-sync docs-sync--${drive.states[m.id]}`}>{SYNC_LABEL[drive.states[m.id]]}</span>
+                </>
+              )}
+              {drive?.shared?.[m.id] && (
+                <>
+                  {" · "}
+                  <span className="docs-shared" title="Anyone with its share link can view it">
+                    🔗 Shared
+                  </span>
                 </>
               )}
             </span>

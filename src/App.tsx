@@ -226,6 +226,8 @@ import {
   type NamedStep,
 } from "./ui/buildProgress";
 import { makeThumbnail } from "./share/thumbnail";
+import { SharedLinksDialog } from "./share/SharedLinksDialog";
+import { useShares } from "./share/useShares";
 import type { AgentContext, AgentMesh, RegenSettle } from "./agent/commands";
 import { settleAssembly } from "./agent/assemblySummary";
 import { readSource } from "./assembly/useAssemblySources";
@@ -2178,6 +2180,22 @@ export default function App() {
   });
   const [driveDialogOpen, setDriveDialogOpen] = useState(false);
   const [shareDialogOpen, setShareDialogOpen] = useState(false);
+  const [sharedLinksOpen, setSharedLinksOpen] = useState(false);
+  // The account's share links (share/useShares.ts), while sharing is on and
+  // Drive is connected: for the Shared links dialog, the Documents dialog's
+  // marks, and stopping a deleted document's link.
+  const shares = useShares(drive.config?.sharing ? drive.api : null);
+  // Re-read when the Documents dialog opens, so its marks are current.
+  useEffect(() => {
+    if (docsDialogOpen) void shares.refresh();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [docsDialogOpen]);
+  /** Delete a document, stopping its share link first: a link must not
+   *  outlive its document. If stopping fails, nothing is deleted. */
+  const deleteDocumentAndLink = async (id: string, del: (id: string) => Promise<void>) => {
+    await shares.stopFor([id]);
+    await del(id);
+  };
 
   // The open document's folder, shown dimmed before its title. Re-read when the
   // document changes, when the Documents dialog closes, when sync changed
@@ -8214,7 +8232,7 @@ export default function App() {
               }}
               onOpen={openDocument}
               onDuplicate={duplicateDocument}
-              onDelete={deleteDocument}
+              onDelete={(id) => deleteDocumentAndLink(id, deleteDocument)}
               onRename={renameDocument}
               onExport={exportDocument}
               onImport={importDocumentFile}
@@ -8229,8 +8247,13 @@ export default function App() {
                       inDrive: drive.snapshot.inDrive,
                       revision: drive.snapshot.localRevision,
                       onOpenCloud: async (fileId) => openDocument(await drive.engine!.download(fileId)),
-                      onTrashCloud: (fileId) => drive.engine!.trashRemote(fileId),
-                      onDeleteEverywhere: (id) => drive.engine!.deleteEverywhere(id),
+                      onTrashCloud: async (fileId) => {
+                        const docId = drive.snapshot!.cloudOnly.find((r) => r.fileId === fileId)?.docId;
+                        if (docId) await shares.stopFor([docId]);
+                        await drive.engine!.trashRemote(fileId);
+                      },
+                      onDeleteEverywhere: (id) => deleteDocumentAndLink(id, (x) => drive.engine!.deleteEverywhere(x)),
+                      shared: shares.sharedDocIds,
                       onRemoveFromDevice: (ids) => drive.engine!.removeFromDevice(ids),
                       onUpload: (id) => drive.engine!.upload(id),
                       onReview: () => {
@@ -8250,7 +8273,29 @@ export default function App() {
               drive={drive}
               flushSave={flushSave}
               captureThumbnail={async () => makeThumbnail(viewApiRef.current)}
-              onClose={() => setShareDialogOpen(false)}
+              onClose={() => {
+                setShareDialogOpen(false);
+                void shares.refresh();
+              }}
+              onManage={() => {
+                setShareDialogOpen(false);
+                setSharedLinksOpen(true);
+              }}
+            />
+          )}
+          {sharedLinksOpen && drive.api && (
+            <SharedLinksDialog
+              api={drive.api}
+              shares={shares}
+              cloudDocIds={new Set((drive.snapshot?.cloudOnly ?? []).flatMap((r) => (r.docId ? [r.docId] : [])))}
+              activeId={activeId}
+              flushSave={flushSave}
+              captureThumbnail={async () => makeThumbnail(viewApiRef.current)}
+              onOpenDocument={(id) => {
+                setSharedLinksOpen(false);
+                void openDocument(id);
+              }}
+              onClose={() => setSharedLinksOpen(false)}
             />
           )}
           {driveDialogOpen && drive.config?.enabled && (
@@ -8261,6 +8306,14 @@ export default function App() {
                 setDriveDialogOpen(false);
                 setDocsDialogOpen(true);
               }}
+              onShowSharedLinks={
+                drive.config?.sharing
+                  ? () => {
+                      setDriveDialogOpen(false);
+                      setSharedLinksOpen(true);
+                    }
+                  : undefined
+              }
             />
           )}
           {settingsOpen && (

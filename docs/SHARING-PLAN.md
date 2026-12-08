@@ -142,6 +142,15 @@ their own documents. Nobody can edit anything through a link.
       each step (`regen-step`). Also for your own documents opened with no
       saved model drawn; `SHOW_BUILD_PROGRESS_FOR_OWN_DOCUMENTS` in
       `src/ui/buildProgress.ts` turns that off.
+- [x] Shared links list (Drive dialog → Shared links…, or All your shared
+      links… in the Share dialog): every link, read from Drive, with Copy
+      link, Open, Update (when the document changed since) and Stop sharing,
+      plus Stop all. Documents with a link are marked 🔗 Shared.
+- [x] Deleting a document (or emptying a folder, or deleting from Drive)
+      always stops its link first; the delete dialog warns that it will.
+      Remove from this device doesn't stop it. If the link can't be stopped
+      (offline), the delete doesn't happen. A link whose document was deleted
+      without Drive connected shows as "Document deleted" in the list.
 - [ ] Opening a part from the viewed assembly (double-click an instance)
       works, but nothing in the viewer leads back except ↖ Back to assembly.
       Check it reads well.

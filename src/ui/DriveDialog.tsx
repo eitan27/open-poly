@@ -160,11 +160,14 @@ export function DriveDialog({
   sync,
   onClose,
   onShowDocuments,
+  onShowSharedLinks,
 }: {
   sync: DriveSync;
   onClose: () => void;
   /** Close this dialog and open the Documents list. */
   onShowDocuments?: () => void;
+  /** Close this dialog and open the Shared links list (when sharing is on). */
+  onShowSharedLinks?: () => void;
 }) {
   const connected = !!sync.config?.connected && !!sync.snapshot;
   return (
@@ -232,7 +235,7 @@ export function DriveDialog({
       ) : sync.snapshot!.onboarding ? (
         <OnboardingView docs={sync.snapshot!.onboarding} sync={sync} />
       ) : (
-        <ConnectedView sync={sync} snapshot={sync.snapshot!} />
+        <ConnectedView sync={sync} snapshot={sync.snapshot!} onShowSharedLinks={onShowSharedLinks} />
       )}
     </Modal>
   );
@@ -381,7 +384,15 @@ function suggestRename(name: string): string {
 
 // --- steady state ----------------------------------------------------------
 
-function ConnectedView({ sync, snapshot }: { sync: DriveSync; snapshot: SyncSnapshot }) {
+function ConnectedView({
+  sync,
+  snapshot,
+  onShowSharedLinks,
+}: {
+  sync: DriveSync;
+  snapshot: SyncSnapshot;
+  onShowSharedLinks?: () => void;
+}) {
   const [confirmRevoke, setConfirmRevoke] = useState(false);
   return (
     <div className="drive-connected">
@@ -414,6 +425,14 @@ function ConnectedView({ sync, snapshot }: { sync: DriveSync; snapshot: SyncSnap
         <input type="checkbox" checked={sync.autoUpload} onChange={(e) => sync.setAutoUpload(e.target.checked)} />
         Put new documents in Drive automatically
       </label>
+
+      {onShowSharedLinks && (
+        <div className="drive-actions">
+          <button className="text-btn" onClick={onShowSharedLinks}>
+            Shared links…
+          </button>
+        </div>
+      )}
 
       <div className="drive-actions drive-footer">
         <button

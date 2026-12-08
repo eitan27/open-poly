@@ -390,5 +390,60 @@ for (const [name, title] of [
 check("no hint from opening and closing four dialogs", (await inspector.page.locator(".view-only-hint").count()) === 0);
 check("…and the model is unchanged", (await featureCount(inspector.page)) === bracketFeatures);
 
+// --- managing links: the list, deleting a shared document, Stop all ------------
+await inspector.context.close();
+const linkRows = owner.page.locator(".shared-link-row");
+async function openSharedLinks() {
+  await owner.page.locator(".drive-btn").click();
+  await owner.page.getByRole("button", { name: "Shared links…" }).click();
+  await owner.page.locator(".shared-links-dialog").waitFor({ timeout: 10000 });
+  await owner.page.locator(".shared-link-row, .shared-links-dialog .share-note").first().waitFor({ timeout: 10000 });
+}
+async function deadLink(url) {
+  const p = await person("checker", url);
+  const dead = await p.page
+    .getByRole("heading", { name: "This link no longer works" })
+    .waitFor({ timeout: 15000 })
+    .then(() => true)
+    .catch(() => false);
+  await p.context.close();
+  return dead;
+}
+await openSharedLinks();
+await shot(owner.page, "shared-links");
+const listed = (await owner.page.locator(".shared-link-name").allTextContents()).sort();
+check("Shared links lists the live links (not the stopped one)", listed.join("|") === "Bracket|Rig", listed.join("|"));
+await owner.page.keyboard.press("Escape");
+
+await owner.page.locator(".docs-btn").click();
+const rigRow = owner.page.locator(".docs-dialog .docs-row:not(.docs-folder)", {
+  has: owner.page.locator(".docs-name-text", { hasText: /^Rig$/ }),
+});
+await rigRow.waitFor({ timeout: 10000 });
+check("the Documents dialog marks a shared document", (await rigRow.locator(".docs-shared").count()) === 1);
+await rigRow.locator(".text-btn", { hasText: /^Delete$/ }).click();
+const del = owner.page.locator(".delete-dialog");
+await del.waitFor({ timeout: 5000 });
+check(
+  "deleting it warns that its link stops",
+  ((await del.locator(".delete-dialog-warning").textContent()) ?? "").includes("public link"),
+);
+await del.locator(".delete-choice--danger").click();
+await rigRow.waitFor({ state: "detached", timeout: 15000 }).catch(() => {});
+check("…and it's deleted", (await rigRow.count()) === 0);
+check("…and its link no longer works", await deadLink(asmLink));
+await owner.page.keyboard.press("Escape");
+
+await openSharedLinks();
+check(
+  "Shared links now lists only Bracket",
+  (await owner.page.locator(".shared-link-name").allTextContents()).join("|") === "Bracket",
+);
+await owner.page.getByRole("button", { name: "Stop all sharing…" }).click();
+await owner.page.getByRole("button", { name: "Stop all", exact: true }).click();
+await owner.page.getByText("Nothing is shared.").waitFor({ timeout: 15000 });
+check("Stop all empties the list", (await linkRows.count()) === 0);
+check("…and those links no longer work", await deadLink(bracketLink));
+
 await browser.close();
 done();

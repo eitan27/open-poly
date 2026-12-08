@@ -79,6 +79,16 @@ function takeInlineBundle(id: string): string | null {
   return el.textContent;
 }
 
+/** Stop every link of these documents (a deleted document's link goes with
+ *  it). Reads the list fresh, so a link made on another device is caught too.
+ *  Throws if a stop fails, before the caller deletes anything. */
+export async function stopSharesOf(api: DriveApi, docIds: Iterable<string>): Promise<number> {
+  const ids = new Set(docIds);
+  const doomed = (await api.listShares()).filter((s) => s.docId && ids.has(s.docId));
+  for (const share of doomed) await stopShare(api, share);
+  return doomed.length;
+}
+
 /** A link's bundle, as anyone sees it. */
 export async function fetchShared(id: string): Promise<ParsedBundle> {
   const inline = takeInlineBundle(id);

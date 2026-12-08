@@ -99,3 +99,57 @@ button.share-boot-link {
 a.text-btn {
   text-decoration: none;
 }
+
+/* The Shared links dialog: one row per link. */
+.shared-links-dialog {
+  width: min(640px, calc(100vw - 32px));
+}
+.shared-links {
+  max-height: min(60vh, 520px);
+  overflow-y: auto;
+}
+.shared-link-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 4px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+.shared-link-row:last-child {
+  border-bottom: 0;
+}
+.shared-link-main {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+.shared-link-name {
+  font-size: 13px;
+  color: var(--text-3);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.shared-link-meta {
+  font-size: 11px;
+  color: var(--text-6);
+}
+.shared-link-url {
+  font-size: 11px;
+  color: var(--text-8);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.shared-link-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+}
+.share-actions .share-warn {
+  align-self: center;
+  margin-right: auto;
+}
