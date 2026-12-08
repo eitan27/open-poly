@@ -98,7 +98,7 @@ describe("share links (mock mode)", () => {
     const created = await a.post("/api/drive/share/create", { fileId });
     expect(created.status).toBe(200);
     const { id } = (await created.json()) as { id: string };
-    expect(id).toMatch(/^[A-Za-z0-9_-]{22}$/);
+    expect(id).toMatch(/^[A-Za-z0-9_-]{12}$/);
     expect(id).not.toContain(fileId);
 
     // Asking again returns the same link.

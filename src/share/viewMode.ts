@@ -6,7 +6,7 @@
 
 function readShareId(): string | null {
   if (typeof location === "undefined") return null; // Node (tests, the MCP server)
-  const m = location.pathname.match(/^\/view\/([A-Za-z0-9_-]{22})\/?$/);
+  const m = location.pathname.match(/^\/view\/([A-Za-z0-9_-]{12}|[A-Za-z0-9_-]{22})\/?$/);
   return m ? m[1] : null;
 }
 

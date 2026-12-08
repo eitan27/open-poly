@@ -104,7 +104,7 @@ const input = owner.page.getByLabel("Share link");
 await input.waitFor({ timeout: 15000 });
 const link = await input.inputValue();
 await shot(owner.page, "share-dialog");
-check("Create link gives a /view/<22 chars> link", /\/view\/[A-Za-z0-9_-]{22}$/.test(link), link);
+check("Create link gives a /view/<12 chars> link", /\/view\/[A-Za-z0-9_-]{12}$/.test(link), link);
 const thumb = await owner.page.evaluate(
   async (id) => (await (await fetch(`/api/view/${id}`)).json()).thumbnail ?? "",
   link.split("/view/")[1],

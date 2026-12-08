@@ -18,8 +18,12 @@
 import { randomToken } from "../drive/crypto";
 import type { KVLike } from "../drive/kv";
 
-/** A link id: 16 random bytes, base64url (22 characters). */
-export const SHARE_ID_RE = /^[A-Za-z0-9_-]{22}$/;
+/** A new link id: 9 random bytes, base64url (12 characters). 72 bits is far
+ *  beyond guessing, even by a bot trying ids for years. */
+const SHARE_ID_BYTES = 9;
+/** A link id: 12 characters, or 22 for links made before ids were shortened
+ *  (16 bytes), which keep working. src/share/viewMode.ts must agree. */
+export const SHARE_ID_RE = /^(?:[A-Za-z0-9_-]{12}|[A-Za-z0-9_-]{22})$/;
 /** Drive file ids are URL-safe; checked before they're put in a URL. */
 const FILE_ID_RE = /^[A-Za-z0-9_-]{10,200}$/;
 
@@ -46,6 +50,15 @@ export type ShareResult<T> = { ok: true; value: T } | { ok: false; status: numbe
 
 const fail = (status: number, error: string): ShareResult<never> => ({ ok: false, status, error });
 
+/** A new link id no other link has. A clash is next to impossible at 72
+ *  bits; checking costs one KV read per new link. */
+async function freshId(kv: KVLike): Promise<string> {
+  for (;;) {
+    const id = randomToken(SHARE_ID_BYTES);
+    if ((await kv.get(`share:${id}`)) === null) return id;
+  }
+}
+
 export async function createShare(p: {
   kv: KVLike;
   sub: string;
@@ -69,7 +82,7 @@ export async function createShare(p: {
   const prevId = await kv.get(`sharefile:${fileId}`);
   const prevRaw = prevId ? await kv.get(`share:${prevId}`) : null;
   const prev = prevRaw ? (JSON.parse(prevRaw) as ShareRecord) : null;
-  const id = prev && prev.sub === sub ? prevId! : randomToken(16);
+  const id = prev && prev.sub === sub ? prevId! : await freshId(kv);
 
   // Google returns the existing permission if it's already there.
   const perm = await drive(`/drive/v3/files/${fileId}/permissions`, {

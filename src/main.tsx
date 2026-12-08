@@ -22,7 +22,7 @@ if (!VIEW_SHARE_ID) requestPersistentStorage();
 const copyId = new URLSearchParams(location.search).get(COPY_PARAM);
 const shareBoot = VIEW_SHARE_ID
   ? { mode: "view" as const, id: VIEW_SHARE_ID }
-  : copyId && /^[A-Za-z0-9_-]{22}$/.test(copyId)
+  : copyId && /^(?:[A-Za-z0-9_-]{12}|[A-Za-z0-9_-]{22})$/.test(copyId)
     ? { mode: "copy" as const, id: copyId }
     : null;
 
