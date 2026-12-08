@@ -14,10 +14,15 @@ import { VIEW_DB_PREFIX } from "./viewMode";
 
 export const COPY_PARAM = "copyShare";
 
+/** The version of the link the viewer opened (its `sharedAt`), once loaded:
+ *  useViewerUpdate compares the link's version with it. */
+export let viewerSharedAt: number | null = null;
+
 /** Fill the viewer's database from the link. Resolves the root's name, for
  *  the page title. */
 export async function loadShareIntoViewer(id: string): Promise<{ name: string }> {
   const parsed = await fetchShared(id);
+  viewerSharedAt = parsed.sharedAt;
   const at = parsed.sharedAt || Date.now();
   for (const [docId, d] of parsed.docs) {
     const record: StoredDoc = {

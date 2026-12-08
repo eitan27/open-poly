@@ -162,6 +162,19 @@ their own documents. Nobody can edit anything through a link.
       placements aren't asked about), with Undo right after while nothing was
       edited since. Get it as a separate copy imports it as "Name (Dec 8, …)"
       and stops offering that version. Not now asks again next visit.
+- [x] The copy's origin syncs: Drive sync carries it in the document's file
+      (`origin` in the envelope; never in a share bundle or an export), so
+      the user's other devices are offered updates too. An update's undo
+      stays on the device that made it. Deleting a document deletes its
+      origin (removing it from a device only: it comes back with the file).
+- [x] Before an update is applied, the review builds each changed part as
+      it would become (and as it is) and warns about steps the update would
+      break, and assembly instances whose part an updated document no longer
+      makes (`src/share/buildCheck.ts`). A warning, not a block.
+- [x] A viewer whose page is older than the link (checked when the tab
+      comes back after 30 s, and every 5 minutes) shows "The owner has
+      updated this document — Reload to see it".
+- [ ] Sketches merge all or nothing (decided: keep it that way).
 - [x] Name clashes: copied documents whose names are taken get a number
       ("Plate 2") and a note says so; a part the owner added, or their rename,
       is numbered the same way; new timeline steps, instances, mates and
@@ -173,7 +186,8 @@ their own documents. Nobody can edit anything through a link.
       works, but nothing in the viewer leads back except ↖ Back to assembly.
       Check it reads well.
 - [ ] A visitor who already opened a link keeps their browser's copy for up
-      to 60 s after an update (`max-age=60`). Fine for now; revisit if it confuses.
+      to 60 s after an update (`max-age=60`). Fine for now; revisit if it
+      confuses. (The Reload note revalidates, so it isn't fooled by it.)
 - [x] Copy to my workspace failing (offline, busy) offers **Try again**,
       **Back to the shared document** and **Go to your documents**; a dead link
       offers only the last. The viewer's own load failure offers Try again too.

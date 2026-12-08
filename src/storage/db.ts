@@ -15,6 +15,7 @@ import type { SectionViewState } from "../document/sectionView";
 import type { AssemblyDoc } from "../assembly/types";
 import { deletePlacement, getPlacement, listPlacements, putPlacement } from "./folders";
 import { VIEW_DB_PREFIX, VIEW_SHARE_ID } from "../share/viewMode";
+import { deleteOrigin } from "../share/origins";
 
 // A share link's viewer works on a throwaway copy, never the user's own
 // documents (share/viewMode.ts).
@@ -316,8 +317,10 @@ export async function deleteDoc(id: string): Promise<void> {
     meta.delete(id);
   });
   // Best-effort: a placement left behind names a document that doesn't
-  // exist, which nothing lists.
+  // exist, which nothing lists. Likewise where a copy came from (a copy only
+  // removed from this device gets it back from Drive with the document).
   await deletePlacement(id).catch(() => {});
+  await deleteOrigin(id).catch(() => {});
 }
 
 /** All documents' metadata, most-recently-updated first — the ONLY list read

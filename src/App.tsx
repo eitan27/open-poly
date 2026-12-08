@@ -218,8 +218,10 @@ import { nudgeViewOnly, useViewOnlyHint } from "./share/viewOnlyHint";
 import { ReadOnlyDialogsContext } from "./ui/dialogReadOnly";
 import { COPY_PARAM, copyBundleIntoWorkspace, takeCopyResult, type CopyResult } from "./share/boot";
 import { useShareUpdate } from "./share/useShareUpdate";
+import { useViewerUpdate } from "./share/useViewerUpdate";
 import { ShareUpdateDialog } from "./share/ShareUpdateDialog";
 import { versionDate } from "./share/update";
+import type { BuildCheck } from "./share/buildCheck";
 import { ShareDialog } from "./share/ShareDialog";
 import { BuildProgress } from "./ui/BuildProgress";
 import {
@@ -2200,6 +2202,8 @@ export default function App() {
   // A copy of a share link: a newer version of the link is offered, to merge
   // in (share/useShareUpdate.ts).
   const shareUpdate = useShareUpdate(activeId, !READ_ONLY);
+  /** The viewer: the owner has shared a newer version since this page opened. */
+  const viewerOutdated = useViewerUpdate(VIEW_SHARE_ID);
   const [shareUpdateOpen, setShareUpdateOpen] = useState(false);
   /** A one-line note about a copy: names it had to number, an undo that
    *  couldn't put everything back. */
@@ -2264,6 +2268,18 @@ export default function App() {
       });
       if (loadWatchRef.current) setRegenStep(null);
       return results.flatMap((r) => (r.ok ? [{ id: r.id, mesh: r.mesh }] : []));
+    };
+  }, [ready]);
+  /** Build a part model as an update would leave it (share/buildCheck.ts). */
+  const checkBuild = useMemo<BuildCheck | null>(() => {
+    const kernel = kernelRef.current;
+    if (!ready || !kernel) return null;
+    return async (d) => {
+      const { results } = await kernel.regenerate(resolveDocument(d).features);
+      return {
+        built: new Set(results.flatMap((r) => (r.ok ? [r.id] : []))),
+        failed: results.flatMap((r) => (r.ok ? [] : [{ id: r.id, error: r.error }])),
+      };
     };
   }, [ready]);
   // Its state and behaviour live in useAssemblyWorkspace; App reads what to
@@ -8206,6 +8222,14 @@ export default function App() {
               </button>
             </div>
           )}
+          {viewerOutdated && (
+            <div className="update-banner share-update-banner" role="status">
+              <span>The owner has updated this document.</span>
+              <button className="banner-link" onClick={() => location.reload()}>
+                Reload to see it
+              </button>
+            </div>
+          )}
           {shareUpdate.pending && !shareUpdateOpen && (
             <div className="update-banner share-update-banner" role="status">
               <span>
@@ -8376,6 +8400,7 @@ export default function App() {
                 await openDocument(result.root);
               }}
               onClose={() => setShareUpdateOpen(false)}
+              checkBuild={checkBuild}
             />
           )}
           {sharedLinksOpen && drive.api && (

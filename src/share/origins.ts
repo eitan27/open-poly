@@ -4,8 +4,8 @@
 // in (merge.ts) — which needs the version copied as the merge's base.
 //
 // Kept in a database of its own, like folder placements: no path that
-// rewrites a document (autosave, a Drive pull) can drop it. Device-local: a
-// copy synced to another device is an ordinary document there.
+// rewrites a document (autosave, a Drive pull) can drop it. Drive sync carries
+// it to the user's other devices inside the document's file (SyncedOrigin).
 import { READ_ONLY } from "./viewMode";
 import type { Version } from "./merge";
 
@@ -43,6 +43,15 @@ export interface Origin {
      *  (nothing edited since). */
     after: Version;
   };
+}
+
+/** What Drive sync carries in the document's file (storage/docFile.ts), so
+ *  another device knows the copy too. The undo stays on the device. */
+export type SyncedOrigin = Omit<Origin, "docId" | "undo">;
+
+export function syncedOrigin(o: Origin): SyncedOrigin {
+  const { docId: _d, undo: _u, ...rest } = o;
+  return rest;
 }
 
 const DB_NAME = "open-poly-share-origins";

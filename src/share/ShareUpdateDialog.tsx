@@ -8,6 +8,7 @@ import { listMeta, loadDoc, type StoredDoc } from "../storage/db";
 import { choiceKey, mapIds, planUpdate, versionDate } from "./update";
 import type { Change, Side } from "./merge";
 import { applyUpdate, type PendingUpdate } from "./useShareUpdate";
+import { checkPlanBuilds, type BuildCheck, type BuildProblems } from "./buildCheck";
 import "../ui/DocumentsDialog.css";
 import "../ui/DriveDialog.css";
 import "./share.css";
@@ -19,6 +20,9 @@ interface Props {
   onApplied: (written: StoredDoc[]) => void;
   onSeparateCopy: () => Promise<void>;
   onClose: () => void;
+  /** Builds a part model, to check the result before it's applied; null
+   *  until the geometry kernel is up (then nothing is checked). */
+  checkBuild: BuildCheck | null;
 }
 
 const VERB: Record<Change["kind"], string> = { added: "Added", removed: "Removed", changed: "Changed" };
@@ -38,7 +42,7 @@ function ChangeList({ changes }: { changes: Change[] }) {
   );
 }
 
-export function ShareUpdateDialog({ pending, flushSave, onApplied, onSeparateCopy, onClose }: Props) {
+export function ShareUpdateDialog({ pending, flushSave, onApplied, onSeparateCopy, onClose, checkBuild }: Props) {
   const [inputs, setInputs] = useState<{
     current: Map<string, StoredDoc>;
     names: string[];
@@ -77,6 +81,26 @@ export function ShareUpdateDialog({ pending, flushSave, onApplied, onSeparateCop
     [inputs, choices, pending],
   );
 
+  // Build what the update would make (again after each choice): warn, before
+  // it's applied, about steps it would break.
+  const [problems, setProblems] = useState<BuildProblems | null>(null);
+  useEffect(() => {
+    if (!plan || !inputs || !checkBuild) return;
+    let live = true;
+    setProblems(null);
+    const t = setTimeout(() => {
+      checkPlanBuilds(plan, inputs.current, checkBuild).then(
+        (p) => live && setProblems(p),
+        () => live && setProblems({}), // couldn't check: say nothing
+      );
+    }, 150);
+    return () => {
+      live = false;
+      clearTimeout(t);
+    };
+  }, [plan, inputs, checkBuild]);
+  const breaks = problems ? Object.values(problems).flat().length : 0;
+
   const apply = async () => {
     if (!plan) return;
     setBusy(true);
@@ -100,7 +124,7 @@ export function ShareUpdateDialog({ pending, flushSave, onApplied, onSeparateCop
     }
   };
 
-  const shown = plan?.docs.filter((d) => d.changed || d.conflicts.length) ?? [];
+  const shown = plan?.docs.filter((d) => d.changed || d.conflicts.length || problems?.[d.localId]) ?? [];
   const yoursChanged = plan?.docs.some((d) => d.ourChanges.length) ?? false;
   const many = (plan?.docs.length ?? 0) > 1;
 
@@ -141,6 +165,16 @@ export function ShareUpdateDialog({ pending, flushSave, onApplied, onSeparateCop
                   {d.result.name}
                   {d.kind === "new" && <span className="update-tag"> · New document</span>}
                 </h3>
+              )}
+              {problems?.[d.localId] && (
+                <div className="update-breaks" role="alert">
+                  <div className="update-who share-warn">⚠ After the update</div>
+                  <ul className="update-changes">
+                    {problems[d.localId].map((t, i) => (
+                      <li key={i}>{t}</li>
+                    ))}
+                  </ul>
+                </div>
               )}
               {d.wantedName && (
                 <p className="share-note">
@@ -206,6 +240,18 @@ export function ShareUpdateDialog({ pending, flushSave, onApplied, onSeparateCop
         </div>
       )}
 
+      {plan && shown.length > 0 && checkBuild && !problems && (
+        <p className="share-note">
+          <span className="status-spinner" aria-hidden /> Checking that the result builds…
+        </p>
+      )}
+      {breaks > 0 && (
+        <p className="share-warn">
+          The update would leave {breaks === 1 ? "something" : `${breaks} things`} broken (above). You can still update
+          and fix {breaks === 1 ? "it" : "them"}, or keep yours where you both changed something, or take it as a
+          separate copy.
+        </p>
+      )}
       {error && <p className="share-warn">{error}</p>}
       <div className="share-actions">
         {busy && <span className="status-spinner" aria-hidden />}

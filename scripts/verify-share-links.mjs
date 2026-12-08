@@ -275,6 +275,10 @@ await owner.page
   .getByRole("button", { name: "Open", exact: true })
   .click();
 await owner.page.waitForFunction(() => document.querySelector(".doc-title")?.value === "Plate");
+// Someone is looking at the link while the owner works on it.
+const watcher = await person("watcher", link);
+await watcher.page.locator(".view-only-badge").waitFor({ timeout: 20000 });
+await ready(watcher.page);
 await apply(owner.page, { op: "addPrimitive", kind: "sphere" });
 // …and a change the visitor's copy will also make, differently.
 const cyl = (await owner.page.evaluate(() => window.__openpoly.read({ read: "document" }))).features.find(
@@ -333,6 +337,15 @@ check("…the review lists the owner's changes", /The owner[\s\S]*Added Sphere/i
 check("…and the visitor's", /You[\s\S]*Added My box/i.test(reviewText));
 const conflictRow = review.locator(".update-conflict").filter({ hasText: "Cylinder" });
 check("…and asks about the cylinder both changed", (await conflictRow.count()) === 1);
+await review
+  .getByText("Checking that the result builds")
+  .waitFor({ state: "detached", timeout: 60000 })
+  .catch(() => {});
+check(
+  "…checks the result builds, and finds nothing broken",
+  (await review.getByText("Checking that the result builds").count()) === 0 &&
+    (await review.locator(".update-breaks").count()) === 0,
+);
 await shot(visitor.page, "update-review");
 await conflictRow.getByRole("radio", { name: "Owner's" }).click();
 await review.getByRole("button", { name: "Update my copy" }).click();
@@ -369,6 +382,23 @@ await visitor.page.reload({ waitUntil: "domcontentloaded" });
 await ready(visitor.page);
 await visitor.page.waitForTimeout(2000);
 check("…after which nothing more is offered", (await banner.count()) === 0);
+
+// The watcher's page, opened before the update, says there's a newer one
+// (asked when the tab comes back into view, after a while).
+await watcher.page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+await watcher.page
+  .locator(".share-update-banner", { hasText: "The owner has updated this document" })
+  .waitFor({ timeout: 15000 })
+  .catch(() => {});
+check(
+  "a viewer opened before the update is told to reload",
+  (await watcher.page.locator(".share-update-banner", { hasText: "updated this document" }).count()) === 1,
+);
+await watcher.page.getByRole("button", { name: "Reload to see it" }).click();
+await watcher.page.locator(".view-only-badge").waitFor({ timeout: 20000 });
+await ready(watcher.page);
+check("…and the reload shows it", (await featureCount(watcher.page)) === ownerFeatures + 1);
+await watcher.context.close();
 
 // Copying the link again: there's a copy already.
 await visitor.page.goto(new globalThis.URL(`/?copyShare=${link.split("/view/")[1]}`, URL).toString());

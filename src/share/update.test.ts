@@ -100,3 +100,57 @@ describe("planUpdate", () => {
     expect(plan.docs[1].result.name).toBe("Base 2");
   });
 });
+
+describe("checkPlanBuilds", () => {
+  it("reports only what the update breaks, and instances left without their part", async () => {
+    const { checkPlanBuilds } = await import("./buildCheck");
+    const before = partDoc(1);
+    const afterDoc = partDoc(2);
+    const [b0] = before.features;
+    const [, b1] = afterDoc.features;
+    const assembly = asm(["L-P"]);
+    assembly.instances[0].source.partId = b0.id;
+    const plan = {
+      conflictCount: 0,
+      docs: [
+        {
+          localId: "L-R",
+          sourceId: "R",
+          root: true,
+          kind: "merge" as const,
+          theirs: { name: "Rig", doc: createDocument(), assembly },
+          result: { name: "Rig", doc: createDocument(), assembly },
+          conflicts: [],
+          theirChanges: [],
+          ourChanges: [],
+          changed: false,
+        },
+        {
+          localId: "L-P",
+          sourceId: "P",
+          root: false,
+          kind: "merge" as const,
+          theirs: { name: "Plate", doc: afterDoc },
+          result: { name: "Plate", doc: afterDoc },
+          conflicts: [],
+          theirChanges: [],
+          ourChanges: [],
+          changed: true,
+        },
+      ],
+    };
+    const current = new Map([
+      ["L-R", rec("L-R", "Rig", { doc: createDocument(), assembly })],
+      ["L-P", rec("L-P", "Plate", { doc: before })],
+    ]);
+    // The current part builds b0; the updated one fails at b0 (gone) and b1.
+    const build = async (d: typeof before) =>
+      d === before
+        ? { built: new Set([b0.id]), failed: [] }
+        : { built: new Set<string>(), failed: [{ id: b1.id, error: "Fillet failed\nstack" }] };
+    expect(await checkPlanBuilds(plan, current, build)).toEqual({
+      "L-P": [`${b1.name} won't build: Fillet failed`],
+      "L-R": ["P <1>: its part isn't made by “Plate” any more"],
+    });
+  });
+});

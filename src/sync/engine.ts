@@ -39,6 +39,7 @@ import { docHash } from "./docHash";
 import { DriveError, type DocThumbnail, type DriveApi, type RemoteDoc } from "./driveApi";
 import { deleteSyncLink, listSyncLinks, putSyncLink, type SyncLink } from "./syncStore";
 import { FolderSync, type FolderRescue } from "./folderSync";
+import { getOrigin, putOrigins, syncedOrigin, type SyncedOrigin } from "../share/origins";
 
 export type DocSyncState =
   | "synced"
@@ -174,10 +175,30 @@ interface Pulled {
   /** Present iff Drive's file is an assembly. */
   assembly?: AssemblyDoc;
   hash: string;
+  /** Where a copy of a share link came from, if Drive's file says. */
+  origin?: SyncedOrigin;
 }
 
 /** A record's content fields as pulled — `assembly` only when there is one,
  *  so a part record stays exactly the shape it always was. */
+/** The origin a push carries: best-effort, a document is never held back
+ *  for it. */
+async function originFor(docId: string): Promise<SyncedOrigin | undefined> {
+  try {
+    const o = await getOrigin(docId);
+    return o ? syncedOrigin(o) : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** Drive's file came with an origin: this device now knows where the copy
+ *  came from (its own undo of an update is gone with the content it undid). */
+async function keepOrigin(docId: string, pulled: Pulled): Promise<void> {
+  if (!pulled.origin) return;
+  await putOrigins([{ ...pulled.origin, docId }]).catch(() => {});
+}
+
 function pulledContent(p: Pulled): { doc: Document; assembly?: AssemblyDoc } {
   return p.assembly ? { doc: p.doc, assembly: p.assembly } : { doc: p.doc };
 }
@@ -654,6 +675,7 @@ export class SyncEngine {
       name: remote.name,
       doc,
       ...(assembly ? { assembly } : {}),
+      ...(parsed.origin ? { origin: parsed.origin } : {}),
       hash: await docHash(remote.name, doc, assembly),
     };
   }
@@ -723,7 +745,7 @@ export class SyncEngine {
     const updated = await this.api.updateDoc(fileId, {
       name: record.name,
       docId: record.id,
-      content: serializeDocFile(record.name, record.doc, record.assembly),
+      content: serializeDocFile(record.name, record.doc, record.assembly, await originFor(record.id)),
       thumbnail: thumb?.hint,
       editedAt: record.updatedAt,
     });
@@ -743,7 +765,7 @@ export class SyncEngine {
       parentId,
       name: local.record.name,
       docId,
-      content: serializeDocFile(local.record.name, local.record.doc, local.record.assembly),
+      content: serializeDocFile(local.record.name, local.record.doc, local.record.assembly, await originFor(docId)),
       thumbnail: thumb?.hint,
       editedAt: local.record.updatedAt,
     });
@@ -771,6 +793,7 @@ export class SyncEngine {
       ...(existing?.sectionView ? { sectionView: existing.sectionView } : {}),
     };
     await putDoc(record);
+    await keepOrigin(docId, pulled);
     await this.linkTo(docId, remote, pulled.hash, record);
     if (active) this.host.activeReplaced(record);
     this.touchedLocal();
@@ -866,6 +889,7 @@ export class SyncEngine {
       ...(existing?.sectionView ? { sectionView: existing.sectionView } : {}),
     };
     await putDoc(record);
+    await keepOrigin(docId, pulled);
     await this.linkTo(docId, remote, pulled.hash, record);
     if (this.host.getActiveId() === docId) this.host.activeReplaced(record);
     this.touchedLocal();
@@ -976,6 +1000,7 @@ export class SyncEngine {
     const placed = fs.toLocal(remote.parentId);
     const folderId = placed === "unknown" ? null : placed;
     await putDoc(record, { folderId });
+    await keepOrigin(id, pulled);
     await this.linkTo(id, remote, pulled.hash, record, undefined, {
       syncedFolderId: folderId,
       // Outside a pass, a Drive folder another device made since the last one

@@ -30,6 +30,7 @@ import { docHash } from "./docHash";
 import type { AssemblyDoc } from "../assembly/types";
 import { createAssembly } from "../assembly/assembly";
 import { IDENTITY } from "../assembly/placement";
+import { __resetOriginsForTests, getOrigin, putOrigins, type Origin } from "../share/origins";
 
 const BASE = "http://drive.test/api/mock-drive";
 
@@ -67,6 +68,7 @@ function switchTo(d: Device) {
   __resetDBForTests();
   __resetSyncStoreForTests();
   __resetFoldersForTests();
+  __resetOriginsForTests();
   current = d;
 }
 async function on<T>(d: Device, fn: () => Promise<T>): Promise<T> {
@@ -252,6 +254,50 @@ describe("steady state", () => {
       await b.engine.sync();
       expect(await localVar("d1")).toBe("20");
       expect(b.engine.snapshot.docStates.d1).toBe("synced");
+    });
+  });
+
+  it("carries where a copy of a share link came from to the other device", async () => {
+    const origin = (sharedAt: number): Origin => ({
+      docId: "d1",
+      copyId: "c1",
+      shareId: "abcdefghijkl",
+      sourceId: "owner-doc",
+      root: true,
+      sharedAt,
+      givenName: "Bracket",
+      base: { name: "Bracket", doc: withVar(String(sharedAt)) },
+      undo: {
+        base: { name: "Bracket", doc: createDocument() },
+        sharedAt: 0,
+        givenName: "Bracket",
+        after: { name: "Bracket", doc: createDocument() },
+      },
+    });
+    const { a, b } = await pair();
+    await on(a, async () => {
+      await putOrigins([origin(1)]);
+      await edit("d1", "11");
+      await a.engine.sync();
+    });
+    await on(b, async () => {
+      await b.engine.sync();
+      const got = await getOrigin("d1");
+      expect(got).toMatchObject({ copyId: "c1", shareId: "abcdefghijkl", sharedAt: 1 });
+      expect(got!.undo).toBeUndefined(); // an undo stays on its device
+    });
+    // The copy takes an update on A: B learns the new version too.
+    await on(a, async () => {
+      await putOrigins([origin(2)]);
+      await edit("d1", "12");
+      await a.engine.sync();
+    });
+    await on(b, async () => {
+      await b.engine.sync();
+      expect((await getOrigin("d1"))!.sharedAt).toBe(2);
+      // Deleting the document forgets it.
+      await deleteDoc("d1");
+      expect(await getOrigin("d1")).toBeUndefined();
     });
   });
 

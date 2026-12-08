@@ -219,3 +219,6 @@ a.text-btn {
   border-color: var(--accent);
   color: var(--text-2);
 }
+.update-breaks {
+  margin-top: 4px;
+}
