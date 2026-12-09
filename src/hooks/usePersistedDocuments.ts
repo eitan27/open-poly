@@ -39,7 +39,10 @@ import {
 } from "../storage/db";
 import { copyName, dedupeName, isUntitled, nextUntitled } from "../storage/docNames";
 import { SITE_TITLE } from "../lib/site";
-import { parseDocFile, serializeDocFile } from "../storage/docFile";
+import { serializeDocFile } from "../storage/docFile";
+import { planImport, remapAssembly, zipBundle, type BundleDoc, type UploadFile } from "../storage/bundle";
+import { effectiveParent, folderPath, listFolders, type Folder } from "../storage/folders";
+import { createFolder } from "../storage/folderOps";
 import { CorruptDocError } from "../storage/docErrors";
 import type { Selection } from "../selection/types";
 import type { FeatureMesh, ViewportApi } from "../viewport/types";
@@ -99,7 +102,8 @@ export interface UsePersistedDocumentsResult {
   deleteDocument: (id: string) => Promise<void>;
   renameDocument: (id: string, name: string) => Promise<void>;
   exportDocument: (id: string) => Promise<void>;
-  importDocumentFile: (file: File) => Promise<string | null>;
+  exportDocuments: (rootFolderId: string | null, filename: string) => Promise<number>;
+  importDocuments: (uploads: UploadFile[]) => Promise<ImportResult>;
   /** Persist the working document now (Drive sync calls this before a pass). */
   flushSave: () => Promise<void>;
   /** True if the working document hasn't changed since it was last flushed or
@@ -520,47 +524,151 @@ export function usePersistedDocuments({
   }, []);
 
   /** Save a document as `.openpoly.json` (envelope + parametric doc; cached
-   *  meshes deliberately excluded — see storage/docFile.ts). */
+   *  meshes deliberately excluded — see storage/docFile.ts). The file carries
+   *  the document's id so that importing it alongside an assembly that uses it
+   *  keeps the assembly pointing at it (storage/bundle.ts). */
   const exportDocument = useCallback(
     async (id: string) => {
       if (id === docIdRef.current) await flushSave(); // export the latest edits
       const record = await loadDoc(id);
       if (!record) return;
-      const blob = new Blob([serializeDocFile(record.name, record.doc, record.assembly)], { type: "application/json" });
+      const text = serializeDocFile(record.name, record.doc, record.assembly, { id: record.id });
+      const blob = new Blob([text], { type: "application/json" });
       downloadBlobRef.current(blob, `${safeFilenameRef.current(record.name)}.openpoly.json`);
     },
     [flushSave],
   );
 
-  /** Import a `.openpoly.json` file as a NEW document (fresh id — an import
-   *  must never overwrite an existing doc) and open it. Resolves an error
-   *  message for the dialog to show, or null on success. */
-  const importDocumentFile = useCallback(
-    async (file: File): Promise<string | null> => {
-      let parsed: ReturnType<typeof parseDocFile>;
-      try {
-        parsed = parseDocFile(await file.text());
-      } catch (err) {
-        return String((err as Error).message ?? err);
+  /** Save several documents as one .zip, each in a directory named after its
+   *  folder. `rootFolderId` = export that folder and everything in it (the
+   *  zip's top directory is the folder itself); null = every document. Resolves
+   *  how many were saved; a document that can't be read is skipped, not fatal. */
+  const exportDocuments = useCallback(
+    async (rootFolderId: string | null, filename: string): Promise<number> => {
+      await flushSave(); // the open document's latest edits, if it's included
+      const [metas, folders] = await Promise.all([listMeta(), listFolders()]);
+      const byId = new Map(folders.map((f) => [f.id, f]));
+      // The exported folder's own path is cut off above it: it becomes the top.
+      const cut = rootFolderId ? folderPath(folders, byId.get(rootFolderId)?.parentId).length : 0;
+      const docs: BundleDoc[] = [];
+      for (const m of metas) {
+        const path = folderPath(folders, m.folderId);
+        if (rootFolderId) {
+          const chain = folderChain(folders, m.folderId);
+          if (!chain.includes(rootFolderId)) continue;
+        }
+        const record = await loadDoc(m.id).catch(() => undefined);
+        if (!record) continue;
+        docs.push({
+          id: record.id,
+          name: record.name,
+          doc: record.doc,
+          ...(record.assembly ? { assembly: record.assembly } : {}),
+          folder: path.slice(cut),
+        });
       }
-      captureThumb(docIdRef.current!);
-      await flushSave();
-      const metas = await listMeta();
-      const now = Date.now();
-      const record: StoredDoc = {
-        id: genId(),
-        name: dedupeName(
-          parsed.name,
-          metas.map((m) => m.name),
-        ),
-        doc: migrateDocument(parsed.doc),
-        ...(parsed.assembly ? { assembly: parsed.assembly } : {}),
-        createdAt: now,
-        updatedAt: now,
+      if (!docs.length) return 0;
+      // Every folder in what's exported, so empty ones come along too.
+      const folderPaths = folders
+        .filter((f) => !rootFolderId || folderChain(folders, f.id).includes(rootFolderId))
+        .map((f) => folderPath(folders, f.id).slice(cut));
+      const bytes = zipBundle(docs, folderPaths);
+      downloadBlobRef.current(new Blob([bytes as BlobPart], { type: "application/zip" }), filename);
+      return docs.length;
+    },
+    [flushSave],
+  );
+
+  /** Import picked/dropped files — `.openpoly.json` files, `.zip`s of them, a
+   *  directory — as NEW documents (fresh ids: an import must never overwrite
+   *  one). Directories become folders, merged into same-named ones; the
+   *  assemblies in the batch are pointed at the new copies of their parts.
+   *  A lone document at the top level is opened, as a single import always
+   *  was; a batch is left in the list. */
+  const importDocuments = useCallback(
+    async (uploads: UploadFile[]): Promise<ImportResult> => {
+      const plan = planImport(uploads);
+      const result: ImportResult = {
+        imported: 0,
+        errors: plan.errors.map((e) => `${e.source}: ${e.message}`),
+        skipped: plan.skipped,
+        opened: false,
+        folderIds: [],
+        foldersMade: 0,
       };
-      await putDoc(record);
-      adoptRecord(record);
-      return null;
+      if (!plan.items.length && !plan.folders.length) return result;
+      // Every new id first, so an assembly can point at a part imported after it.
+      const newIds = plan.items.map(() => genId());
+      const idMap = new Map<string, string>();
+      plan.items.forEach((it, i) => it.originalId && idMap.set(it.originalId, newIds[i]));
+
+      const metas = await listMeta();
+      let folders = await listFolders();
+      const folderIds = new Set<string>();
+      /** The folder for a path, made where missing; an existing folder with
+       *  the same name at that level is used (a merge). */
+      const ensureFolder = async (names: string[]): Promise<string | null> => {
+        let parent: string | null = null;
+        for (const name of names) {
+          const byId = new Map(folders.map((f) => [f.id, f]));
+          const found: Folder | undefined = folders.find(
+            (f) => f.name === name && effectiveParent(f.parentId, byId) === parent,
+          );
+          const folder: Folder = found ?? (await createFolder(name, parent));
+          if (!found) {
+            folders = [...folders, folder];
+            result.foldersMade++;
+          }
+          if (parent === null) folderIds.add(folder.id);
+          parent = folder.id;
+        }
+        return parent;
+      };
+      // Names already used in each folder, for "Name 2" on a clash.
+      const namesIn = new Map<string | null, string[]>();
+      const startById = new Map(folders.map((f) => [f.id, f]));
+      for (const m of metas) {
+        const key = effectiveParent(m.folderId, startById);
+        namesIn.set(key, [...(namesIn.get(key) ?? []), m.name]);
+      }
+      const openOne = plan.items.length === 1 && plan.items[0].folder.length === 0 && !plan.folders.length;
+      if (openOne) {
+        captureThumb(docIdRef.current!);
+        await flushSave();
+      }
+      // Folders the manifest lists, empty ones included. One that fails here
+      // is tried again (and reported) with the documents in it.
+      for (const names of plan.folders) await ensureFolder(names).catch(() => {});
+      const now = Date.now();
+      let first: StoredDoc | null = null;
+      for (let i = 0; i < plan.items.length; i++) {
+        const it = plan.items[i];
+        try {
+          const folderId = await ensureFolder(it.folder);
+          const taken = namesIn.get(folderId) ?? [];
+          const name = dedupeName(it.name, taken);
+          namesIn.set(folderId, [...taken, name]);
+          const record: StoredDoc = {
+            id: newIds[i],
+            name,
+            doc: migrateDocument(it.doc),
+            ...(it.assembly ? { assembly: remapAssembly(it.assembly, idMap) } : {}),
+            createdAt: now,
+            updatedAt: now,
+          };
+          await putDoc(record, folderId ? { folderId } : {});
+          first ??= record;
+          result.imported++;
+        } catch (err) {
+          result.errors.push(`${it.source}: ${String((err as Error)?.message ?? err)}`);
+        }
+      }
+      result.folderIds = [...folderIds];
+      if (openOne && first) {
+        adoptRecord(first);
+        result.opened = true;
+      }
+      return result;
     },
     [flushSave, adoptRecord, captureThumb],
   );
@@ -627,11 +735,38 @@ export function usePersistedDocuments({
     deleteDocument,
     renameDocument,
     exportDocument,
-    importDocumentFile,
+    exportDocuments,
+    importDocuments,
     flushSave,
     canReplaceActive,
     adoptExternalRecord,
   };
+}
+
+/** What an import did, for the Documents dialog to report. */
+export interface ImportResult {
+  imported: number;
+  /** "<file>: <why>" for each file that couldn't be imported. */
+  errors: string[];
+  /** Files that weren't documents (not .json), left alone. */
+  skipped: number;
+  /** A lone document was imported and opened (the dialog closes). */
+  opened: boolean;
+  /** Top-level folders the import made or merged into, to expand in the list. */
+  folderIds: string[];
+  /** Folders it had to make (not counting ones merged into). */
+  foldersMade: number;
+}
+
+/** A folder and its ancestors, nearest first; [] for the top level. */
+function folderChain(folders: readonly Folder[], folderId: string | null | undefined): string[] {
+  const byId = new Map(folders.map((f) => [f.id, f]));
+  const chain: string[] = [];
+  for (let at = effectiveParent(folderId, byId); at && !chain.includes(at);) {
+    chain.push(at);
+    at = effectiveParent(byId.get(at)!.parentId, byId);
+  }
+  return chain;
 }
 
 /** The record the working document saves as. An assembly carries no meshes:

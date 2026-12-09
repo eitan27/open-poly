@@ -34,6 +34,9 @@ import type { DocSyncState, KeptOnDevice } from "../sync/engine";
 import { keptMessage } from "../sync/keptNotice";
 import { DriveError, type RemoteDoc } from "../sync/driveApi";
 import { Modal } from "./Modal";
+import { uploadsFromDrop, uploadsFromFiles } from "./collectUploads";
+import { bundleFilename, type UploadFile } from "../storage/bundle";
+import type { ImportResult } from "../hooks/usePersistedDocuments";
 import { DeleteDialog } from "./DeleteDialog";
 import { cloudDeleteCopy, docDeleteCopy, folderDeleteCopy } from "./deleteCopy";
 
@@ -131,9 +134,12 @@ interface Props {
   onRename: (id: string, name: string) => Promise<void>;
   /** Save as `.openpoly.json` (does not switch documents). */
   onExport: (id: string) => Promise<void>;
-  /** Import a `.openpoly.json` file as a new document (opens it). Resolves an
-   *  error message to display, or null on success. */
-  onImport: (file: File) => Promise<string | null>;
+  /** Save a folder and everything in it (null: every document) as a .zip.
+   *  Resolves how many documents went in. */
+  onExportMany: (folderId: string | null, filename: string) => Promise<number>;
+  /** Import `.openpoly.json` files, .zips of them, or a directory as new
+   *  documents, folders and all. A lone document is opened. */
+  onImport: (uploads: UploadFile[]) => Promise<ImportResult>;
   drive?: DocsDriveProps | null;
 }
 
@@ -147,6 +153,7 @@ export function DocumentsDialog({
   onDelete,
   onRename,
   onExport,
+  onExportMany,
   onImport,
   drive,
 }: Props) {
@@ -179,6 +186,8 @@ export function DocumentsDialog({
   };
   const [busy, setBusy] = useState(false);
   const [importError, setImportError] = useState<string | null>(null);
+  // What the last import or Export all did ("Imported 12 documents…").
+  const [importNote, setImportNote] = useState<string | null>(null);
   // Set when Open/Duplicate/Rename/Delete/Export throws (most commonly: the
   // document is corrupt, or vanished under a concurrent action) — shown as a
   // banner instead of a silent no-op / unhandled rejection. "corrupted" gets
@@ -310,6 +319,7 @@ export function DocumentsDialog({
     setMoving(null);
     setActionError(null);
     setImportError(null);
+    setImportNote(null);
     setKeptNote(null);
     try {
       await action();
@@ -559,20 +569,53 @@ export function DocumentsDialog({
     },
   });
 
-  // Import a picked/dropped file. Success switches to the imported doc and
-  // closes; failure keeps the dialog open with the (readable) error.
-  const importFile = async (file: File) => {
+  // Import what was picked/dropped. A lone document is opened and the dialog
+  // closes, as before; a batch stays here with a summary, its folders open.
+  const importUploads = async (read: Promise<UploadFile[]>) => {
     setBusy(true);
     setImportError(null);
+    setImportNote(null);
     setActionError(null);
     try {
-      const err = await onImport(file);
-      if (err) setImportError(err);
-      else onClose();
+      const r = await onImport(await read);
+      if (r.opened && !r.errors.length) return onClose();
+      const parts: string[] = [];
+      if (r.imported) parts.push(`Imported ${r.imported} document${r.imported === 1 ? "" : "s"}.`);
+      else if (r.foldersMade) parts.push(`Made ${r.foldersMade} folder${r.foldersMade === 1 ? "" : "s"}.`);
+      if (r.skipped)
+        parts.push(
+          `Skipped ${r.skipped} file${r.skipped === 1 ? "" : "s"} that ${r.skipped === 1 ? "isn't a document" : "aren't documents"}.`,
+        );
+      if (parts.length) setImportNote(parts.join(" "));
+      if (r.errors.length === 1) {
+        setImportError(`Couldn't import ${r.errors[0]}`);
+      } else if (r.errors.length) {
+        const shown = r.errors.slice(0, 5).join("\n");
+        const more = r.errors.length > 5 ? `\n…and ${r.errors.length - 5} more.` : "";
+        setImportError(`Couldn't import ${r.errors.length} file${r.errors.length === 1 ? "" : "s"}:\n${shown}${more}`);
+      } else if (!r.imported && !r.skipped && !r.foldersMade) {
+        setImportError("Nothing to import.");
+      } else if (!r.imported && !r.foldersMade) {
+        setImportError(
+          "No Open Poly documents found. Import takes .openpoly.json files, .zip files of them, or a folder.",
+        );
+      }
+      if (r.folderIds.length) setExpanded(new Set([...readExpanded(), ...r.folderIds]));
+      reload();
+    } catch (err) {
+      setImportError(String((err as Error)?.message ?? err));
     } finally {
       setBusy(false);
     }
   };
+
+  // Export a folder (null: everything) as a .zip.
+  const exportMany = (folderId: string | null, label: string) =>
+    run(async () => {
+      const n = await onExportMany(folderId, bundleFilename(label));
+      if (!n)
+        throw new Error(folderId ? `"${label}" has no documents on this device to export.` : "No documents to export.");
+    });
 
   /** The "Move to…" picker under a row: every folder it may go into. */
   const renderMovePicker = (item: Item) => {
@@ -707,6 +750,14 @@ export function DocumentsDialog({
               />
               <button className="text-btn" disabled={busy} onClick={() => setMoving(moving?.id === f.id ? null : item)}>
                 Move to…
+              </button>
+              <button
+                className="text-btn"
+                disabled={busy || !contentsOf(f.id).docIds.length}
+                title="Save this folder and everything in it as a .zip, to import elsewhere"
+                onClick={() => void exportMany(f.id, f.name)}
+              >
+                Export
               </button>
               <button
                 className="text-btn"
@@ -901,8 +952,8 @@ export function DocumentsDialog({
       onDragOver={(e) => e.preventDefault()}
       onDrop={(e) => {
         e.preventDefault();
-        const file = e.dataTransfer.files?.[0];
-        if (file) void importFile(file);
+        // One import at a time: the buttons are disabled while busy, a drop isn't.
+        if (!busy && e.dataTransfer.files?.length) void importUploads(uploadsFromDrop(e.dataTransfer));
       }}
     >
       <div className="docs-header">
@@ -913,27 +964,37 @@ export function DocumentsDialog({
         <button
           className="text-btn"
           disabled={busy}
-          title="Import a document from an Open Poly .json file"
+          title="Import Open Poly documents: .openpoly.json files or a .zip of them (or drop a folder here)"
           onClick={() => fileInputRef.current?.click()}
         >
-          Import from JSON
+          Import…
+        </button>
+        <button
+          className="text-btn"
+          disabled={busy || !metas?.length}
+          title="Save every document on this device, in its folders, as one .zip — to import on another device or site"
+          onClick={() => void exportMany(null, "Open Poly documents")}
+        >
+          Export all
         </button>
         <input
           ref={fileInputRef}
           type="file"
-          accept=".json,application/json"
+          multiple
+          accept=".json,application/json,.zip,application/zip"
           style={{ display: "none" }}
           onChange={(e) => {
-            const file = e.target.files?.[0];
+            const files = [...(e.target.files ?? [])];
             e.target.value = ""; // re-picking the same file fires again
-            if (file) void importFile(file);
+            if (files.length) void importUploads(uploadsFromFiles(files));
           }}
         />
         <button className="row-icon docs-close" title="Close (Esc)" onClick={onClose}>
           ✕
         </button>
       </div>
-      {importError && <p className="docs-error">{importError}</p>}
+      {importNote && <p className="docs-attention">{importNote}</p>}
+      {importError && <p className="docs-error docs-import-error">{importError}</p>}
       {keptNote && <p className="docs-attention">{keptNote}</p>}
       {actionError && (
         <p className="docs-error">

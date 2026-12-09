@@ -87,6 +87,7 @@ check(
   "export envelope shape",
   envelope.format === "openpoly-doc" &&
     envelope.version === 1 &&
+    envelope.id === activeId &&
     envelope.name === "ThumbDoc" &&
     Array.isArray(envelope.doc.features),
   Object.keys(envelope).join(","),
@@ -121,7 +122,11 @@ await page.locator(".docs-btn").click();
 await page.locator('.docs-dialog input[type="file"]').setInputFiles(badPath);
 await page.waitForTimeout(300);
 const err = (await page.locator(".docs-error").textContent())?.trim();
-check("corrupt import shows a readable error", err === "Not an Open Poly document file.", err);
+check(
+  "corrupt import shows a readable error",
+  err === "Couldn't import openpoly-bad.json: Not an Open Poly document file.",
+  err,
+);
 check("dialog stayed open", (await page.locator(".docs-dialog").count()) === 1);
 
 await page.screenshot({ path: "/tmp/openpoly-multidoc-files.png" });

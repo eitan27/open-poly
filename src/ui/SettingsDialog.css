@@ -465,6 +465,11 @@
   padding: 6px 10px;
   margin: 0 0 10px;
 }
+/* An import's list of failed files, one per line. */
+.docs-import-error {
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
 
 /* All · Parts · Assemblies, above the list. */
 .docs-tabs {
