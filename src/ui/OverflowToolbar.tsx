@@ -99,12 +99,18 @@ export function OverflowToolbar({ className, items, showShortcuts, openRequest, 
   const moreRef = useRef<HTMLDivElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   /** The open ▾ dropdown or split button, for its outside-click close. */
+  // The open choices dropdown's wrapper and menu, and the open split menu's.
+  // Separate pairs: the two can be up for a moment together (a shortcut opens
+  // Body's dropdown over a split menu, which then closes), and one shared ref
+  // would be nulled by the closing one under the menu still showing. On a
+  // phone the menu is drawn outside its wrapper (see AnchoredMenu), so a tap
+  // in it counts as inside through its own ref.
   const dropdownRef = useRef<HTMLDivElement>(null);
-  /** The open menu itself: on a phone it's drawn outside its button's wrapper
-   *  (see AnchoredMenu), so a tap in it is "inside" through this, not dropdownRef. */
   const menuRef = useRef<HTMLDivElement>(null);
-  const inMenu = (t: EventTarget | null) =>
-    !!dropdownRef.current?.contains(t as Node) || !!menuRef.current?.contains(t as Node);
+  const splitRef = useRef<HTMLDivElement>(null);
+  const splitMenuRef = useRef<HTMLDivElement>(null);
+  const inside = (t: EventTarget | null, ...refs: RefObject<HTMLDivElement | null>[]) =>
+    refs.some((r) => r.current?.contains(t as Node));
 
   // On a phone the grouped bar scrolls instead of fitting: every button stays
   // on it, icon-only.
@@ -237,7 +243,7 @@ export function OverflowToolbar({ className, items, showShortcuts, openRequest, 
     // Only one menu at a time: opening Body's closes an open split menu.
     setOpenSplit(null);
     const onDown = (e: MouseEvent) => {
-      if (!inMenu(e.target)) {
+      if (!inside(e.target, dropdownRef, menuRef)) {
         openDropdownRef.current?.onChoicesOpenChange?.(false);
       }
     };
@@ -248,7 +254,7 @@ export function OverflowToolbar({ className, items, showShortcuts, openRequest, 
   useEffect(() => {
     if (!openSplit) return;
     const onDown = (e: MouseEvent) => {
-      if (!inMenu(e.target)) setOpenSplit(null);
+      if (!inside(e.target, splitRef, splitMenuRef)) setOpenSplit(null);
     };
     // Escape closes the menu and nothing else: capture phase, stopped, so the
     // app's own Escape (deselect, cancel) doesn't also run on the same press.
@@ -289,8 +295,11 @@ export function OverflowToolbar({ className, items, showShortcuts, openRequest, 
     const M = 6;
     const dx = r.left < s.left + M ? r.left - s.left - M : r.right > s.right - M ? r.right - s.right + M : 0;
     if (!dx) return;
-    ownScrollUntil.current = performance.now() + 300;
+    const before = strip.scrollLeft;
     strip.scrollLeft += dx;
+    // Only a scroll that happened raises a scroll event to excuse; at either
+    // end the position is clamped and nothing moves.
+    if (strip.scrollLeft !== before) ownScrollUntil.current = performance.now() + 300;
   };
 
   // A scrolled bar would leave a fixed-position menu behind: close it instead.
@@ -302,16 +311,21 @@ export function OverflowToolbar({ className, items, showShortcuts, openRequest, 
     const el = scrollRef.current;
     if (!scrolling || !el) return;
     // Rotating or resizing moves the buttons too.
+    const close = () => closeAllRef.current();
     const onScroll = () => {
-      // Our own scroll, bringing a button fully into view as its menu opens.
-      if (performance.now() < ownScrollUntil.current) return;
-      closeAllRef.current();
+      // Our own scroll, bringing a button fully into view as its menu opens:
+      // excused once, so the user's next swipe still closes the menu.
+      if (performance.now() < ownScrollUntil.current) {
+        ownScrollUntil.current = 0;
+        return;
+      }
+      close();
     };
     el.addEventListener("scroll", onScroll, { passive: true });
-    window.addEventListener("resize", onScroll);
+    window.addEventListener("resize", close);
     return () => {
       el.removeEventListener("scroll", onScroll);
-      window.removeEventListener("resize", onScroll);
+      window.removeEventListener("resize", close);
     };
   }, [scrolling, closeAllRef]);
 
@@ -388,7 +402,7 @@ export function OverflowToolbar({ className, items, showShortcuts, openRequest, 
       const allOff = item.variants.every((v) => v.disabled);
       const others = item.variants.map((v) => v.label).join(", ");
       return (
-        <div className="tb-split" key={item.id} ref={open ? dropdownRef : undefined}>
+        <div className="tb-split" key={item.id} ref={open ? splitRef : undefined}>
           <button
             {...common}
             className={`tb-split-face${compact ? " tb-compact" : ""}`}
@@ -421,7 +435,7 @@ export function OverflowToolbar({ className, items, showShortcuts, openRequest, 
             ▾
           </button>
           {open && (
-            <AnchoredMenu anchor={dropdownRef} fixed={scrolling} host={barRef.current} menuRef={menuRef}>
+            <AnchoredMenu anchor={splitRef} fixed={scrolling} host={barRef.current} menuRef={splitMenuRef}>
               {item.variants.map((v) => (
                 <button
                   key={v.id}

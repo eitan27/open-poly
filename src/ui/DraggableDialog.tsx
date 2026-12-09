@@ -44,14 +44,21 @@ export function DraggableDialog({
   const [delta, setDelta] = useState({ x: 0, y: 0 });
   const ref = useRef<HTMLDivElement>(null);
   // Decided once, at open: a phone rotating under an open dialog keeps it where it is.
-  const [wantPin] = useState(() => isPhone() && /(^|\s)feature-dialog(\s|$)/.test(rest.className ?? ""));
-  const [pin, setPin] = useState<{ left: number; top: number } | null>(null);
+  const [phoneFeature] = useState(() => isPhone() && /(^|\s)feature-dialog(\s|$)/.test(rest.className ?? ""));
+  // Where a phone pins it: undefined until decided, null for "not pinned".
+  const [pin, setPin] = useState<{ left: number; top: number } | null | undefined>(phoneFeature ? undefined : null);
 
   useLayoutEffect(() => {
-    if (wantPin && ref.current) setPin(phoneCorner(ref.current));
-  }, [wantPin]);
+    if (!phoneFeature || !ref.current) return;
+    // One dialog to the corner: a second opened over one already there (a
+    // sketch pattern over the sketch's edit panel) keeps its own place rather
+    // than landing exactly on top of it. Looked up here, after the commit, so
+    // a dialog that replaced another in the same update isn't put off by it.
+    const taken = [...document.querySelectorAll("[data-phone-pinned]")].some((d) => d !== ref.current);
+    setPin(taken ? null : phoneCorner(ref.current));
+  }, [phoneFeature]);
   // On a phone, a feature dialog opens without the keyboard (see keepKeyboardDown).
-  useLayoutEffect(() => (wantPin && ref.current ? keepKeyboardDown(ref.current) : undefined), [wantPin]);
+  useLayoutEffect(() => (phoneFeature && ref.current ? keepKeyboardDown(ref.current) : undefined), [phoneFeature]);
 
   // Re-run whenever the dialog moves (drag, or the caller re-anchoring it).
   // Converges in one step: once shifted, shiftIntoView returns {0, 0}.
@@ -59,7 +66,7 @@ export function DraggableDialog({
   const top = style?.top;
   useLayoutEffect(() => {
     const el = ref.current;
-    if (!el || (wantPin && !pin)) return;
+    if (!el || pin === undefined) return;
     const fit = () => {
       const s = shiftIntoView(el.getBoundingClientRect(), window.innerWidth, window.innerHeight);
       if (s.x || s.y) setDelta((d) => ({ x: d.x + s.x, y: d.y + s.y }));
@@ -72,7 +79,7 @@ export function DraggableDialog({
       ro?.disconnect();
       window.removeEventListener("resize", fit);
     };
-  }, [delta, left, top, baseTransform, wantPin, pin]);
+  }, [delta, left, top, baseTransform, pin]);
 
   const startDrag = (e: PointerEvent<HTMLDivElement>) => {
     if (!(e.target as HTMLElement).closest("[data-drag-handle]")) return;
@@ -96,7 +103,13 @@ export function DraggableDialog({
   const placed = pin ? { ...style, left: pin.left, top: pin.top, right: "auto", bottom: "auto" } : style;
 
   return (
-    <div {...rest} ref={ref} style={{ ...placed, transform }} onPointerDown={startDrag}>
+    <div
+      {...rest}
+      ref={ref}
+      style={{ ...placed, transform }}
+      onPointerDown={startDrag}
+      data-phone-pinned={pin ? "" : undefined}
+    >
       {children}
     </div>
   );
