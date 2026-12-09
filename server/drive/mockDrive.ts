@@ -27,6 +27,9 @@ export interface MockFile {
   content?: string;
   /** The contentHints thumbnail, served back at `thumbnailLink`. */
   thumbnail?: { image: string; mimeType: string };
+  /** Has an `anyone`/`reader` permission (id "anyoneWithLink", as on Google):
+   *  readable with an API key and no login. */
+  anyone?: boolean;
 }
 
 interface Meta {
@@ -88,6 +91,22 @@ export async function handleMockDrive(
   }
 
   const auth = request.headers.get("authorization") ?? "";
+
+  // A public file read with an API key and no login — how /api/view reads a
+  // shared bundle. Like Google, a file that isn't public (or is trashed) is
+  // simply not found.
+  const keyRead = path.match(/^\/drive\/v3\/files\/([^/]+)$/);
+  if (keyRead && !auth && url.searchParams.get("key") && request.method === "GET") {
+    const owner = await kv.get(`mockdrive-public:${keyRead[1]}`);
+    const raw = owner ? await kv.get(`mockdrive:${owner}:${keyRead[1]}`) : null;
+    const f = raw ? (JSON.parse(raw) as MockFile) : null;
+    if (!f || !f.anyone || f.trashed) return error(404, `File not found: ${keyRead[1]}.`, "notFound");
+    if (url.searchParams.get("alt") === "media") {
+      return new Response(f.content ?? "", { status: 200, headers: { "content-type": f.mimeType } });
+    }
+    return error(400, "Mock Drive serves only alt=media to key reads", "badRequest");
+  }
+
   const user = auth.startsWith("Bearer ") ? parseMockAccessToken(auth.slice(7), now()) : null;
   if (!user) return error(401, "Invalid Credentials", "authError");
   // Like Google, revoking the grant kills outstanding access tokens too.
@@ -108,7 +127,7 @@ export async function handleMockDrive(
   };
   const save = (f: MockFile) => kv.put(prefix + f.id, JSON.stringify(f));
   const publicView = (f: MockFile) => {
-    const { content: _content, thumbnail, ...rest } = f;
+    const { content: _content, thumbnail, anyone: _anyone, ...rest } = f;
     return thumbnail ? { ...rest, thumbnailLink: `${base}/thumbnail/${encodeURIComponent(user)}/${f.id}` } : rest;
   };
   const stamp = () => new Date(now()).toISOString();
@@ -169,6 +188,32 @@ export async function handleMockDrive(
     await save(f);
     return f;
   };
+
+  // Sharing: only what share links use — an `anyone`/`reader` grant, and its
+  // removal by Google's fixed id for it.
+  const permMatch = path.match(/^\/drive\/v3\/files\/([^/]+)\/permissions(?:\/([^/]+))?$/);
+  if (permMatch) {
+    const f = await load(permMatch[1]);
+    if (!f) return error(404, `File not found: ${permMatch[1]}.`, "notFound");
+    if (!permMatch[2] && request.method === "POST") {
+      const body = (await request.json().catch(() => ({}))) as { type?: string; role?: string };
+      if (body.type !== "anyone" || body.role !== "reader") {
+        return error(400, "Mock Drive supports only type=anyone, role=reader", "invalid");
+      }
+      f.anyone = true;
+      await save(f);
+      await kv.put(`mockdrive-public:${f.id}`, user);
+      return ok({ kind: "drive#permission", id: "anyoneWithLink", type: "anyone", role: "reader" });
+    }
+    if (permMatch[2] && request.method === "DELETE") {
+      if (permMatch[2] !== "anyoneWithLink" || !f.anyone) return error(404, "Permission not found", "notFound");
+      f.anyone = false;
+      await save(f);
+      await kv.delete(`mockdrive-public:${f.id}`);
+      return new Response(null, { status: 204 });
+    }
+    return error(405, "Method not allowed");
+  }
 
   const filesMatch = path.match(/^\/drive\/v3\/files(?:\/([^/]+))?$/);
   const uploadMatch = path.match(/^\/upload\/drive\/v3\/files(?:\/([^/]+))?$/);

@@ -19,6 +19,13 @@ const FOLDER_ID = "openpolyFolderId";
 const MOVED_AT = "openpolyMovedAt";
 const FOLDER_MIME = "application/vnd.google-apps.folder";
 const FOLDER_NAME = "Open Poly";
+/** Share-link bundles (src/share/bundle.ts) are tagged `share`, never `doc`,
+ *  so sync never lists one as a document; they live in their own folder,
+ *  outside the synced "Open Poly" tree. server/share/share.ts checks the tag. */
+export const SHARE_SUFFIX = ".openpoly-share.json";
+const SHARE_FOLDER_NAME = "Open Poly shared links";
+/** On a bundle: its link id, written by the server once the link exists. */
+const SHARE_ID = "openpolyShareId";
 const FIELDS = "id,name,version,modifiedTime,appProperties,size,thumbnailLink,parents";
 // Google's simple multipart upload tops out at 5 MB; STEP imports can push a
 // document past that, so larger bodies go through a resumable session.
@@ -44,6 +51,20 @@ export interface RemoteDoc {
   /** Not from Drive: the engine's annotation on a Drive-only document — the
    *  local folder its Drive folder mirrors, so a list can show where it is. */
   folderId?: string;
+}
+
+/** A share-link bundle file in Drive. */
+export interface RemoteShare {
+  fileId: string;
+  /** The shared document's Open Poly id. */
+  docId?: string;
+  /** The link id, once the server has made the link. */
+  shareId?: string;
+  /** The shared document's name when it was shared (from the file's name),
+   *  so a link outlives its document in the list. */
+  name: string;
+  /** When the bundle's content was written (Drive's modifiedTime, which we set). */
+  sharedAt: number;
 }
 
 /** A document folder in Drive (inside the "Open Poly" folder, or another
@@ -116,6 +137,16 @@ function toRemote(f: RawFile): RemoteDoc {
   };
 }
 
+function toRemoteShare(f: RawFile): RemoteShare {
+  return {
+    fileId: f.id,
+    ...(f.appProperties?.[DOC_ID] ? { docId: f.appProperties[DOC_ID] } : {}),
+    ...(f.appProperties?.[SHARE_ID] ? { shareId: f.appProperties[SHARE_ID] } : {}),
+    name: f.name.endsWith(SHARE_SUFFIX) ? f.name.slice(0, -SHARE_SUFFIX.length) : f.name,
+    sharedAt: Date.parse(f.modifiedTime) || 0,
+  };
+}
+
 function toRemoteFolder(f: RawFile): RemoteFolder {
   return {
     fileId: f.id,
@@ -140,6 +171,7 @@ export function createDriveApi(opts: DriveApiOptions) {
   const maxRetries = opts.maxRetries ?? 5;
   const base = opts.apiBase.replace(/\/$/, "");
   let folderId: string | null = null;
+  let shareFolderId: string | null = null;
 
   /** One Drive call: bearer auth, one re-mint on 401, exponential backoff on
    *  rate limits and server errors (Google's documented retry policy). */
@@ -262,8 +294,48 @@ export function createDriveApi(opts: DriveApiOptions) {
     return toRemote((await res.json()) as RawFile);
   }
 
+  /** "Open Poly shared links", at the top of the user's Drive. */
+  async function ensureShareFolder(): Promise<string> {
+    if (shareFolderId) return shareFolderId;
+    const found = await list(`appProperties has { key='${KIND}' and value='sharedir' } and trashed = false`);
+    if (found.length) return (shareFolderId = found[0].id);
+    const res = await request(`${base}/drive/v3/files?fields=id`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ name: SHARE_FOLDER_NAME, mimeType: FOLDER_MIME, appProperties: { [KIND]: "sharedir" } }),
+    });
+    return (shareFolderId = ((await res.json()) as { id: string }).id);
+  }
+
   return {
     ensureFolder,
+
+    /** Every share-link bundle in the user's Drive (not trashed). */
+    async listShares(): Promise<RemoteShare[]> {
+      return (await list(`appProperties has { key='${KIND}' and value='share' } and trashed = false`)).map(
+        toRemoteShare,
+      );
+    },
+
+    /** Write a bundle: a new file (no `fileId`) or new content for one. Its
+     *  modifiedTime is set to `sharedAt`, so a listing tells every device how
+     *  old the shared version is. */
+    async putShare(
+      fileId: string | null,
+      p: { name: string; docId: string; content: string; sharedAt: number },
+    ): Promise<RemoteShare> {
+      const meta = {
+        name: `${p.name}${SHARE_SUFFIX}`,
+        appProperties: { [KIND]: "share", [DOC_ID]: p.docId },
+        ...edited(p.sharedAt),
+      };
+      const created = await upload(
+        fileId,
+        fileId ? meta : { ...meta, mimeType: "application/json", parents: [await ensureShareFolder()] },
+        p.content,
+      );
+      return { fileId: created.fileId, docId: p.docId, name: p.name, sharedAt: p.sharedAt };
+    },
 
     /** Every Open Poly document file in the user's Drive (not trashed). */
     async listDocs(): Promise<RemoteDoc[]> {
@@ -392,7 +464,8 @@ export function createDriveApi(opts: DriveApiOptions) {
       return { version: String(((await res.json()) as RawFile).version) };
     },
 
-    /** Move to Drive's trash (recoverable there for 30 days), never delete. */
+    /** Move to Drive's trash (recoverable there for 30 days), never delete.
+     *  Also how a stopped share's bundle is put away. */
     async trash(fileId: string): Promise<void> {
       await request(`${base}/drive/v3/files/${fileId}`, {
         method: "PATCH",

@@ -8,4 +8,8 @@
     <loc>https://openpoly.dev/privacy</loc>
     <changefreq>yearly</changefreq>
   </url>
+  <url>
+    <loc>https://openpoly.dev/terms</loc>
+    <changefreq>yearly</changefreq>
+  </url>
 </urlset>

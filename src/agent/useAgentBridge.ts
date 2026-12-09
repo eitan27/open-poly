@@ -40,6 +40,7 @@ import type { Document } from "../document/types";
 import type { SectionViewState } from "../document/sectionView";
 import type { Selection } from "../selection/types";
 import type { ViewName, ViewportApi } from "../viewport/types";
+import { READ_ONLY } from "../share/viewMode";
 
 interface BridgeDeps {
   doc: Document;
@@ -219,6 +220,8 @@ export function useAgentBridge(deps: BridgeDeps): AgentBridge {
     // connection can never succeed, so skip it — no reconnection churn, and the
     // "Agent connected" badge (gated on status === "connected") stays hidden.
     if (!isLocalDeployment()) return;
+    // Nor in a share link's viewer, which is read-only.
+    if (READ_ONLY) return;
     const client = new BridgeClient({
       sessionId: sessionIdRef.current,
       conventions: { units: "mm", up: "z", operations: OPERATION_NAMES, reads: READ_NAMES },

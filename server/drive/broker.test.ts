@@ -83,6 +83,7 @@ describe("config", () => {
       apiBase: "/api/mock-drive",
       connected: false,
       email: null,
+      sharing: true,
     });
   });
 });

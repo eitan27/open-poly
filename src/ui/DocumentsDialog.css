@@ -245,3 +245,8 @@
     padding: 5px 10px;
   }
 }
+
+/* "🔗 Shared": the document has a public share link. */
+.docs-shared {
+  color: var(--accent-soft);
+}

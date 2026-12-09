@@ -39,6 +39,8 @@ export interface FolderDeleteFacts {
   usedIn: string[];
   /** No connection to Google Drive right now. */
   offline?: boolean;
+  /** Of `docs`, how many have a public share link (deleting them stops it). */
+  shared?: number;
 }
 
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
@@ -76,7 +78,12 @@ export function folderDeleteCopy(f: FolderDeleteFacts): DeleteCopy<"keep" | "all
   return {
     title: `Delete “${f.name}”?`,
     message: `It holds ${holds}.`,
-    warning: f.usedIn.length ? `Parts in it are used in ${quoteList(f.usedIn)}.` : null,
+    warning: joinWarnings(
+      f.usedIn.length ? `Parts in it are used in ${quoteList(f.usedIn)}.` : null,
+      f.shared
+        ? `${f.shared === 1 ? "1 document in it has a public link" : `${f.shared} documents in it have public links`}: deleting everything in it stops ${f.shared === 1 ? "that link" : "them"}.`
+        : null,
+    ),
     choices: [
       {
         key: "keep",
@@ -96,6 +103,8 @@ export function folderDeleteCopy(f: FolderDeleteFacts): DeleteCopy<"keep" | "all
   };
 }
 
+const joinWarnings = (...lines: (string | null)[]): string | null => lines.filter(Boolean).join(" ") || null;
+
 const quoteList = (names: string[]) => names.map((n) => `“${n}”`).join(", ");
 
 export interface DocDeleteFacts {
@@ -106,6 +115,8 @@ export interface DocDeleteFacts {
   usedIn: string[];
   /** No connection to Google Drive right now. */
   offline?: boolean;
+  /** It has a public share link, which deleting it stops. */
+  shared?: boolean;
 }
 
 /** A document's delete dialog: in Drive, remove it here or delete it
@@ -114,7 +125,14 @@ export function docDeleteCopy(d: DocDeleteFacts): DeleteCopy<"remove" | "everywh
   return {
     title: `Delete “${d.name}”?`,
     message: null,
-    warning: d.usedIn.length ? `It's used in ${quoteList(d.usedIn)}.` : null,
+    warning: joinWarnings(
+      d.usedIn.length ? `It's used in ${quoteList(d.usedIn)}.` : null,
+      d.shared
+        ? d.inDrive
+          ? "It has a public link. Deleting it everywhere stops the link; removing it from this device doesn't."
+          : "It has a public link, which stops working when it's deleted."
+        : null,
+    ),
     choices: d.inDrive
       ? d.offline
         ? [
@@ -141,11 +159,11 @@ export function docDeleteCopy(d: DocDeleteFacts): DeleteCopy<"remove" | "everywh
 }
 
 /** A document only in Google Drive (not on this device). */
-export function cloudDeleteCopy(name: string, offline = false): DeleteCopy<"trash"> {
+export function cloudDeleteCopy(name: string, offline = false, shared = false): DeleteCopy<"trash"> {
   return {
     title: `Delete “${name}”?`,
     message: "It's only in Google Drive, not on this device.",
-    warning: null,
+    warning: shared ? "It has a public link, which stops working when it's deleted." : null,
     choices: [
       offline
         ? { key: "trash", label: "Delete", note: NEEDS_CONNECTION_TO_TRASH, danger: true, disabled: true }

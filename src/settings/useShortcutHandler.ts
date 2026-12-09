@@ -73,6 +73,10 @@ export interface ShortcutHandlerConfig {
    *  ones it opts into — see shortcuts.ts). `preventDefault`ed like the
    *  modeling ones, since they open dialogs too. */
   assemblyActions: ActionMap;
+  /** A share link's viewer: only these bindings (and the standard views) run;
+   *  any other matched key is refused with `onBlocked` instead. Escape still
+   *  backs out of things. */
+  readOnly?: { allowed: ReadonlySet<ShortcutId>; onBlocked: () => void };
 }
 
 /** Run `id`'s action from `map`, and say whether that settles the key. An action
@@ -101,6 +105,14 @@ export function useShortcutHandler(config: ShortcutHandlerConfig): void {
       if (tag === "INPUT" || tag === "TEXTAREA") return;
 
       const id = matchShortcut(e, c.mode)?.id;
+
+      // A read-only document: an allowlist, so a binding added later is refused
+      // until someone decides it only looks.
+      if (c.readOnly && id && !c.views[id] && !c.readOnly.allowed.has(id)) {
+        e.preventDefault();
+        c.readOnly.onBlocked();
+        return;
+      }
 
       // 2. The bindings that survive the modifier, then the bail-out.
       if (handled(c.withModifier, id, e)) return;

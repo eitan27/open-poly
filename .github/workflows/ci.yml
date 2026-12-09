@@ -17,10 +17,25 @@ name: CI
 # tests the branch merged into the current main, the push run tests the branch
 # alone; rebase or re-push after main moves if that matters.) Deleting a branch
 # deletes its preview — see preview-cleanup.yml.
+#
+# drive-test.open-poly.pages.dev is one fixed preview for testing real Google
+# Drive: Google signs users back in only at registered addresses, and each
+# branch's preview has its own, so only that one is registered. A branch goes
+# there when the pushed commit's message contains [drive-test], or from Run
+# workflow above. It stays on the last branch put there, until that branch is
+# deleted (preview-cleanup.yml then deletes drive-test's deployments too).
 
 on:
   push:
   pull_request:
+  # Actions → CI → Run workflow: check and deploy a branch on demand, and
+  # optionally put it on drive-test (see the deploy job).
+  workflow_dispatch:
+    inputs:
+      drive_test:
+        description: "Also deploy to drive-test.open-poly.pages.dev (real Google Drive sign-in)"
+        type: boolean
+        default: true
 
 jobs:
   # Catches a commit carrying one of the maintainer's private email addresses,
@@ -36,7 +51,7 @@ jobs:
   # secret is absent and the step says so and passes, which is correct — a
   # contributor's own address is not what this guards against.
   identity:
-    if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name != github.repository
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -57,7 +72,7 @@ jobs:
           sh scripts/check-commit-identity.sh "$RANGE"
 
   check:
-    if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name != github.repository
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -73,7 +88,7 @@ jobs:
       - run: npm run build
       # The exact build that passed is the one deployed — a rebuild would carry a
       # different build id (see versionStamp in vite.config.ts).
-      - if: github.event_name == 'push'
+      - if: github.event_name != 'pull_request'
         uses: actions/upload-artifact@v4
         with:
           name: dist
@@ -85,12 +100,12 @@ jobs:
   # project's production branch, and any other name becomes a preview whose alias
   # is the branch name with "/" turned into "-" (feat/x → feat-x.open-poly.pages.dev).
   #
-  # Only `push` events deploy. A fork can't push here, and a fork's pull request
+  # Only `push` (and a maintainer's Run workflow) deploys. A fork can't push here, and a fork's pull request
   # gets no secrets, so the Cloudflare token is never reachable from outside code.
   # One deploy per branch at a time, never cancelled midway, so an older run can't
   # finish after a newer one and roll production back.
   deploy:
-    if: github.event_name == 'push'
+    if: github.event_name != 'pull_request'
     needs: [identity, check]
     runs-on: ubuntu-latest
     concurrency:
@@ -110,3 +125,27 @@ jobs:
           accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           wranglerVersion: "4.151.1"
           command: pages deploy dist --project-name open-poly --branch ${{ github.ref_name }} --commit-hash ${{ github.sha }}
+      # The same build, also at the fixed Drive test address (see the top of
+      # this file). Never for main: production has its own registered address.
+      - name: Also deploy to drive-test
+        if: >-
+          github.ref_name != 'main' &&
+          (contains(github.event.head_commit.message, '[drive-test]') ||
+           (github.event_name == 'workflow_dispatch' && inputs.drive_test))
+        uses: cloudflare/wrangler-action@v3
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          wranglerVersion: "4.151.1"
+          # The commit message names the source branch, for preview-cleanup.yml:
+          # deleting that branch takes drive-test down too.
+          command: pages deploy dist --project-name open-poly --branch drive-test --commit-hash ${{ github.sha }} --commit-message=from:${{ github.ref_name }}
+      - name: Say which branch drive-test runs
+        if: >-
+          github.ref_name != 'main' &&
+          (contains(github.event.head_commit.message, '[drive-test]') ||
+           (github.event_name == 'workflow_dispatch' && inputs.drive_test))
+        env:
+          BRANCH: ${{ github.ref_name }}
+          SHA: ${{ github.sha }}
+        run: echo "https://drive-test.open-poly.pages.dev now runs \`$BRANCH\` at \`$SHA\`." >> "$GITHUB_STEP_SUMMARY"

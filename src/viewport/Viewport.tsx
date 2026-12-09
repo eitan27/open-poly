@@ -1944,6 +1944,142 @@ export function Viewport({
         renderer.render(scene, camera);
       }
     };
+    /** A share link's preview picture (share/thumbnail.ts): the model alone,
+     *  seen from the current viewing angle but framed tightly on its geometry
+     *  at the card's shape, rendered at `width`×`height` as a JPEG data URL.
+     *  The grid, axes, origin, datum planes, gizmos and highlights are left
+     *  out. Everything happens in this tick and the normal frame is drawn
+     *  again before returning, so nothing changes on screen. Null when
+     *  there's nothing modelled to frame. */
+    const captureCard = (width: number, height: number, quality: number): string | null => {
+      // The model's points in world space: shown body faces and sketch
+      // outlines (what Home frames), thinned to ~200k so a heavy import
+      // stays quick.
+      const shown = (o: THREE.Object3D | null): boolean => !o || (o.visible && shown(o.parent));
+      const sources: THREE.Object3D[] = [];
+      for (const child of group.children) {
+        if (child instanceof THREE.Mesh && child.userData.featureId && !child.userData.isRegion && shown(child))
+          sources.push(child);
+      }
+      for (const child of sketchGroup.children) {
+        if (child instanceof THREE.LineSegments && child.userData.sketchId && shown(child)) sources.push(child);
+      }
+      let total = 0;
+      for (const o of sources) total += (o as THREE.Mesh).geometry.attributes.position?.count ?? 0;
+      if (!total) return null;
+      const step = Math.max(1, Math.ceil(total / 200_000));
+      const pts: THREE.Vector3[] = [];
+      const box = new THREE.Box3();
+      for (const o of sources) {
+        o.updateWorldMatrix(true, false);
+        const pos = (o as THREE.Mesh).geometry.attributes.position;
+        if (!pos) continue;
+        for (let i = 0; i < pos.count; i += step) {
+          const p = new THREE.Vector3().fromBufferAttribute(pos, i).applyMatrix4(o.matrixWorld);
+          pts.push(p);
+          box.expandByPoint(p);
+        }
+      }
+      if (box.isEmpty()) return null;
+
+      // A camera like the user's (same kind, same angle) at the card's aspect,
+      // refined a few times: project the points, then re-aim at the middle of
+      // their extent and scale so the larger side fills FILL of the frame.
+      const FILL = 0.86;
+      const aspect = width / height;
+      const radius = Math.max(box.getBoundingSphere(new THREE.Sphere()).radius, 1e-3);
+      const target = box.getCenter(new THREE.Vector3());
+      const dir = camera.position.clone().sub(controls.target).normalize();
+      if (!dir.lengthSq()) dir.set(1, 1, 1).normalize();
+      const cam = camera.clone() as THREE.PerspectiveCamera | THREE.OrthographicCamera;
+      cam.up.copy(camera.up);
+      const ortho = (cam as THREE.OrthographicCamera).isOrthographicCamera;
+      const vFov = THREE.MathUtils.degToRad(CAMERA_FOV);
+      const tanV = Math.tan(vFov / 2);
+      let dist = radius / Math.sin(Math.min(vFov, 2 * Math.atan(tanV * aspect)) / 2);
+      let halfH = radius; // orthographic only
+      const v = new THREE.Vector3();
+      for (let pass = 0; pass < 4; pass++) {
+        if (ortho) {
+          const oc = cam as THREE.OrthographicCamera;
+          oc.zoom = 1;
+          oc.top = halfH;
+          oc.bottom = -halfH;
+          oc.left = -halfH * aspect;
+          oc.right = halfH * aspect;
+          dist = radius * 4;
+        } else {
+          (cam as THREE.PerspectiveCamera).aspect = aspect;
+          (cam as THREE.PerspectiveCamera).fov = CAMERA_FOV;
+        }
+        cam.position.copy(target).addScaledVector(dir, dist);
+        cam.lookAt(target);
+        cam.near = ortho ? 0.01 : Math.max(dist - radius * 1.5, dist * 1e-3);
+        cam.far = dist + radius * 1.5;
+        cam.updateProjectionMatrix();
+        cam.updateMatrixWorld();
+        let [x0, x1, y0, y1] = [Infinity, -Infinity, Infinity, -Infinity];
+        for (const p of pts) {
+          v.copy(p).project(cam);
+          if (v.x < x0) x0 = v.x;
+          if (v.x > x1) x1 = v.x;
+          if (v.y < y0) y0 = v.y;
+          if (v.y > y1) y1 = v.y;
+        }
+        const span = Math.max((x1 - x0) / 2, (y1 - y0) / 2, 1e-6);
+        const hH = ortho ? halfH : dist * tanV;
+        const right = new THREE.Vector3().setFromMatrixColumn(cam.matrixWorld, 0);
+        const up = new THREE.Vector3().setFromMatrixColumn(cam.matrixWorld, 1);
+        target.addScaledVector(right, ((x0 + x1) / 2) * hH * aspect).addScaledVector(up, ((y0 + y1) / 2) * hH);
+        if (ortho) halfH *= span / FILL;
+        else dist *= span / FILL;
+      }
+      cam.position.copy(target).addScaledVector(dir, dist);
+      cam.lookAt(target);
+      cam.updateMatrixWorld();
+
+      // Only the model, lit as usual, with no highlights.
+      const keep = new Set<THREE.Object3D>([group, sketchGroup, sectionCapGroup]);
+      const hidden = scene.children.map((c) => [c, c.visible] as const);
+      for (const [c] of hidden) c.visible = keep.has(c) || c instanceof THREE.Light ? c.visible : false;
+      const saved = {
+        sel: selectionRef.current,
+        hover: hoverSelRef.current,
+        bodies: highlightBodyIdsRef.current,
+        bool: booleanHighlightRef.current,
+      };
+      selectionRef.current = [];
+      hoverSelRef.current = null;
+      highlightBodyIdsRef.current = new Set();
+      booleanHighlightRef.current = null;
+      applyHighlights();
+      const fat = sketchGroup.children
+        .filter((c) => c.userData.isSketchDisplay)
+        .map((c) => ((c as LineSegments2).material as LineMaterial).resolution);
+      const size = renderer.getSize(new THREE.Vector2());
+      const ratio = renderer.getPixelRatio();
+      let url: string | null = null;
+      try {
+        renderer.setPixelRatio(1);
+        renderer.setSize(width, height, false);
+        for (const r of fat) r.set(width, height);
+        renderer.render(scene, cam);
+        url = renderer.domElement.toDataURL("image/jpeg", quality);
+      } finally {
+        renderer.setPixelRatio(ratio);
+        renderer.setSize(size.x, size.y, false);
+        for (const r of fat) r.set(size.x, size.y);
+        for (const [c, vis] of hidden) c.visible = vis;
+        selectionRef.current = saved.sel;
+        hoverSelRef.current = saved.hover;
+        highlightBodyIdsRef.current = saved.bodies;
+        booleanHighlightRef.current = saved.bool;
+        applyHighlights();
+        renderer.render(scene, camera);
+        viewCube.render(renderer, state.camera);
+      }
+      return url;
+    };
     apiRef.current = {
       setView(name) {
         goToView(name);
@@ -2193,6 +2329,9 @@ export function Viewport({
         let url = "";
         captureFrame(!!opts?.plain, () => (url = renderer.domElement.toDataURL("image/png")));
         return url;
+      },
+      captureCard(width, height, quality) {
+        return captureCard(width, height, quality);
       },
       drawFrame(target) {
         const src = renderer.domElement;

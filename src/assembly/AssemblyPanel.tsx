@@ -72,6 +72,9 @@ interface Props {
   showShortcuts: boolean;
   /** The side panel is showing (it stays mounted while hidden). */
   visible: boolean;
+  /** A share link's viewer: rows to look at, hide, open and animate, but no
+   *  insert, mate, rename, recolour, ground, suppress or delete. */
+  readOnly?: boolean;
 }
 
 /** Scroll the row carrying `attr="id"` inside `list` into view, if it isn't.
@@ -161,25 +164,29 @@ export function AssemblyPanel(p: Props) {
           {`Instances (${assembly.instances.length})`}
         </SectionHeading>
         <div className="parts-import">
-          <button
-            type="button"
-            className="asm-insert"
-            title={`Insert parts from a part document (${shortcutName("asm.insert")})`}
-            onClick={() => {
-              reveal("instances");
-              p.onInsert();
-            }}
-          >
-            ＋ Insert
-            {p.showShortcuts && <span className="kbd-hint">{shortcutHint("asm.insert")}</span>}
-          </button>
+          {!p.readOnly && (
+            <button
+              type="button"
+              className="asm-insert"
+              title={`Insert parts from a part document (${shortcutName("asm.insert")})`}
+              onClick={() => {
+                reveal("instances");
+                p.onInsert();
+              }}
+            >
+              ＋ Insert
+              {p.showShortcuts && <span className="kbd-hint">{shortcutHint("asm.insert")}</span>}
+            </button>
+          )}
           <ExportMenu disabled={assembly.instances.length === 0} onExport={p.onExport} />
         </div>
       </div>
       {!isOpen("instances") ? (
         <div className="asm-folded" />
       ) : assembly.instances.length === 0 ? (
-        <p className="asm-empty">No parts placed yet. Insert one from a part document.</p>
+        <p className="asm-empty">
+          {p.readOnly ? "No parts placed." : "No parts placed yet. Insert one from a part document."}
+        </p>
       ) : (
         <div className="tree-list asm-list" ref={instanceRows}>
           {assembly.instances.map((inst) => {
@@ -198,7 +205,9 @@ export function AssemblyPanel(p: Props) {
                 onClick={(e) => p.onSelect(inst.id, e.shiftKey || e.metaKey || e.ctrlKey)}
                 onDoubleClick={() => p.onOpenSource(inst.source.docId, inst.id)}
               >
-                {color !== undefined ? (
+                {color !== undefined && p.readOnly ? (
+                  <span className="solid-color" style={{ background: hex(color) }} aria-hidden />
+                ) : color !== undefined ? (
                   <input
                     type="color"
                     className="solid-color"
@@ -215,6 +224,7 @@ export function AssemblyPanel(p: Props) {
                     className="solid-name"
                     value={inst.name}
                     title={`${inst.name} — double-click the row to open ${srcName ?? "its document"}`}
+                    readOnly={p.readOnly}
                     onChange={(e) => p.onRename(inst.id, e.target.value)}
                   />
                   <span className={"asm-source" + (bad ? " bad" : "")} title={bad ?? undefined}>
@@ -226,18 +236,20 @@ export function AssemblyPanel(p: Props) {
                     {!bad && p.drivenIds.has(inst.id) && " · mated"}
                   </span>
                 </span>
-                <button
-                  type="button"
-                  className={"row-icon asm-ground" + (inst.grounded ? " active" : "")}
-                  title={inst.grounded ? "Grounded: fixed in place. Click to unground" : "Ground: fix it in place"}
-                  aria-pressed={!!inst.grounded}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    p.onToggleGrounded(inst.id);
-                  }}
-                >
-                  <GroundIcon />
-                </button>
+                {!p.readOnly && (
+                  <button
+                    type="button"
+                    className={"row-icon asm-ground" + (inst.grounded ? " active" : "")}
+                    title={inst.grounded ? "Grounded: fixed in place. Click to unground" : "Ground: fix it in place"}
+                    aria-pressed={!!inst.grounded}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      p.onToggleGrounded(inst.id);
+                    }}
+                  >
+                    <GroundIcon />
+                  </button>
+                )}
                 <button
                   type="button"
                   className="row-icon"
@@ -250,28 +262,32 @@ export function AssemblyPanel(p: Props) {
                 >
                   <EyeIcon />
                 </button>
-                <button
-                  type="button"
-                  className="row-icon asm-duplicate-btn"
-                  title="Duplicate…"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    p.onDuplicate(inst.id);
-                  }}
-                >
-                  ⧉
-                </button>
-                <button
-                  type="button"
-                  className="row-icon"
-                  title="Remove from the assembly"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    p.onDelete(inst.id);
-                  }}
-                >
-                  ✕
-                </button>
+                {!p.readOnly && (
+                  <button
+                    type="button"
+                    className="row-icon asm-duplicate-btn"
+                    title="Duplicate…"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      p.onDuplicate(inst.id);
+                    }}
+                  >
+                    ⧉
+                  </button>
+                )}
+                {!p.readOnly && (
+                  <button
+                    type="button"
+                    className="row-icon"
+                    title="Remove from the assembly"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      p.onDelete(inst.id);
+                    }}
+                  >
+                    ✕
+                  </button>
+                )}
               </div>
             );
           })}
@@ -281,27 +297,33 @@ export function AssemblyPanel(p: Props) {
         <SectionHeading open={isOpen("mates")} onToggle={() => toggle("mates")}>
           {`Mates (${assembly.mates.length})`}
         </SectionHeading>
-        <div className="parts-import">
-          <button
-            type="button"
-            className="asm-new-mate"
-            title={`Join two parts with a mate (${shortcutName("asm.mate")})`}
-            disabled={assembly.instances.length < 2}
-            onClick={() => {
-              reveal("mates");
-              p.onNewMate();
-            }}
-          >
-            ＋ Mate
-            {p.showShortcuts && <span className="kbd-hint">{shortcutHint("asm.mate")}</span>}
-          </button>
-        </div>
+        {!p.readOnly && (
+          <div className="parts-import">
+            <button
+              type="button"
+              className="asm-new-mate"
+              title={`Join two parts with a mate (${shortcutName("asm.mate")})`}
+              disabled={assembly.instances.length < 2}
+              onClick={() => {
+                reveal("mates");
+                p.onNewMate();
+              }}
+            >
+              ＋ Mate
+              {p.showShortcuts && <span className="kbd-hint">{shortcutHint("asm.mate")}</span>}
+            </button>
+          </div>
+        )}
       </div>
       {!isOpen("mates") ? (
         <div className="asm-folded" />
       ) : assembly.mates.length === 0 ? (
         <p className="asm-empty">
-          {assembly.instances.length < 2 ? "Insert two parts to mate them." : "No mates yet."}
+          {p.readOnly
+            ? "No mates."
+            : assembly.instances.length < 2
+              ? "Insert two parts to mate them."
+              : "No mates yet."}
         </p>
       ) : (
         <div className="tree-list asm-list" ref={mateRows}>
@@ -318,7 +340,8 @@ export function AssemblyPanel(p: Props) {
                   (p.hoveredMateId === m.id ? " hovered" : "") +
                   (m.suppressed ? " dim" : "")
                 }
-                onClick={() => p.onEditMate(m.id)}
+                // Clicking a mate opens it for editing: not in a viewer.
+                onClick={p.readOnly ? undefined : () => p.onEditMate(m.id)}
                 onMouseEnter={() => p.onHoverMate(m.id)}
                 onMouseLeave={() => p.onHoverMate(null)}
               >
@@ -326,7 +349,12 @@ export function AssemblyPanel(p: Props) {
                   <MateIcon type={m.type} />
                 </span>
                 <span className="asm-name">
-                  <input className="solid-name" value={m.name} onChange={(e) => p.onRenameMate(m.id, e.target.value)} />
+                  <input
+                    className="solid-name"
+                    value={m.name}
+                    readOnly={p.readOnly}
+                    onChange={(e) => p.onRenameMate(m.id, e.target.value)}
+                  />
                   <span className={"asm-source" + (bad ? " bad" : "")} title={bad}>
                     {bad
                       ? `⚠ ${bad}`
@@ -356,18 +384,22 @@ export function AssemblyPanel(p: Props) {
                     ▶
                   </button>
                 )}
-                <SuppressToggle on={!!m.suppressed} what="mate" onToggle={() => p.onToggleSuppressed(m.id)} />
-                <button
-                  type="button"
-                  className="row-icon"
-                  title="Delete the mate"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    p.onRemoveMate(m.id);
-                  }}
-                >
-                  ✕
-                </button>
+                {!p.readOnly && (
+                  <SuppressToggle on={!!m.suppressed} what="mate" onToggle={() => p.onToggleSuppressed(m.id)} />
+                )}
+                {!p.readOnly && (
+                  <button
+                    type="button"
+                    className="row-icon"
+                    title="Delete the mate"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      p.onRemoveMate(m.id);
+                    }}
+                  >
+                    ✕
+                  </button>
+                )}
               </div>
             );
           })}
@@ -394,25 +426,27 @@ function RelationsSection(p: Props & { open: boolean; onToggle: () => void; reve
         <SectionHeading open={p.open} onToggle={p.onToggle}>
           {`Relations (${relations.length})`}
         </SectionHeading>
-        <div className="parts-import">
-          <button
-            type="button"
-            className="asm-new-relation"
-            title={p.relateBlocker ?? "Drive one mate from another: gears, a rack and pinion, a screw"}
-            disabled={p.relateBlocker !== null}
-            onClick={() => {
-              p.reveal();
-              p.onNewRelation();
-            }}
-          >
-            ＋ Relation
-          </button>
-        </div>
+        {!p.readOnly && (
+          <div className="parts-import">
+            <button
+              type="button"
+              className="asm-new-relation"
+              title={p.relateBlocker ?? "Drive one mate from another: gears, a rack and pinion, a screw"}
+              disabled={p.relateBlocker !== null}
+              onClick={() => {
+                p.reveal();
+                p.onNewRelation();
+              }}
+            >
+              ＋ Relation
+            </button>
+          </div>
+        )}
       </div>
       {!p.open ? (
         <div className="asm-folded" />
       ) : relations.length === 0 ? (
-        <p className="asm-empty">{p.relateBlocker ?? "No relations yet."}</p>
+        <p className="asm-empty">{p.readOnly ? "No relations." : (p.relateBlocker ?? "No relations yet.")}</p>
       ) : (
         <div className="tree-list asm-list">
           {relations.map((r) => {
@@ -426,7 +460,7 @@ function RelationsSection(p: Props & { open: boolean; onToggle: () => void; reve
                   (p.editingRelationId === r.id ? " selected" : "") +
                   (r.suppressed ? " dim" : "")
                 }
-                onClick={() => p.onEditRelation(r.id)}
+                onClick={p.readOnly ? undefined : () => p.onEditRelation(r.id)}
               >
                 <span className="asm-mate-icon" title={kind.label}>
                   <RelationIcon type={r.type} />
@@ -435,6 +469,7 @@ function RelationsSection(p: Props & { open: boolean; onToggle: () => void; reve
                   <input
                     className="solid-name"
                     value={r.name}
+                    readOnly={p.readOnly}
                     onClick={(e) => e.stopPropagation()}
                     onChange={(e) => p.onRenameRelation(r.id, e.target.value)}
                   />
@@ -444,18 +479,22 @@ function RelationsSection(p: Props & { open: boolean; onToggle: () => void; reve
                       : `${mateName(r.driver.mateId)} → ${mateName(r.driven.mateId)} · ${r.value}${r.reverse ? " · reversed" : ""}${r.suppressed ? " · suppressed" : ""}`}
                   </span>
                 </span>
-                <SuppressToggle on={!!r.suppressed} what="relation" onToggle={() => p.onToggleSuppressed(r.id)} />
-                <button
-                  type="button"
-                  className="row-icon"
-                  title="Delete the relation"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    p.onRemoveRelation(r.id);
-                  }}
-                >
-                  ✕
-                </button>
+                {!p.readOnly && (
+                  <SuppressToggle on={!!r.suppressed} what="relation" onToggle={() => p.onToggleSuppressed(r.id)} />
+                )}
+                {!p.readOnly && (
+                  <button
+                    type="button"
+                    className="row-icon"
+                    title="Delete the relation"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      p.onRemoveRelation(r.id);
+                    }}
+                  >
+                    ✕
+                  </button>
+                )}
               </div>
             );
           })}

@@ -14,8 +14,12 @@ import type { ShapeMeshPayload } from "../kernel/types";
 import type { SectionViewState } from "../document/sectionView";
 import type { AssemblyDoc } from "../assembly/types";
 import { deletePlacement, getPlacement, listPlacements, putPlacement } from "./folders";
+import { VIEW_DB_PREFIX, VIEW_SHARE_ID } from "../share/viewMode";
+import { deleteOrigin } from "../share/origins";
 
-const DB_NAME = "open-poly";
+// A share link's viewer works on a throwaway copy, never the user's own
+// documents (share/viewMode.ts).
+const DB_NAME = VIEW_SHARE_ID ? `${VIEW_DB_PREFIX}${VIEW_SHARE_ID}` : "open-poly";
 const DB_VERSION = 2;
 const DOCS = "documents";
 const META = "meta";
@@ -313,8 +317,10 @@ export async function deleteDoc(id: string): Promise<void> {
     meta.delete(id);
   });
   // Best-effort: a placement left behind names a document that doesn't
-  // exist, which nothing lists.
+  // exist, which nothing lists. Likewise where a copy came from (a copy only
+  // removed from this device gets it back from Drive with the document).
   await deletePlacement(id).catch(() => {});
+  await deleteOrigin(id).catch(() => {});
 }
 
 /** All documents' metadata, most-recently-updated first — the ONLY list read
@@ -351,8 +357,11 @@ export async function listMeta(): Promise<DocMeta[]> {
 // browsing / blocked-storage contexts, and persistence is best-effort there.
 
 const ACTIVE_KEY = "openpoly.activeDocId";
+/** The viewer's pointer: in memory, so a link never moves the user's own. */
+let viewActiveId: string | null = null;
 
 export function getActiveDocId(): string | null {
+  if (VIEW_SHARE_ID) return viewActiveId;
   try {
     return localStorage.getItem(ACTIVE_KEY);
   } catch {
@@ -361,6 +370,10 @@ export function getActiveDocId(): string | null {
 }
 
 export function setActiveDocId(id: string): void {
+  if (VIEW_SHARE_ID) {
+    viewActiveId = id;
+    return;
+  }
   try {
     localStorage.setItem(ACTIVE_KEY, id);
   } catch {

@@ -477,6 +477,17 @@ export interface InterferenceResult {
   error?: string;
 }
 
+/** Where a regeneration has got, for a progress display: `build` as each
+ *  timeline step starts (`featureId` is that step), then `mesh` as each body
+ *  is turned into triangles for the view (`featureId` is the body). `index`
+ *  counts from 0 within the phase. */
+export interface RegenStep {
+  phase: "build" | "mesh";
+  index: number;
+  total: number;
+  featureId: string;
+}
+
 export interface Kernel {
   /** Replay the feature list and tessellate the surviving bodies. `onProgress`,
    *  if given, fires once per body as it's meshed (for progressive painting);
@@ -485,6 +496,7 @@ export interface Kernel {
     features: ResolvedFeature[],
     onProgress?: (result: RegenFeatureResult) => void,
     onMeshProgress?: (featureId: string, done: number, total: number) => void,
+    onStep?: (step: RegenStep) => void,
   ): Promise<RegenOutcome>;
   /** Replays the feature list and exports the result body with `bodyId`.
    *  Geometry is authored in millimetres throughout, so STEP declares "mm". */

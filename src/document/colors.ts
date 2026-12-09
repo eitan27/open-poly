@@ -19,6 +19,16 @@ export function randomSolidColor(): number {
   return SOLID_COLORS[Math.floor(Math.random() * SOLID_COLORS.length)];
 }
 
+/** A palette colour chosen by `id`: the same id always gets the same one.
+ *  For backfilling a colour an old document lacks — done again on every load
+ *  of data that wasn't re-saved, and on each device, so it must not change
+ *  from one load to the next (a share update compares two such loads). */
+export function colorForId(id: string): number {
+  let h = 2166136261;
+  for (let i = 0; i < id.length; i++) h = Math.imul(h ^ id.charCodeAt(i), 16777619);
+  return SOLID_COLORS[(h >>> 0) % SOLID_COLORS.length];
+}
+
 /** Fallback for a resolved body whose feature doesn't carry a color (shouldn't
  *  happen for primitives, which always set one at creation). */
 export const DEFAULT_SOLID_COLOR = SOLID_COLORS[0];

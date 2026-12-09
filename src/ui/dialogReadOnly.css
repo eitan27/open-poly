@@ -1,0 +1,25 @@
+/* A feature dialog shown as a view (DraggableDialog under ReadOnlyDialogsContext,
+   in a share link's viewer). Input is refused: its own title, buttons and pick
+   controls go, the fields stay readable at full contrast. */
+/* Fields that refuse input shouldn't offer a text cursor or a pointer. */
+.dialog-view-only-body input,
+.dialog-view-only-body select,
+.dialog-view-only-body textarea,
+.dialog-view-only-body button:not([aria-expanded]):not([role="tab"]) {
+  cursor: default;
+}
+.dialog-view-only-body .ed-title,
+.dialog-view-only-body .ep-titlebar,
+.dialog-view-only-body .ed-actions,
+.dialog-view-only-body .ed-pick-btn,
+.dialog-view-only-body .bool-operand-x {
+  display: none;
+}
+.dialog-view-only-footer {
+  align-items: center;
+}
+.dialog-view-only-note {
+  margin-right: auto;
+  font-size: 12px;
+  color: var(--text-7);
+}

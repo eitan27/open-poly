@@ -207,6 +207,11 @@ export interface ViewportApi {
    *  on screen. Agent screenshots stay un-plain: highlighting the selection is
    *  how `select` + `screenshot` communicate. */
   capturePNG(opts?: { plain?: boolean }): string;
+  /** A share link's preview picture: the model alone (no grid, axes, datums
+   *  or highlights), from the current angle but framed tightly on its
+   *  geometry, rendered at `width`×`height` as a JPEG data URL. Null when
+   *  nothing is modelled. */
+  captureCard(width: number, height: number, quality: number): string | null;
   /** Render the current scene with no highlights and draw it, scaled, onto
    *  `target`'s whole canvas: one frame of an exported animation. */
   drawFrame(target: CanvasRenderingContext2D): void;

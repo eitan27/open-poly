@@ -6,5 +6,12 @@
 User-agent: *
 Allow: /
 Disallow: /api/
+# Share links' preview pictures: link previewers that obey robots.txt (X's
+# Twitterbot) skip a card whose page or picture is disallowed.
+Allow: /api/preview/
+# Share links (/view/<id>) are NOT disallowed here, for the same reason: they
+# answer `noindex` instead, which keeps them out of search results (a
+# disallowed URL can still be listed, from links, since the crawler never
+# sees its noindex).
 
 Sitemap: https://openpoly.dev/sitemap.xml

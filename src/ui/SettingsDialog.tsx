@@ -317,6 +317,10 @@ export function SettingsDialog({ settings, onChange, onClose }: Props) {
         <a href="/privacy" target="_blank" rel="noreferrer">
           Privacy policy
         </a>
+        {" · "}
+        <a href="/terms" target="_blank" rel="noreferrer">
+          Terms of use
+        </a>
       </p>
     </Modal>
   );

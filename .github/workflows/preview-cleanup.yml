@@ -5,6 +5,11 @@ name: Preview cleanup
 # Production is never touched: only deployments in the preview environment whose
 # branch is the deleted one are listed, and main can't be deleted anyway.
 #
+# If the deleted branch is the one drive-test.open-poly.pages.dev runs (ci.yml
+# records it as the deployment's commit message, "from:<branch>"), every
+# drive-test deployment goes too, so that address stops resolving instead of
+# falling back to an older branch's build.
+#
 # The `delete` event always runs this file as it is on the default branch.
 
 on:
@@ -45,3 +50,41 @@ jobs:
             n=$((n + 1))
           done
           echo "Deleted $n preview deployment(s) for $BRANCH."
+
+      - name: Take drive-test down if it runs the deleted branch
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          BRANCH: ${{ github.event.ref }}
+        run: |
+          set -euo pipefail
+          api="https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/pages/projects/open-poly/deployments"
+          auth="Authorization: Bearer $CLOUDFLARE_API_TOKEN"
+
+          # Every drive-test deployment, newest first (the API's order), each
+          # as "<created_on> <id> <commit message>".
+          rows=""
+          page=1
+          while :; do
+            body=$(curl -fsS -H "$auth" "$api?env=preview&page=$page")
+            rows="$rows$(jq -r '.result[]
+              | select(.environment == "preview" and .deployment_trigger.metadata.branch == "drive-test")
+              | "\(.created_on) \(.id) \(.deployment_trigger.metadata.commit_message // "")"' <<<"$body")
+          "
+            total=$(jq '.result_info.total_pages // 1' <<<"$body")
+            [ "$(jq '.result | length' <<<"$body")" -eq 0 ] || [ "$page" -ge "$total" ] && break
+            page=$((page + 1))
+          done
+          rows=$(grep -v '^[[:space:]]*$' <<<"$rows" | sort -r || true)
+
+          current=$(head -n1 <<<"$rows" | cut -d' ' -f3-)
+          if [ "$current" != "from:$BRANCH" ]; then
+            echo "drive-test runs ${current:-nothing}, not $BRANCH: left alone."
+            exit 0
+          fi
+          n=0
+          for id in $(cut -d' ' -f2 <<<"$rows"); do
+            curl -fsS -X DELETE -H "$auth" "$api/$id?force=true" >/dev/null
+            n=$((n + 1))
+          done
+          echo "drive-test ran $BRANCH: deleted its $n deployment(s)."

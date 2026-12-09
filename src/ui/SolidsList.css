@@ -63,3 +63,17 @@
   letter-spacing: 0.02em;
   padding: 2px 4px;
 }
+
+/* The read-only swatch (a share link's viewer): shows the colour, can't pick one. */
+span.solid-color {
+  display: inline-block;
+  cursor: default;
+}
+
+/* Read-only names (a share link's viewer) read as text, not as empty fields
+   waiting for input. Also covers the assembly panel's rows, which reuse this. */
+input.solid-name:read-only {
+  background: transparent;
+  border-color: transparent;
+  cursor: default;
+}

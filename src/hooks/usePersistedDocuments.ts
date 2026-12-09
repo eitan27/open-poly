@@ -45,6 +45,7 @@ import { effectiveParent, folderPath, listFolders, type Folder } from "../storag
 import { createFolder } from "../storage/folderOps";
 import { CorruptDocError } from "../storage/docErrors";
 import type { Selection } from "../selection/types";
+import { READ_ONLY } from "../share/viewMode";
 import type { FeatureMesh, ViewportApi } from "../viewport/types";
 
 type RawMesh = { id: string; mesh: FeatureMesh["mesh"] };
@@ -75,7 +76,9 @@ export interface UsePersistedDocumentsParams {
   /** Called whenever a document is loaded or adopted (boot restore, open, new,
    *  duplicate, delete's fallback, import). Read through a ref internally, so
    *  passing a fresh closure every render is safe. */
-  onDocumentAdopted: (doc: Document) => void;
+  /** `drawn`: its model shows at once, from the saved meshes (or it replaced
+   *  the open document's own content, as sync does), so it needs no progress. */
+  onDocumentAdopted: (doc: Document, info: { drawn: boolean }) => void;
   /** Saves a Blob to the user's machine — shared with App.tsx's other exports. */
   downloadBlob: (blob: Blob, filename: string) => void;
   /** Strips characters that are awkward in filenames across platforms. */
@@ -229,7 +232,7 @@ export function usePersistedDocuments({
             resetAssemblyRef.current(migratedAssembly);
             setSectionViewRef.current(record.sectionView ?? DEFAULT_SECTION_VIEW);
             // Default the Variables section open/collapsed by the restored count.
-            onDocumentAdoptedRef.current(migrated);
+            onDocumentAdoptedRef.current(migrated, { drawn: !!record.meshes?.length });
           } catch (err) {
             console.warn("saved document is corrupt:", err);
             recovery = { kind: "corrupted", name: record.name || "Untitled" };
@@ -347,8 +350,10 @@ export function usePersistedDocuments({
   // so the model starts in view and so does its thumbnail — the camera would
   // otherwise keep the previous document's framing. Not on boot (the default
   // camera is what it was), and not when sync swaps in a new version of the
-  // open document (the camera stays where the user left it).
-  const fitOnSettleRef = useRef(false);
+  // open document (the camera stays where the user left it). A share link's
+  // viewer does frame on boot: a visitor has no camera of their own to keep,
+  // and should open on the model as Home (H) shows it.
+  const fitOnSettleRef = useRef(READ_ONLY);
   useEffect(() => {
     if (!persistLoaded || regenSettledSeq === 0) return;
     const id = docIdRef.current!;
@@ -400,7 +405,7 @@ export function usePersistedDocuments({
    *  surface that (the Documents dialog shows it; the boot-restore effect
    *  falls back to a fresh doc + a recovery banner). */
   const adoptRecord = useCallback(
-    (record: StoredDoc) => {
+    (record: StoredDoc, opts: { replacesOpen?: boolean } = {}) => {
       const migrated = migrateDocument(record.doc);
       const migratedAssembly = record.assembly ? migrateAssembly(record.assembly) : null;
       docIdRef.current = record.id;
@@ -415,7 +420,7 @@ export function usePersistedDocuments({
       resetAssemblyRef.current(migratedAssembly);
       fitOnSettleRef.current = true;
       setSectionViewRef.current(record.sectionView ?? DEFAULT_SECTION_VIEW);
-      onDocumentAdoptedRef.current(migrated);
+      onDocumentAdoptedRef.current(migrated, { drawn: !!record.meshes?.length || !!opts.replacesOpen });
     },
     [resetDoc],
   );
@@ -679,6 +684,9 @@ export function usePersistedDocuments({
   // surface it rather than silently clobbering.
   useEffect(() => {
     if (!activeId || typeof BroadcastChannel === "undefined") return;
+    // A share link's viewer holds a throwaway copy under the original ids; it
+    // mustn't make the owner's own tab warn about it.
+    if (READ_ONLY) return;
     setDocInOtherTab(false);
     const tab = tabIdRef.current;
     const ch = new BroadcastChannel("openpoly-docs");
@@ -712,7 +720,7 @@ export function usePersistedDocuments({
   const adoptExternalRecord = useCallback(
     (record: StoredDoc) => {
       try {
-        adoptRecord(record);
+        adoptRecord(record, { replacesOpen: true });
         fitOnSettleRef.current = false; // a new version of the open doc: keep the camera
       } catch (err) {
         console.warn("synced document could not be opened:", err);

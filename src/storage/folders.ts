@@ -20,6 +20,7 @@
 // The tree helpers at the bottom are pure (Node-tested in folders.test.ts).
 
 import type { DocMeta } from "./db";
+import { VIEW_DB_PREFIX, VIEW_SHARE_ID } from "../share/viewMode";
 
 export interface Folder {
   id: string;
@@ -30,7 +31,9 @@ export interface Folder {
   updatedAt: number;
 }
 
-const DB_NAME = "open-poly-folders";
+// The viewer of a share link gets its own (empty), like its documents
+// (share/viewMode.ts).
+const DB_NAME = VIEW_SHARE_ID ? `${VIEW_DB_PREFIX}${VIEW_SHARE_ID}-folders` : "open-poly-folders";
 // v2 adds `placements` and `folderLinks`. Safe to bump: every build that opens
 // this database closes its connection on `versionchange` (below), and no
 // build from before folders opens it at all.

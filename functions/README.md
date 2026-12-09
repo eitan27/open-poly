@@ -54,13 +54,17 @@ contents never pass through it.
 Scope is `drive.file` only: Open Poly sees just the files it created, and the
 scope is non-sensitive, so no Google security assessment and no user cap.
 
-| Route                | Purpose                                                                            |
-| -------------------- | ---------------------------------------------------------------------------------- |
-| `GET  config`        | `{ enabled, mode, apiBase, connected, email }` — the app hides Drive when disabled |
-| `GET  auth/start`    | redirect to Google's consent screen (popup, or full page if blocked)               |
-| `GET  auth/callback` | code exchange → session cookie → tells the app over a BroadcastChannel             |
-| `POST token`         | access token for the session (`x-openpoly: 1` header required)                     |
-| `POST disconnect`    | forget this browser; `{ "revoke": true }` also revokes at Google                   |
+| Route                | Purpose                                                                                     |
+| -------------------- | ------------------------------------------------------------------------------------------- |
+| `GET  config`        | `{ enabled, mode, apiBase, connected, email, sharing }` — the app hides Drive when disabled |
+| `GET  auth/start`    | redirect to Google's consent screen (popup, or full page if blocked)                        |
+| `GET  auth/callback` | code exchange → session cookie → tells the app over a BroadcastChannel                      |
+| `POST token`         | access token for the session (`x-openpoly: 1` header required)                              |
+| `POST disconnect`    | forget this browser; `{ "revoke": true }` also revokes at Google                            |
+| `POST share/create`  | `{ fileId }` → `{ id }`: a public read-only link for one of the user's share bundles        |
+| `POST share/delete`  | `{ id }`: stop a link this user made                                                        |
+
+The share routes live under `/api/drive` because the session cookie is scoped to it.
 
 ### Configuration
 
@@ -72,6 +76,7 @@ scope is non-sensitive, so no Google security assessment and no user cap.
 | `GOOGLE_CLIENT_SECRET`  | Its secret. **Secret.**                                                                         |
 | `DRIVE_TOKEN_KEY`       | 32 random bytes, base64 — seals refresh tokens at rest. **Secret.** `openssl rand -base64 32`   |
 | `DRIVE_TRUST_FORWARDED` | `1` only behind the local Vite proxy. Never in production.                                      |
+| `GOOGLE_API_KEY`        | Enables share links (below). Unset in google mode = no Share button.                            |
 
 Google mode is enabled only when all of `DRIVE_KV`, the client id/secret and the
 key are present.
@@ -79,13 +84,15 @@ key are present.
 Google Cloud console, once:
 
 1. Enable the **Google Drive API** for the project.
-2. OAuth consent screen: app name, support email, homepage + privacy policy
-   URLs, authorized domain `openpoly.dev`; scopes `openid`, `email`,
+2. OAuth consent screen: app name, support email, homepage, privacy policy
+   (`/privacy`) and terms of use (`/terms`) URLs, authorized domain `openpoly.dev`; scopes `openid`, `email`,
    `.../auth/drive.file`. **Publish to Production** — in Testing, refresh
    tokens expire after 7 days and only listed test users can sign in.
 3. Credentials → OAuth client ID → Web application. Authorized redirect URIs:
-   `https://openpoly.dev/api/drive/auth/callback`, plus
-   `http://localhost:5173/api/drive/auth/callback` for local testing.
+   `https://openpoly.dev/api/drive/auth/callback`,
+   `https://drive-test.open-poly.pages.dev/api/drive/auth/callback` for
+   previews (below), and `http://localhost:5173/api/drive/auth/callback` for
+   local testing.
 
 Cloudflare, once:
 
@@ -95,6 +102,24 @@ npx wrangler pages secret put GOOGLE_CLIENT_SECRET --project-name open-poly
 npx wrangler pages secret put DRIVE_TOKEN_KEY --project-name open-poly
 # and plain vars DRIVE_MODE=google, GOOGLE_CLIENT_ID=… in the dashboard
 ```
+
+### Testing real Drive on a preview: drive-test.open-poly.pages.dev
+
+Google signs users back in only at registered addresses, and each branch's
+preview (`<branch>.open-poly.pages.dev`) has its own, so real sign-in fails
+there with `redirect_uri_mismatch`. One fixed preview is registered instead:
+**https://drive-test.open-poly.pages.dev**. CI deploys a branch there too
+(`.github/workflows/ci.yml`) when:
+
+- the commit you push has `[drive-test]` in its message, or
+- you run it by hand: GitHub → Actions → CI → Run workflow, pick the branch,
+  leave "Also deploy to drive-test" ticked. (The button appears once this
+  workflow is on `main`.)
+
+It stays on the last branch put there (the run's summary names it) until that
+branch is deleted: `preview-cleanup.yml` then deletes drive-test's deployments
+too, so the address stops resolving rather than showing an older branch. It uses the
+Preview environment's variables, like every branch preview. Never main.
 
 ### Local development — no Google account needed
 
@@ -129,3 +154,59 @@ DRIVE_TOKEN_KEY=…
 
 then `npm run dev:api:google` with `npm run dev` on port 5173 (the registered
 localhost redirect URI).
+
+## `api/view/[id].ts` — public read-only share links
+
+`GET /api/view/<id>` returns a share link's bundle (the shared document, plus an
+assembly's part documents) with no login. The logic is in `server/share/`; the
+app side is `src/share/`. Design notes and open follow-ups are in
+`docs/SHARING-PLAN.md`.
+
+The bundle is a file in the owner's Drive with an `anyone`/`reader`
+permission, which `share/create` grants after reading the file as that user.
+KV maps the random link id to the Drive file (`share:<id>`, `sharefile:<fileId>`),
+so the link never carries a Drive file id (from which Drive would reveal the
+owner). This endpoint reads the public file with `GOOGLE_API_KEY` and returns
+only its bytes, with `Cache-Control: public, max-age=60` and a Cache API copy
+for 60 s. `share/create` and `share/delete` evict that colo's copy.
+
+`GOOGLE_API_KEY`: Google Cloud console → Credentials → Create API key. Restrict
+it to the **Google Drive API** with no application restriction: it's used
+server-side only and never sent to a browser. Then:
+
+```bash
+npx wrangler pages secret put GOOGLE_API_KEY --project-name open-poly
+```
+
+Mock mode needs no key: the mock Drive serves public files to key reads.
+`node scripts/verify-share-links.mjs` runs the whole flow (with both dev
+servers up). Unit tests: `server/share/share.test.ts`, `src/share/bundle.test.ts`.
+
+Every view runs this Function (Pages has no cache in front of Functions), so
+views count against the account's daily Functions limit, shared with Drive
+sync. See the plan for the free-tier numbers and mitigations.
+
+## `view/[id].ts` and `api/preview/[id].ts` — link preview cards
+
+Link previewers (iMessage, Slack, X, Discord…) read a page's HTML and never run
+its scripts, so `GET /view/<id>` is a Function too: it serves the app's
+`index.html` (through `env.ASSETS`) with the site-wide title, description and
+`og:`/`twitter:` tags swapped for the link's own — the document's name, "a 3D
+part" or "a 3D assembly of N parts", and its picture. It also puts the bundle
+inline (`<script id="openpoly-share">`), which the viewer reads instead of
+calling `/api/view`, so a view is still one Function run. A dead link still
+gets the app, with a plain card. Logic and tests: `server/share/page.ts`,
+`page.test.ts`.
+
+`GET /api/preview/<id>.jpg` serves the picture saved in the bundle (a 1200×630 JPEG of
+the model alone, from the owner's viewing angle, framed tightly on it). `robots.txt` allows it, and
+doesn't disallow `/view/`: X skips a card whose page or picture is disallowed,
+and `noindex` already keeps links out of search results.
+
+**Pictures on or off:** `SHARE_PREVIEW_THUMBNAIL` in
+`src/share/previewConfig.ts`. Off, the app saves no picture and every card
+shows the stock `/og.png` (cards still name the document).
+
+Locally, `npm run dev` serves `/view/*` from Vite, so the card isn't there (the
+viewer falls back to `/api/view`). To see it, build and serve the build:
+`npx vite build && npx wrangler pages dev dist --port 8789 --kv DRIVE_KV --binding DRIVE_MODE=mock`.

@@ -21,6 +21,9 @@ interface Props {
   /** The body currently isolated (only it is shown), or null. */
   isolatedId: string | null;
   onIsolate: (id: string) => void;
+  /** A share link's viewer: colour and name shown but not editable, no
+   *  delete; hide, isolate and export stay. */
+  readOnly?: boolean;
 }
 
 export function SolidsList({
@@ -36,6 +39,7 @@ export function SolidsList({
   onExportStl,
   isolatedId,
   onIsolate,
+  readOnly = false,
 }: Props) {
   // One row per rendered PART, not per feature: a feature that produced three
   // disjoint solids has three rows, each with its own colour, name and eye. A
@@ -52,7 +56,7 @@ export function SolidsList({
     }));
 
   if (solids.length === 0) {
-    return <p className="hint">No parts yet — add a primitive or extrude above.</p>;
+    return <p className="hint">{readOnly ? "No parts." : "No parts yet — add a primitive or extrude above."}</p>;
   }
 
   return (
@@ -65,17 +69,22 @@ export function SolidsList({
           }
           onClick={() => onSelect(f.id)}
         >
-          <input
-            type="color"
-            className="solid-color"
-            value={colorToHex(f.color)}
-            title="Body color"
-            onChange={(e) => onColorChange(f.id, parseInt(e.target.value.slice(1), 16))}
-          />
+          {readOnly ? (
+            <span className="solid-color" style={{ background: colorToHex(f.color) }} aria-hidden />
+          ) : (
+            <input
+              type="color"
+              className="solid-color"
+              value={colorToHex(f.color)}
+              title="Body color"
+              onChange={(e) => onColorChange(f.id, parseInt(e.target.value.slice(1), 16))}
+            />
+          )}
           <input
             className="solid-name"
             value={f.name}
             title={f.name}
+            readOnly={readOnly}
             onChange={(e) => onRename(f.id, e.target.value)}
           />
           <button
@@ -123,17 +132,19 @@ export function SolidsList({
           >
             STL
           </button>
-          <button
-            className="row-icon"
-            type="button"
-            title="Delete"
-            onClick={(e) => {
-              e.stopPropagation();
-              onDelete(f.id);
-            }}
-          >
-            ✕
-          </button>
+          {!readOnly && (
+            <button
+              className="row-icon"
+              type="button"
+              title="Delete"
+              onClick={(e) => {
+                e.stopPropagation();
+                onDelete(f.id);
+              }}
+            >
+              ✕
+            </button>
+          )}
         </div>
       ))}
     </div>

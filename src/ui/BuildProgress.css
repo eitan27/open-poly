@@ -1,0 +1,56 @@
+/* The build progress card (BuildProgress.tsx): centred on the 3D view, above
+   the model, below dialogs. Clicks pass through to the view. */
+.build-progress {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  z-index: 5;
+  width: min(320px, calc(100% - 48px));
+  padding: 14px 16px 16px;
+  border-radius: 10px;
+  border: 1px solid var(--border-strong);
+  background: var(--bg-raised);
+  box-shadow: var(--shadow-panel);
+  pointer-events: none;
+  animation: build-progress-in 160ms ease-out;
+}
+
+@keyframes build-progress-in {
+  from {
+    opacity: 0;
+  }
+}
+
+.build-progress-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  color: var(--text-3);
+}
+
+.build-progress-detail {
+  margin-top: 4px;
+  padding-left: 22px;
+  font-size: 12px;
+  color: var(--text-6);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.build-progress-bar {
+  margin-top: 12px;
+  height: 4px;
+  border-radius: 999px;
+  background: var(--bg-sunken);
+  overflow: hidden;
+}
+
+.build-progress-fill {
+  height: 100%;
+  border-radius: inherit;
+  background: var(--accent);
+  transition: width 200ms ease-out;
+}

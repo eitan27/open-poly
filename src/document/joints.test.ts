@@ -160,4 +160,27 @@ describe("migrateDocument backfills joints", () => {
     const once = migrateDocument(legacy());
     expect(migrateDocument(once)).toBe(once);
   });
+
+  it("names a backfilled joint the same on every load, past any saved before", () => {
+    const ids = (d: Document) => {
+      const sk = d.features[0];
+      if (sk.type !== "sketch") throw new Error("expected sketch");
+      return sk.constraints.map((c) => c.id);
+    };
+    expect(ids(migrateDocument(legacy()))).toEqual(ids(migrateDocument(legacy())));
+    // A joint an earlier load saved, and another pair that touches now.
+    const doc = legacy();
+    const sk = doc.features[0];
+    if (sk.type !== "sketch") throw new Error("expected sketch");
+    sk.entities.push(line("C", [25, 25], [5, 25]));
+    sk.constraints.push({
+      id: "s1.joint1",
+      type: "coincident",
+      a: { entity: "A", at: "b" },
+      b: { entity: "B", at: "a" },
+    });
+    const out = ids(migrateDocument(doc));
+    expect(new Set(out).size).toBe(out.length);
+    expect(out).toContain("s1.joint2");
+  });
 });

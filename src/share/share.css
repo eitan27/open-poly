@@ -1,0 +1,287 @@
+/* Share links: the boot page, the viewer's top-bar badge, the Share dialog. */
+.share-boot {
+  position: fixed;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  background: var(--bg-app);
+  color: var(--text-2);
+  font:
+    14px/1.5 system-ui,
+    sans-serif;
+}
+.share-boot-card {
+  max-width: 420px;
+  padding: 24px 28px;
+  text-align: center;
+}
+.share-boot-logo {
+  font-weight: 600;
+  margin-bottom: 12px;
+  opacity: 0.7;
+}
+.share-boot-card h1 {
+  font-size: 18px;
+  margin: 0 0 8px;
+}
+.share-boot-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px 18px;
+  margin-top: 12px;
+}
+
+.share-boot-link {
+  display: inline-block;
+  color: var(--accent);
+}
+
+/* "Try again" is a button that reads as one of the links beside it. */
+button.share-boot-link {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--accent);
+  font: inherit;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.doc-actions.view-actions {
+  align-items: center;
+  gap: 12px;
+}
+
+/* A label, not a control: an eye and muted text, centred on the button
+   beside it by flexbox rather than by padding and line-height. */
+.view-only-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+  line-height: 1;
+  color: var(--text-6);
+  white-space: nowrap;
+  cursor: default;
+}
+.view-only-badge svg {
+  flex: none;
+}
+
+.share-dialog p {
+  margin: 0 0 10px;
+}
+.share-link-row {
+  display: flex;
+  gap: 6px;
+  margin: 8px 0 12px;
+}
+.share-link-row input {
+  flex: 1;
+  min-width: 0;
+  font: inherit;
+}
+.share-note {
+  font-size: 12px;
+  opacity: 0.75;
+}
+.share-warn {
+  color: var(--warn-text);
+}
+.share-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  justify-content: flex-end;
+  margin-top: 14px;
+}
+a.text-btn {
+  text-decoration: none;
+}
+
+/* The Shared links dialog: one row per link. */
+.shared-links-dialog {
+  width: min(640px, calc(100vw - 32px));
+}
+.shared-links {
+  max-height: min(60vh, 520px);
+  overflow-y: auto;
+}
+.shared-link-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 4px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+.shared-link-row:last-child {
+  border-bottom: 0;
+}
+.shared-link-main {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+.shared-link-name {
+  font-size: 13px;
+  color: var(--text-3);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.shared-link-meta {
+  font-size: 11px;
+  color: var(--text-6);
+}
+.shared-link-url {
+  font-size: 11px;
+  color: var(--text-8);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.shared-link-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+}
+.share-actions .share-warn {
+  align-self: center;
+  margin-right: auto;
+}
+
+/* Reviewing an update of a copy (ShareUpdateDialog). */
+.share-update-dialog {
+  width: min(600px, calc(100vw - 32px));
+}
+.update-docs {
+  max-height: min(56vh, 520px);
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.update-doc h3 {
+  margin: 0 0 4px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-3);
+}
+.update-tag {
+  font-weight: 400;
+  color: var(--text-6);
+}
+.update-who {
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--text-6);
+  margin: 8px 0 2px;
+}
+.update-changes {
+  margin: 0;
+  padding-left: 18px;
+  font-size: 12px;
+  color: var(--text-4);
+}
+.update-conflicts {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.update-conflict {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 4px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+.update-conflict:last-child {
+  border-bottom: 0;
+}
+.update-conflict-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+.update-choice {
+  display: flex;
+  gap: 4px;
+  flex: none;
+}
+.update-choice .text-btn.active {
+  border-color: var(--accent);
+  color: var(--text-2);
+}
+.update-breaks {
+  margin-top: 4px;
+}
+
+/* The top bar's line for a copy of a share link (ForkStatus.tsx). */
+.fork-status {
+  position: relative;
+  display: flex;
+  align-items: center;
+  min-width: 0;
+}
+.fork-status-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 8px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: none;
+  color: var(--text-6);
+  font: inherit;
+  font-size: 12px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.fork-status-btn:hover,
+.fork-status-btn[aria-expanded="true"] {
+  border-color: var(--border-control);
+  color: var(--text-4);
+}
+.fork-status-state {
+  color: var(--text-5);
+}
+.fork-status--accent .fork-status-state {
+  color: var(--accent);
+}
+.fork-status--muted .fork-status-state {
+  color: var(--text-7);
+}
+.fork-menu {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  z-index: 40;
+  width: 340px;
+  padding: 12px;
+  background: rgba(var(--hud-rgb), 0.98);
+  border: 1px solid var(--border-control);
+  border-radius: 8px;
+  box-shadow: 0 8px 24px var(--shadow-soft);
+  font-size: 12px;
+  color: var(--text-4);
+}
+.fork-menu p {
+  margin: 0 0 8px;
+  line-height: 1.45;
+}
+.fork-menu-state {
+  color: var(--text-3);
+}
+.fork-menu-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 4px;
+}
