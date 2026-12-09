@@ -22,8 +22,9 @@ export type ForkState =
   | { kind: "available"; sharedAt: number }
   /** The newest version is one the user declined. */
   | { kind: "skipped"; sharedAt: number }
-  /** The owner stopped sharing it (or deleted it): nothing more will come. */
-  | { kind: "gone" }
+  /** The owner stopped sharing it (or deleted it), or Open Poly disabled it
+   *  (`disabled`): nothing more will come. */
+  | { kind: "gone"; disabled?: boolean }
   /** Couldn't ask: offline, busy, or links not offered here. */
   | { kind: "unknown"; message: string };
 
@@ -50,7 +51,7 @@ export function useShareUpdate(activeId: string | null, enabled: boolean) {
   const [fork, setFork] = useState<ForkStatus | null>(null);
   const [applied, setApplied] = useState<AppliedUpdate | null>(null);
   /** The newest version each link reported, and when it was asked. */
-  const latest = useRef(new Map<string, { at: number; version: number | "gone" }>());
+  const latest = useRef(new Map<string, { at: number; version: number | "gone" | "disabled" }>());
   /** `<copyId>:<sharedAt>` whose announcement was put off (Not now), for
    *  this visit; the top bar still says it's there. */
   const [snoozed, setSnoozed] = useState<ReadonlySet<string>>(new Set());
@@ -75,9 +76,9 @@ export function useShareUpdate(activeId: string | null, enabled: boolean) {
         name: meta?.name ?? root.givenName,
         heldAt: root.sharedAt,
       };
-      const stateOf = (v: number | "gone"): ForkState =>
-        v === "gone"
-          ? { kind: "gone" }
+      const stateOf = (v: number | "gone" | "disabled"): ForkState =>
+        typeof v === "string"
+          ? { kind: "gone", ...(v === "disabled" ? { disabled: true } : {}) }
           : v <= root.sharedAt
             ? { kind: "current" }
             : v === root.skipped
@@ -100,8 +101,9 @@ export function useShareUpdate(activeId: string | null, enabled: boolean) {
         // Gone is only ever remembered for this visit: a link can't come
         // back, but a wrong answer (a deploy without links) mustn't stick.
         if (e instanceof ShareGoneError) {
-          latest.current.set(origin.shareId, { at: Date.now(), version: "gone" });
-          state = { kind: "gone" };
+          const v = e.disabled ? "disabled" : "gone";
+          latest.current.set(origin.shareId, { at: Date.now(), version: v });
+          state = stateOf(v);
         } else state = { kind: "unknown", message: (e as Error).message };
       }
       if (activeRef.current === id) setFork({ ...base, state });

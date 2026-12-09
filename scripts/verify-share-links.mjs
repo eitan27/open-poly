@@ -9,6 +9,7 @@
 //   npm run dev:api        # Pages Functions + mock Google/Drive on :8788
 //   npm run dev            # the app; proxies /api to :8788
 //   node scripts/verify-share-links.mjs
+import { spawnSync } from "node:child_process";
 import { chromium } from "playwright";
 import { DEFAULT_URL, checker } from "./lib/harness.mjs";
 
@@ -588,6 +589,57 @@ check(
   "Shared links now lists only Bracket",
   (await owner.page.locator(".shared-link-name").allTextContents()).join("|") === "Bracket",
 );
+await owner.page.keyboard.press("Escape");
+
+// --- takedown: Open Poly blocks the owner's account -----------------------------
+const admin = (...a) => {
+  const r = spawnSync("node", ["scripts/share-admin.mjs", ...a, "--local"], { encoding: "utf8" });
+  return r.stdout + r.stderr;
+};
+const looked = admin("lookup", bracketLink);
+check("share-admin finds the link's owner and email", looked.includes(EMAIL), looked);
+check("…blocks them", /blocked\s+yes/.test(admin("block", bracketLink, "--reason", "test")));
+// A view the server cached just before still serves for up to its minute.
+async function viewerHeading(url, re) {
+  for (let i = 0; i < 16; i++) {
+    const p = await person("checker", url);
+    const h = await p.page
+      .getByRole("heading", { name: re })
+      .waitFor({ timeout: 15000 })
+      .then(() => true)
+      .catch(() => false);
+    await p.context.close();
+    if (h) return true;
+    await new Promise((r) => setTimeout(r, 5000));
+  }
+  return false;
+}
+check("a blocked owner's link says it has been disabled", await viewerHeading(bracketLink, /has been disabled/));
+await owner.page.locator(".share-btn").click();
+await owner.page.getByRole("button", { name: "Update" }).click();
+await owner.page
+  .getByText("turned off sharing for this Google account")
+  .waitFor({ timeout: 15000 })
+  .catch(() => {});
+check(
+  "…and they can't update or make links",
+  (await owner.page.getByText("turned off sharing for this Google account").count()) > 0,
+);
+await shot(owner.page, "share-blocked");
+await owner.page.keyboard.press("Escape");
+check("…until unblocked", /blocked\s+no/.test(admin("unblock", bracketLink)));
+{
+  const p = await person("checker", bracketLink);
+  const live = await p.page
+    .locator(".view-only-badge")
+    .waitFor({ timeout: 20000 })
+    .then(() => true)
+    .catch(() => false);
+  await p.context.close();
+  check("…when the link works again", live);
+}
+
+await openSharedLinks();
 await owner.page.getByRole("button", { name: "Stop all sharing…" }).click();
 await owner.page.getByRole("button", { name: "Stop all", exact: true }).click();
 await owner.page.getByText("Nothing is shared.").waitFor({ timeout: 15000 });

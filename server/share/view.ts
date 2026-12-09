@@ -6,7 +6,7 @@
 // browsers keep the answer for 60 s, so a refresh costs nothing.
 import type { KVLike } from "../drive/kv";
 import { handleMockDrive } from "../drive/mockDrive";
-import { isDriveBusy, SHARE_ID_RE, viewCacheKey, type ShareRecord } from "./share";
+import { blockedKey, isDriveBusy, SHARE_ID_RE, viewCacheKey, type ShareRecord } from "./share";
 
 export interface ViewEnv {
   DRIVE_MODE?: string;
@@ -83,7 +83,11 @@ async function readBundle(
 
   const raw = await env.DRIVE_KV!.get(`share:${id}`);
   if (!raw) return json(404, { error: "gone" });
-  const { fileId } = JSON.parse(raw) as ShareRecord;
+  const { fileId, sub } = JSON.parse(raw) as ShareRecord;
+  // Its owner's links are turned off (share.ts blockedKey). Checked only
+  // here, past the cache: a block reaches every view within the cache's
+  // minute (and KV's own minute to spread), for no read on a cached view.
+  if (sub && (await env.DRIVE_KV!.get(blockedKey(sub)))) return json(404, { error: "blocked" });
 
   let res: Response;
   try {

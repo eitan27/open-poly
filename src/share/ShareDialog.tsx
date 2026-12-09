@@ -50,21 +50,26 @@ export function ShareDialog({
   const [error, setError] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
 
-  const refresh = useCallback(async () => {
-    if (!api) return;
-    setError(null);
-    try {
-      const share = await findShare(api, docId);
-      if (!share?.shareId) {
+  /** Re-read the link's state. After a failure (`keepError`), the error
+   *  stays up: it's what the user needs to see. */
+  const refresh = useCallback(
+    async (opts: { keepError?: boolean } = {}) => {
+      if (!api) return;
+      if (!opts.keepError) setError(null);
+      try {
+        const share = await findShare(api, docId);
+        if (!share?.shareId) {
+          setState({ kind: "none" });
+          return;
+        }
+        setState({ kind: "shared", share, latestEdit: await latestMemberEdit(docId, loadDoc) });
+      } catch (e) {
+        setError((e as Error).message);
         setState({ kind: "none" });
-        return;
       }
-      setState({ kind: "shared", share, latestEdit: await latestMemberEdit(docId, loadDoc) });
-    } catch (e) {
-      setError((e as Error).message);
-      setState({ kind: "none" });
-    }
-  }, [api, docId]);
+    },
+    [api, docId],
+  );
 
   useEffect(() => {
     void refresh();
@@ -90,7 +95,7 @@ export function ShareDialog({
       setState({ kind: "shared", share, latestEdit: built.latestEdit });
     } catch (e) {
       setError((e as Error).message);
-      await refresh();
+      await refresh({ keepError: true });
     }
   };
 
@@ -104,7 +109,7 @@ export function ShareDialog({
       setState({ kind: "none" });
     } catch (e) {
       setError((e as Error).message);
-      await refresh();
+      await refresh({ keepError: true });
     }
   };
 

@@ -6,9 +6,11 @@ import { loadDoc } from "../storage/db";
 import { buildBundle, parseBundle, serializeBundle, type ParsedBundle, type ShareBundle } from "./bundle";
 
 /** The link was stopped or its document deleted: it won't come back. */
+/** The link is dead: its owner stopped it, or (`disabled`) Open Poly turned
+ *  it off. Either way nothing more will come from it. */
 export class ShareGoneError extends Error {
-  constructor() {
-    super("Its owner may have stopped sharing it, or deleted it.");
+  constructor(readonly disabled = false) {
+    super(disabled ? "Open Poly has disabled this link." : "Its owner may have stopped sharing it, or deleted it.");
   }
 }
 
@@ -26,6 +28,9 @@ async function brokerPost<T>(path: string, body: unknown): Promise<T> {
   if (res.status === 401) throw new Error("Reconnect Google Drive to manage share links.");
   if (!res.ok) {
     const err = ((await res.json().catch(() => ({}))) as { error?: string }).error;
+    if (err === "blocked") {
+      throw new Error("Open Poly has turned off sharing for this Google account. Your documents aren't affected.");
+    }
     throw new Error(`Couldn't update the share link (${err ?? res.status}).`);
   }
   return (await res.json()) as T;
@@ -88,7 +93,7 @@ async function viewFailure(res: Response): Promise<Error> {
     // about the link.
     const err = ((await res.json().catch(() => ({}))) as { error?: string }).error;
     if (err === "disabled") return new Error("Share links aren't available on this site.");
-    return new ShareGoneError();
+    return new ShareGoneError(err === "blocked");
   }
   if (res.status === 503) return new Error("This link is busy right now. Try again in a minute.");
   return new Error(`Couldn't load this shared document (${res.status}).`);

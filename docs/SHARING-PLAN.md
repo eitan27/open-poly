@@ -214,8 +214,15 @@ their own documents. Nobody can edit anything through a link.
 
 - [ ] Auto-update the bundle when the shared doc or one of its parts is saved
       (hook into the sync engine's push), instead of only a manual "Update"
-- [ ] Per-link rate limit (Cloudflare Rate Limiting binding, or a KV counter
-      per minute) that answers a friendly "busy" page instead of failing
+- [ ] Protect the site's request allowance from one popular link. Not a
+      per-link limit in code: the Function would already have run (and
+      counted) by the time it said "busy", and the view cache already holds
+      Drive to about one read a minute per link per Cloudflare location.
+      Instead, when views go public: a Cloudflare rate-limiting rule in front
+      of `/view/*` and `/api/view/*` (needs the site on its own domain), a
+      paid plan, or views served by a separate project so a viral link can't
+      use up sync's allowance. First check that the view cache really hits
+      on the deployed site.
 - [x] Link preview cards: `/view/<id>` is a Function that names the
       document in the page's `og:`/`twitter:` tags and inlines the bundle (so a
       view is still one Function run). The picture is a 1200×630 JPEG of the
@@ -234,7 +241,16 @@ their own documents. Nobody can edit anything through a link.
       link reading as "No longer shared". Still untried there: a copy's
       origin syncing to a second device (Stop following on one applying on
       the other).
-- [ ] Takedown: a way to disable a link id without its owner (KV flag)
+- [x] Takedown, per account: `blocked:<sub>` in KV turns off every link that
+      account made (views answer "blocked": "This link has been disabled";
+      copies say "Link disabled") and refuses new ones; stopping stays open.
+      Checked on a view the cache missed, so a block lands within about two
+      minutes. Nothing is deleted: unblocking brings the links back. Sync is
+      untouched. `scripts/share-admin.mjs` looks up a link's account (and its
+      email, while connected), blocks, unblocks and lists. Privacy policy
+      says so.
+- [ ] Takedown of a single link (`takedown:<id>`, checked in the same place),
+      when blocking a whole account is too much.
 
 ## Configuration added
 

@@ -5,6 +5,7 @@ import { describe, expect, it } from "vitest";
 import { handleDriveRequest, type DriveEnv } from "../drive/broker";
 import { memoryKV } from "../drive/kv";
 import { handleMockDrive } from "../drive/mockDrive";
+import { blockedKey } from "./share";
 import { handleViewRequest } from "./view";
 
 const ORIGIN = "http://localhost:5173";
@@ -121,6 +122,39 @@ describe("share links (mock mode)", () => {
     expect(gone.status).toBe(404);
     expect(await gone.json()).toEqual({ error: "gone" });
     // Stopping again is fine.
+    expect((await a.post("/api/drive/share/delete", { id })).status).toBe(200);
+  });
+
+  it("turns off a blocked account's links, and its making new ones, until unblocked", async () => {
+    const env: DriveEnv = { DRIVE_MODE: "mock", DRIVE_KV: memoryKV() };
+    const a = browser(env);
+    await a.connect("a@example.com");
+    const one = await a.createFile({ openpolyKind: "share" }, '{"n":1}');
+    const two = await a.createFile({ openpolyKind: "share" }, '{"n":2}');
+    const { id } = (await (await a.post("/api/drive/share/create", { fileId: one })).json()) as { id: string };
+    const b = browser(env);
+    await b.connect("b@example.com");
+    const other = await b.createFile({ openpolyKind: "share" }, '{"n":3}');
+    const { id: bId } = (await (await b.post("/api/drive/share/create", { fileId: other })).json()) as { id: string };
+
+    // The link leads to its owner, and the owner to their email.
+    const { sub } = JSON.parse((await env.DRIVE_KV!.get(`share:${id}`))!) as { sub: string };
+    expect(JSON.parse((await env.DRIVE_KV!.get(`user:${sub}`))!).email).toBe("a@example.com");
+    await env.DRIVE_KV!.put(blockedKey(sub), JSON.stringify({ at: 1 }));
+
+    const blocked = await view(env, id);
+    expect(blocked.status).toBe(404);
+    expect(blocked.headers.get("cache-control")).toBe("no-store");
+    expect(await blocked.json()).toEqual({ error: "blocked" });
+    expect(await (await view(env, `${id}?version`)).json()).toEqual({ error: "blocked" });
+    const refused = await a.post("/api/drive/share/create", { fileId: two });
+    expect(refused.status).toBe(403);
+    expect(await refused.json()).toEqual({ error: "blocked" });
+    // Another account's links are untouched; the owner can still stop theirs.
+    expect((await view(env, bId)).status).toBe(200);
+
+    await env.DRIVE_KV!.delete(blockedKey(sub));
+    expect((await view(env, id)).status).toBe(200);
     expect((await a.post("/api/drive/share/delete", { id })).status).toBe(200);
   });
 

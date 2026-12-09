@@ -35,6 +35,11 @@ export const SHARE_ID_KEY = "openpolyShareId";
 /** Google's fixed id for the `anyone` permission. */
 const ANYONE_PERMISSION = "anyoneWithLink";
 
+/** An account whose links are turned off, by Open Poly rather than by its
+ *  owner: its links read as "blocked" and it can't make new ones. Written by
+ *  scripts/share-admin.mjs; the value is `{ at, reason? }`, for the record. */
+export const blockedKey = (sub: string) => `blocked:${sub}`;
+
 export interface ShareRecord {
   fileId: string;
   /** The Google account that created it — the only one that may stop it. */
@@ -92,6 +97,8 @@ export async function createShare(p: {
   const { kv, sub, drive } = p;
   if (typeof p.fileId !== "string" || !FILE_ID_RE.test(p.fileId)) return fail(400, "bad_file_id");
   const fileId = p.fileId;
+  // Stopping a link stays open to a blocked account; making one doesn't.
+  if (await kv.get(blockedKey(sub))) return fail(403, "blocked");
 
   // Under drive.file this answers only for files Open Poly created for this
   // user, and the tag says it's a bundle rather than a synced document.

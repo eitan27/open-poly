@@ -11,7 +11,7 @@ type State =
   | { kind: "loading" }
   | { kind: "ready" }
   | { kind: "existing"; docId: string; name: string }
-  | { kind: "error"; message: string; gone: boolean };
+  | { kind: "error"; message: string; gone: boolean; disabled?: boolean };
 
 // Once per page, not per mount: StrictMode mounts twice in development, and
 // a copy run twice would import everything twice.
@@ -38,6 +38,7 @@ export function ShareBoot({ mode, id, children }: { mode: "view" | "copy"; id: s
           kind: "error",
           message: e instanceof Error ? e.message : String(e),
           gone: e instanceof ShareGoneError,
+          disabled: e instanceof ShareGoneError && e.disabled,
         }),
     );
   };
@@ -104,11 +105,13 @@ export function ShareBoot({ mode, id, children }: { mode: "view" | "copy"; id: s
         ) : (
           <>
             <h1>
-              {state.gone
-                ? "This link no longer works"
-                : mode === "copy"
-                  ? "Couldn't copy this document"
-                  : "Couldn't open this link"}
+              {state.disabled
+                ? "This link has been disabled"
+                : state.gone
+                  ? "This link no longer works"
+                  : mode === "copy"
+                    ? "Couldn't copy this document"
+                    : "Couldn't open this link"}
             </h1>
             <p>{state.message}</p>
             <div className="share-boot-actions">
