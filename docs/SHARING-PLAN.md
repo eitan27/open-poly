@@ -226,7 +226,7 @@ their own documents. Nobody can edit anything through a link.
       `SHARE_PREVIEW_THUMBNAIL` in `src/share/previewConfig.ts` (off → stock
       `/og.png` on every card). `robots.txt` no longer disallows `/view/`
       (`noindex` does that job, and X skips cards for disallowed pages).
-      Not yet checked against real previewers (needs a deployed link).
+      Checked on WhatsApp (drive-test); Slack, X and iMessage untried.
 - [ ] Preview mesh in the bundle for an instant first paint
 - [x] One pass against REAL Google (drive-test): `permissions.create` under
       `drive.file`, the API-key read of a public file (the viewer only ever
