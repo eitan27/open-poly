@@ -276,6 +276,23 @@ export function OverflowToolbar({ className, items, showShortcuts, openRequest, 
     if (splitStale) setOpenSplit(null);
   }, [splitStale]);
 
+  /** Until when scroll events on the strip are ours (see revealInStrip). */
+  const ownScrollUntil = useRef(0);
+  /** On a phone, scroll the strip so a button whose menu is opening is wholly
+   *  on screen: the menu lines up under the button's left edge, and a button
+   *  half scrolled off the edge would take its menu off screen with it. */
+  const revealInStrip = (el: HTMLElement | null) => {
+    const strip = scrollRef.current;
+    if (!scrolling || !strip || !el) return;
+    const s = strip.getBoundingClientRect();
+    const r = el.getBoundingClientRect();
+    const M = 6;
+    const dx = r.left < s.left + M ? r.left - s.left - M : r.right > s.right - M ? r.right - s.right + M : 0;
+    if (!dx) return;
+    ownScrollUntil.current = performance.now() + 300;
+    strip.scrollLeft += dx;
+  };
+
   // A scrolled bar would leave a fixed-position menu behind: close it instead.
   const closeAllRef = useLatest(() => {
     setOpenSplit(null);
@@ -285,7 +302,11 @@ export function OverflowToolbar({ className, items, showShortcuts, openRequest, 
     const el = scrollRef.current;
     if (!scrolling || !el) return;
     // Rotating or resizing moves the buttons too.
-    const onScroll = () => closeAllRef.current();
+    const onScroll = () => {
+      // Our own scroll, bringing a button fully into view as its menu opens.
+      if (performance.now() < ownScrollUntil.current) return;
+      closeAllRef.current();
+    };
     el.addEventListener("scroll", onScroll, { passive: true });
     window.addEventListener("resize", onScroll);
     return () => {
@@ -391,7 +412,8 @@ export function OverflowToolbar({ className, items, showShortcuts, openRequest, 
             aria-haspopup="menu"
             aria-expanded={open}
             disabled={allOff}
-            onClick={() => {
+            onClick={(e) => {
+              if (!open) revealInStrip(e.currentTarget.parentElement);
               openDropdown?.onChoicesOpenChange?.(false);
               setOpenSplit(open ? null : item.id);
             }}
@@ -437,7 +459,13 @@ export function OverflowToolbar({ className, items, showShortcuts, openRequest, 
             disabled={item.disabled}
             aria-expanded={open}
             {...(compact && !mirror ? pressHandlers(item.label) : {})}
-            onClick={guarded(() => item.onChoicesOpenChange?.(!item.choicesOpen))}
+            onClick={(e) => {
+              const wrap = e.currentTarget.parentElement;
+              guarded(() => {
+                if (!item.choicesOpen) revealInStrip(wrap);
+                item.onChoicesOpenChange?.(!item.choicesOpen);
+              })();
+            }}
           >
             {face(item, compact, true)}
           </button>
@@ -609,17 +637,36 @@ function AnchoredMenu({
   className?: string;
   children: ReactNode;
 }) {
-  const [style, setStyle] = useState<CSSProperties | undefined>(undefined);
+  // Hidden until placed, so it never shows at the bar's corner first.
+  const [style, setStyle] = useState<CSSProperties | undefined>(
+    fixed ? { position: "fixed", visibility: "hidden" } : undefined,
+  );
   useLayoutEffect(() => {
-    if (!fixed || !anchor.current) return setStyle(undefined);
-    const r = anchor.current.getBoundingClientRect();
-    const width = 180;
-    setStyle({
-      position: "fixed",
-      top: r.bottom + 4,
-      left: Math.max(8, Math.min(r.left, window.innerWidth - width - 8)),
-    });
-  }, [fixed, anchor]);
+    if (!fixed) return setStyle(undefined);
+    // Under the button, left edges lined up; pulled left only as far as it
+    // takes to stay on screen. The button's wrapper can get its ref after this
+    // first runs (React attaches a parent's ref after its children's layout
+    // effects), and iOS can report it before layout settles — so if it isn't
+    // there yet, try again next frame.
+    let raf = 0;
+    let tries = 0;
+    const place = () => {
+      const r = anchor.current?.getBoundingClientRect();
+      if (!r?.width) {
+        if (tries++ < 10) raf = requestAnimationFrame(place);
+        else setStyle(undefined); // shown at the bar's corner rather than not at all
+        return;
+      }
+      const width = menuRef.current?.offsetWidth || 180;
+      setStyle({
+        position: "fixed",
+        top: r.bottom + 4,
+        left: Math.max(8, Math.min(r.left, window.innerWidth - width - 8)),
+      });
+    };
+    place();
+    return () => cancelAnimationFrame(raf);
+  }, [fixed, anchor, menuRef]);
   const menu = (
     <div ref={menuRef} className={className} role="menu" style={style}>
       {children}
