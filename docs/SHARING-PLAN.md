@@ -228,9 +228,12 @@ their own documents. Nobody can edit anything through a link.
       (`noindex` does that job, and X skips cards for disallowed pages).
       Not yet checked against real previewers (needs a deployed link).
 - [ ] Preview mesh in the bundle for an instant first paint
-- [ ] One pass against REAL Google: `permissions.create` under `drive.file`,
-      the API-key read of a public file, resource keys (should be absent on
-      files we create)
+- [x] One pass against REAL Google (drive-test): `permissions.create` under
+      `drive.file`, the API-key read of a public file (the viewer only ever
+      reads that way), no resource keys on files we create, and a stopped
+      link reading as "No longer shared". Still untried there: a copy's
+      origin syncing to a second device (Stop following on one applying on
+      the other).
 - [ ] Takedown: a way to disable a link id without its owner (KV flag)
 
 ## Configuration added
