@@ -549,15 +549,21 @@ async function openSharedLinks() {
   await owner.page.locator(".shared-links-dialog").waitFor({ timeout: 10000 });
   await owner.page.locator(".shared-link-row, .shared-links-dialog .share-note").first().waitFor({ timeout: 10000 });
 }
+/** The link says it no longer works. A few tries: a deleted document's link
+ *  stops just after the delete, not before it. */
 async function deadLink(url) {
-  const p = await person("checker", url);
-  const dead = await p.page
-    .getByRole("heading", { name: "This link no longer works" })
-    .waitFor({ timeout: 15000 })
-    .then(() => true)
-    .catch(() => false);
-  await p.context.close();
-  return dead;
+  for (let i = 0; i < 4; i++) {
+    const p = await person("checker", url);
+    const dead = await p.page
+      .getByRole("heading", { name: "This link no longer works" })
+      .waitFor({ timeout: 15000 })
+      .then(() => true)
+      .catch(() => false);
+    await p.context.close();
+    if (dead) return true;
+    await new Promise((r) => setTimeout(r, 3000));
+  }
+  return false;
 }
 await openSharedLinks();
 await shot(owner.page, "shared-links");

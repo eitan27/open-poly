@@ -179,8 +179,6 @@ interface Pulled {
   origin?: SyncedOrigin;
 }
 
-/** A record's content fields as pulled — `assembly` only when there is one,
- *  so a part record stays exactly the shape it always was. */
 /** The origin a push carries: best-effort, a document is never held back
  *  for it. */
 async function originFor(docId: string): Promise<SyncedOrigin | undefined> {
@@ -199,6 +197,8 @@ async function keepOrigin(docId: string, pulled: Pulled): Promise<void> {
   await putOrigins([{ ...pulled.origin, docId }]).catch(() => {});
 }
 
+/** A record's content fields as pulled — `assembly` only when there is one,
+ *  so a part record stays exactly the shape it always was. */
 function pulledContent(p: Pulled): { doc: Document; assembly?: AssemblyDoc } {
   return p.assembly ? { doc: p.doc, assembly: p.assembly } : { doc: p.doc };
 }

@@ -74,8 +74,12 @@ function merge(b: unknown, o: unknown, t: unknown, path: Path, opts: Opts): unkn
   if (same(b, o)) return t;
   if (same(b, t)) return o;
   if (!opts.atomic(path, [b, o, t])) {
-    if (Array.isArray(o) && Array.isArray(t) && keyed(b) && keyed(o) && keyed(t) && (o.length || t.length)) {
-      return mergeList((b as { id: string }[] | undefined) ?? [], o, t, path, opts);
+    // A list one side doesn't have is an empty one (an assembly drops an
+    // empty `relations`): merged item by item, not asked about whole.
+    const list = (v: unknown): v is { id: string }[] | undefined => v === undefined || Array.isArray(v);
+    if ((Array.isArray(o) || Array.isArray(t)) && list(o) && list(t) && keyed(b) && keyed(o) && keyed(t)) {
+      const [ol, tl] = [o ?? [], t ?? []];
+      if (ol.length || tl.length) return mergeList((b as { id: string }[] | undefined) ?? [], ol, tl, path, opts);
     }
     if (isObj(o) && isObj(t) && (b === undefined || isObj(b))) {
       const base = (b ?? {}) as Record<string, unknown>;
@@ -261,13 +265,16 @@ export function mergeVersions(
   let assembly: AssemblyDoc | undefined;
   if (ours.assembly || theirs.assembly) {
     const empty: AssemblyDoc = { instances: [], mates: [], variables: [] };
-    const a = merge(
-      base.assembly ?? empty,
-      ours.assembly ?? empty,
-      theirs.assembly ?? empty,
-      ["assembly"],
-      opts,
-    ) as AssemblyDoc;
+    // A copy: merge can hand back ours or theirs itself, which mustn't change.
+    const a = {
+      ...(merge(
+        base.assembly ?? empty,
+        ours.assembly ?? empty,
+        theirs.assembly ?? empty,
+        ["assembly"],
+        opts,
+      ) as AssemblyDoc),
+    };
     const b = base.assembly ?? empty;
     const o = ours.assembly ?? empty;
     a.instances = numberClashes(a.instances ?? [], b.instances, o.instances);

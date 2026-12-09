@@ -90,7 +90,7 @@ export async function applyUpdate(plan: UpdatePlan, pending: PendingUpdate): Pro
       root: d.sourceId === parsed.root,
       sharedAt: parsed.sharedAt,
       base: d.theirs,
-      givenName: d.result.name,
+      givenName: d.givenName,
       undo: {
         changed: !!w,
         ...(w?.before ? { before: versionOf(w.before) } : {}),
@@ -100,6 +100,15 @@ export async function applyUpdate(plan: UpdatePlan, pending: PendingUpdate): Pro
         after,
       },
     });
+  }
+  // Documents of the copy this version no longer has (a part the owner took
+  // out of the assembly) stay as they are; an undo they kept from an
+  // earlier update isn't this update's to replay.
+  const planned = new Set(plan.docs.map((d) => d.localId));
+  for (const o of await copyGroup(pending.copyId)) {
+    if (planned.has(o.docId) || !o.undo) continue;
+    const { undo: _u, ...rest } = o;
+    origins.push(rest);
   }
   await putOrigins(origins);
   await touch(

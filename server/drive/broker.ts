@@ -313,9 +313,9 @@ export async function handleDriveRequest(request: Request, env: DriveEnv, deps: 
       await evict(r.value.id);
       return json(200, r.value);
     }
-    const r = await deleteShare({ kv, sub: minted.sub, id: body.id, drive });
+    const r = await deleteShare({ kv, sub: minted.sub, id: body.id, fileId: body.fileId, drive });
     if (!r.ok) return json(r.status, { error: r.error });
-    await evict(body.id as string);
+    if (r.value.id) await evict(r.value.id);
     return json(200, { ok: true });
   }
 

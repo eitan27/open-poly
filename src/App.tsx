@@ -2235,15 +2235,18 @@ export default function App() {
   }, [docsDialogOpen]);
   /** Delete a document and stop its share link: a link must not outlive its
    *  document. Never held up by Drive (share/useShares.ts): a link that can't
-   *  be stopped now is stopped when Drive next answers. */
+   *  be stopped now is stopped when Drive next answers. The document goes
+   *  first, so a delete that fails leaves its link running; it's queued
+   *  beforehand, so a page closed mid-way still stops it. */
   const deleteDocumentAndLink = async (id: string, del: (id: string) => Promise<void>) => {
-    await shares.stopFor([id]);
+    shares.queue([id]);
     try {
       await del(id);
     } catch (e) {
       shares.unqueue([id]);
       throw e;
     }
+    await shares.stopFor([id]);
   };
 
   // The open document's folder, shown dimmed before its title. Re-read when the

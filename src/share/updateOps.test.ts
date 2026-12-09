@@ -78,14 +78,29 @@ function version2(wheel: ReturnType<typeof createDocument>): ParsedBundle {
   };
 }
 
-async function apply() {
-  const { wheel, group, recs } = await seed();
-  const parsed = version2(wheel);
-  const current = new Map(recs.map((r) => [r.id, r]));
+/** Plan an update of copy "c" to `parsed`, as the review does, from what's
+ *  stored now. */
+async function plan(parsed: ParsedBundle, choices?: Parameters<typeof planUpdate>[0]["choices"]) {
+  const group = await copyGroup("c");
+  const current = new Map<string, StoredDoc>();
+  for (const o of group) {
+    const r = await loadDoc(o.docId);
+    if (r) current.set(o.docId, r);
+  }
   let n = 0;
   const ids = mapIds(group, parsed, current, () => `new${++n}`);
-  const plan = planUpdate({ group, parsed, current, ids, names: ["Rig", "Wheel"] });
-  const written = await applyUpdate(plan, { copyId: "c", name: "Rig", group, parsed });
+  const names = [...current.values()].map((r) => r.name);
+  return { group, plan: planUpdate({ group, parsed, current, ids, names, choices }) };
+}
+
+async function applyVersion(parsed: ParsedBundle) {
+  const { group, plan: p } = await plan(parsed);
+  return applyUpdate(p, { copyId: "c", name: "Rig", group, parsed });
+}
+
+async function apply() {
+  const { wheel } = await seed();
+  const written = await applyVersion(version2(wheel));
   return { written, wheel };
 }
 
@@ -123,6 +138,35 @@ describe("applyUpdate / undoUpdate", () => {
     expect(r.complete).toBe(false);
     expect((await loadDoc("L-W"))!.doc.features).toHaveLength(3);
     expect(await getOrigin("L-W")).toMatchObject({ sharedAt: 2, skipped: 2 });
+  });
+
+  it("keeps the copy's own name as its own through an update, so the owner's next rename is asked about", async () => {
+    const { wheel } = await seed();
+    const w = (await loadDoc("L-W"))!;
+    await putDoc({ ...w, name: "My wheel" });
+    await applyVersion(version2(wheel));
+    expect(await getOrigin("L-W")).toMatchObject({ givenName: "Wheel" });
+    const v3 = version2(wheel);
+    v3.sharedAt = 3;
+    v3.docs.set("W", { ...v3.docs.get("W")!, name: "Wheel v3" });
+    const { plan: p } = await plan(v3);
+    const d = p.docs.find((x) => x.localId === "L-W")!;
+    expect(d.result.name).toBe("My wheel");
+    expect(d.conflicts.map((c) => c.group)).toContain("name");
+  });
+
+  it("undo leaves alone a part this version no longer has", async () => {
+    const { wheel } = await apply(); // Wheel changed: it has an undo from v2
+    const v3: ParsedBundle = {
+      root: "R",
+      sharedAt: 3,
+      docs: new Map([["R", { name: "Rig", doc: createDocument(), assembly: asm([]) }]]),
+    };
+    void wheel;
+    await applyVersion(v3);
+    await undoUpdate("c");
+    expect((await loadDoc("L-W"))!.doc.features).toHaveLength(2); // still v2's
+    expect(await getOrigin("L-W")).toMatchObject({ sharedAt: 2 });
   });
 
   it("skipping and stopping following mark every document, and re-save them for sync", async () => {

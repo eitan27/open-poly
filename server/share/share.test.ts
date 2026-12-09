@@ -158,6 +158,25 @@ describe("share links (mock mode)", () => {
     expect((await a.post("/api/drive/share/delete", { id })).status).toBe(200);
   });
 
+  it("stops a link named by its bundle's file, when the file never got the link's id", async () => {
+    const env: DriveEnv = { DRIVE_MODE: "mock", DRIVE_KV: memoryKV() };
+    const a = browser(env);
+    await a.connect("a@example.com");
+    const fileId = await a.createFile({ openpolyKind: "share" }, '{"n":1}');
+    const { id } = (await (await a.post("/api/drive/share/create", { fileId })).json()) as { id: string };
+    // Another account can't stop it by its file either.
+    const b = browser(env);
+    await b.connect("b@example.com");
+    expect((await b.post("/api/drive/share/delete", { fileId })).status).toBe(403);
+    expect((await view(env, id)).status).toBe(200);
+
+    expect((await a.post("/api/drive/share/delete", { fileId })).status).toBe(200);
+    expect((await view(env, id)).status).toBe(404);
+    // A file with no link on record: fine, nothing to stop.
+    expect((await a.post("/api/drive/share/delete", { fileId })).status).toBe(200);
+    expect((await a.post("/api/drive/share/delete", { fileId: "../x" })).status).toBe(400);
+  });
+
   it("refuses a file that isn't a share bundle, or isn't the user's", async () => {
     const env: DriveEnv = { DRIVE_MODE: "mock", DRIVE_KV: memoryKV() };
     const a = browser(env);

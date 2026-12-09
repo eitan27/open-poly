@@ -195,8 +195,17 @@ export function migrateDocument(doc: Document): Document {
     if (feat.type === "sketch") {
       // Ids from the sketch's own, not random: data that isn't re-saved is
       // migrated again on each load, and must come out the same every time.
+      // Numbered past any joint an earlier load added and saved.
+      const used = new Set(feat.constraints.map((c) => c.id));
       let n = 0;
-      const joints = missingJoints(feat.entities, feat.constraints, () => `${feat.id}.joint${++n}`);
+      const nextId = () => {
+        let id: string;
+        do id = `${feat.id}.joint${++n}`;
+        while (used.has(id));
+        used.add(id);
+        return id;
+      };
+      const joints = missingJoints(feat.entities, feat.constraints, nextId);
       if (joints.length) {
         changed = true;
         return { ...feat, constraints: [...feat.constraints, ...joints] };

@@ -10,6 +10,7 @@
 // one a stop that failed offline left running.
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { DriveApi, RemoteShare } from "../sync/driveApi";
+import { listMeta } from "../storage/db";
 import { stopShare } from "./shareClient";
 
 export interface Shares {
@@ -18,11 +19,14 @@ export interface Shares {
   /** Documents that have a live link. */
   sharedDocIds: Record<string, true>;
   refresh: () => Promise<void>;
-  /** A document is about to be deleted: stop its links (see above). Never
-   *  throws: what can't be stopped now is stopped when Drive next answers. */
-  stopFor: (docIds: string[]) => Promise<void>;
+  /** A document is about to be deleted: remember to stop its links, even if
+   *  the page closes before stopFor runs. */
+  queue: (docIds: string[]) => void;
   /** The delete didn't happen after all: don't stop their links later. */
   unqueue: (docIds: string[]) => void;
+  /** A document was deleted: stop its links (see above). Never throws: what
+   *  can't be stopped now is stopped when Drive next answers. */
+  stopFor: (docIds: string[]) => Promise<void>;
 }
 
 const PENDING_KEY = "openpoly.pendingShareStops";
@@ -47,8 +51,14 @@ function writePending(ids: string[]): void {
 
 /** Stop the links of queued documents; returns the shares left running. */
 async function stopPending(api: DriveApi, all: RemoteShare[]): Promise<RemoteShare[]> {
-  const pending = new Set(readPending());
-  if (!pending.size) return all;
+  const queued = new Set(readPending());
+  if (!queued.size) return all;
+  const pending = new Set(queued);
+  // A queued document still here wasn't deleted (the page closed mid-way,
+  // or the delete is still going): its link is left alone, and the queue
+  // forgets it. A delete that does finish queues it again.
+  const here = new Set((await listMeta()).map((m) => m.id));
+  for (const id of pending) if (here.has(id)) pending.delete(id);
   const left: RemoteShare[] = [];
   const failed = new Set<string>();
   for (const s of all) {
@@ -64,7 +74,7 @@ async function stopPending(api: DriveApi, all: RemoteShare[]): Promise<RemoteSha
     }
   }
   // Re-read before writing: a delete may have queued more meanwhile.
-  writePending(readPending().filter((id) => failed.has(id) || !pending.has(id)));
+  writePending(readPending().filter((id) => failed.has(id) || !queued.has(id)));
   return left;
 }
 
@@ -122,8 +132,7 @@ export function useShares(api: DriveApi | null): Shares {
       if (!a || !docIds.length) return;
       const ids = new Set(docIds);
       writePending([...readPending(), ...docIds]);
-      // The links known here stop before the delete, so they're dead the
-      // moment it's done; a failure leaves them queued.
+      // The links known here stop now; a failure leaves them queued.
       for (const s of listRef.current ?? []) {
         if (!s.docId || !ids.has(s.docId)) continue;
         try {
@@ -145,10 +154,12 @@ export function useShares(api: DriveApi | null): Shares {
     return out;
   }, [list]);
 
+  const queue = useCallback((docIds: string[]) => writePending([...readPending(), ...docIds]), []);
+
   const unqueue = useCallback((docIds: string[]) => {
     const drop = new Set(docIds);
     writePending(readPending().filter((id) => !drop.has(id)));
   }, []);
 
-  return { list, sharedDocIds, refresh, stopFor, unqueue };
+  return { list, sharedDocIds, refresh, queue, unqueue, stopFor };
 }

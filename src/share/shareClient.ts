@@ -5,7 +5,6 @@ import type { DriveApi, RemoteShare } from "../sync/driveApi";
 import { loadDoc } from "../storage/db";
 import { buildBundle, parseBundle, serializeBundle, type ParsedBundle, type ShareBundle } from "./bundle";
 
-/** The link was stopped or its document deleted: it won't come back. */
 /** The link is dead: its owner stopped it, or (`disabled`) Open Poly turned
  *  it off. Either way nothing more will come from it. */
 export class ShareGoneError extends Error {
@@ -74,7 +73,9 @@ export async function publishShare(
 
 /** Stop the link, then put the bundle in Drive's trash. */
 export async function stopShare(api: DriveApi, share: RemoteShare): Promise<void> {
-  if (share.shareId) await brokerPost("share/delete", { id: share.shareId });
+  // Without the id on the file (written best-effort when the link was
+  // made), the server finds the link by the file.
+  await brokerPost("share/delete", share.shareId ? { id: share.shareId } : { fileId: share.fileId });
   await api.trash(share.fileId);
 }
 

@@ -40,6 +40,10 @@ export interface PlannedDoc {
   ourChanges: Change[];
   /** `result` differs from the document as it is. */
   changed: boolean;
+  /** The name it now has in the owner's terms (Origin.givenName): the
+   *  owner's name, as numbered here — or, while the copy keeps a name of its
+   *  own, the one it was given before. */
+  givenName: string;
   /** Its name was taken by another document, so it got a number: the name it
    *  would have had. */
   wantedName?: string;
@@ -113,6 +117,7 @@ export function planUpdate(p: {
         theirChanges: [],
         ourChanges: [],
         changed: true,
+        givenName: name,
         ...(name !== theirs.name ? { wantedName: theirs.name } : {}),
       });
       continue;
@@ -152,6 +157,9 @@ export function planUpdate(p: {
       theirChanges: changesBetween(origin.base, theirs),
       ourChanges: changesBetween(origin.base, ours),
       changed: !same(result, ours),
+      // Still the copy's own name: still renamed, so the owner's next rename
+      // is a choice again rather than taken.
+      givenName: renamedHere && result.name === ours.name ? origin.givenName : result.name,
       ...(wantedName ? { wantedName } : {}),
     });
   }

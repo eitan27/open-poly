@@ -124,6 +124,7 @@ describe("checkPlanBuilds", () => {
           theirChanges: [],
           ourChanges: [],
           changed: false,
+          givenName: "Rig",
         },
         {
           localId: "L-P",
@@ -136,6 +137,7 @@ describe("checkPlanBuilds", () => {
           theirChanges: [],
           ourChanges: [],
           changed: true,
+          givenName: "Plate",
         },
       ],
     };

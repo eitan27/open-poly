@@ -184,6 +184,51 @@ describe("mergeVersions", () => {
   });
 });
 
+describe("mergeVersions, lists one side doesn't have", () => {
+  const rel = (id: string) => ({ id, type: "gear", a: "m1", b: "m2", ratio: 2 });
+  const asmWith = (relations?: unknown[]): Version => ({
+    name: "Rig",
+    doc: createDocument(),
+    assembly: {
+      instances: [],
+      mates: [],
+      variables: [],
+      ...(relations ? { relations } : {}),
+    } as unknown as AssemblyDoc,
+  });
+
+  it("merges item by item when one side dropped the list (its last item deleted)", () => {
+    const b = asmWith([rel("r1")]);
+    const o = asmWith(); // the copy deleted r1, and with it the list
+    const t = asmWith([rel("r1"), rel("r2")]); // the owner added r2
+    const r = mergeVersions(b, o, t);
+    expect(r.conflicts).toEqual([]);
+    expect((r.assembly!.relations ?? []).map((x) => x.id)).toEqual(["r2"]);
+  });
+
+  it("doesn't change the versions it was given", () => {
+    const I = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1] as Instance["transform"];
+    const inst = (id: string, name: string): Instance => ({
+      id,
+      name,
+      source: { docId: "p", partId: "f" },
+      transform: I,
+    });
+    const b = { ...asmWith(), assembly: { instances: [inst("i1", "P <1>")], mates: [], variables: [] } as AssemblyDoc };
+    const o = { ...b, assembly: { ...b.assembly!, instances: [inst("i1", "P <1>"), inst("o2", "P <2>")] } };
+    const t = { ...b, assembly: { ...b.assembly!, instances: [inst("i1", "P <1>"), inst("t2", "P <2>")] } };
+    // Frozen: any write to them throws.
+    const freeze = (v: unknown): void => {
+      if (v && typeof v === "object" && !Object.isFrozen(v)) {
+        Object.freeze(v);
+        Object.values(v).forEach(freeze);
+      }
+    };
+    [b, o, t].forEach(freeze);
+    expect(() => [mergeVersions(b, o, t), mergeVersions(b, b, t), mergeVersions(b, o, b)]).not.toThrow();
+  });
+});
+
 describe("changesBetween", () => {
   it("lists steps added, removed and changed", () => {
     const base = part(["Box 1", "Box 2"]);

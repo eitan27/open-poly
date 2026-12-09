@@ -139,17 +139,37 @@ export async function createShare(p: {
   return { ok: true, value: { id } };
 }
 
+/** Stop a link, named by its id or by its bundle's Drive file: a bundle
+ *  whose file never got the id written on it (createShare's best-effort
+ *  PATCH failed) can still be stopped. */
 export async function deleteShare(p: {
   kv: KVLike;
   sub: string;
-  id: unknown;
+  id?: unknown;
+  fileId?: unknown;
   drive: UserDrive;
-}): Promise<ShareResult<{ fileId: string | null }>> {
+}): Promise<ShareResult<{ id: string | null; fileId: string | null }>> {
   const { kv, sub, drive } = p;
-  if (typeof p.id !== "string" || !SHARE_ID_RE.test(p.id)) return fail(400, "bad_id");
-  const raw = await kv.get(`share:${p.id}`);
+  let id: string;
+  if (p.id !== undefined) {
+    if (typeof p.id !== "string" || !SHARE_ID_RE.test(p.id)) return fail(400, "bad_id");
+    id = p.id;
+  } else {
+    if (typeof p.fileId !== "string" || !FILE_ID_RE.test(p.fileId)) return fail(400, "bad_file_id");
+    const found = await kv.get(`sharefile:${p.fileId}`);
+    if (!found) {
+      // No link on record. The file may still be public (a create that
+      // failed half-way): take that away too. Only works on this user's
+      // own files (drive.file), and a 404 means there was nothing to remove.
+      const res = await drive(`/drive/v3/files/${p.fileId}/permissions/${ANYONE_PERMISSION}`, { method: "DELETE" });
+      if (!res.ok && res.status !== 404) return fail(502, "permission_failed");
+      return { ok: true, value: { id: null, fileId: p.fileId } };
+    }
+    id = found;
+  }
+  const raw = await kv.get(`share:${id}`);
   // Already gone: stopping is idempotent.
-  if (!raw) return { ok: true, value: { fileId: null } };
+  if (!raw) return { ok: true, value: { id, fileId: null } };
   const record = JSON.parse(raw) as ShareRecord;
   if (record.sub !== sub) return fail(403, "not_yours");
 
@@ -158,9 +178,9 @@ export async function deleteShare(p: {
   });
   // 404: the permission (or the file) is already gone — removed in Drive.
   if (!res.ok && res.status !== 404) return fail(502, "permission_failed");
-  await kv.delete(`share:${p.id}`);
+  await kv.delete(`share:${id}`);
   await kv.delete(`sharefile:${record.fileId}`);
-  return { ok: true, value: { fileId: record.fileId } };
+  return { ok: true, value: { id, fileId: record.fileId } };
 }
 
 /** The cache key for a link's view response (the Cache API wants a URL). */
