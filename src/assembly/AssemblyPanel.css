@@ -361,3 +361,55 @@
   color: var(--danger-text);
   font-variant-numeric: tabular-nums;
 }
+
+/* A mate hovered in the Move panel's list: lit as if the pointer were on it. */
+.asm-mate-row.hovered {
+  background: var(--bg-row-hover);
+}
+
+/* The Move panel's list of the part's mates: small, one per line. */
+.asm-move-mates {
+  margin: 2px 0 6px;
+  padding: 0;
+  list-style: none;
+  font-size: 11px;
+}
+.asm-move-mates li {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 1px 4px;
+  border-radius: 3px;
+  cursor: pointer;
+  color: var(--text-7);
+}
+.asm-move-mates li:hover {
+  background: var(--bg-row-hover);
+  color: inherit;
+}
+.asm-move-mates li .asm-mate-icon {
+  width: 14px;
+}
+.asm-move-mates li.bad {
+  color: var(--warn-text);
+}
+.asm-move-mates li.suppressed {
+  opacity: 0.55;
+}
+
+/* The Move panel's title with its "Open part" button. */
+.asm-move-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.asm-move-head .ed-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.asm-move-open {
+  flex: 0 0 auto;
+}

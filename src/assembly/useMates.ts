@@ -708,6 +708,7 @@ export function useMates({
     hoverPick,
     warnings,
     hoverMate: setHoveredMateId,
+    hoveredMateId,
     setMateValue,
     dragResult,
     solution,

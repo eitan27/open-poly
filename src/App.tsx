@@ -2227,6 +2227,58 @@ export default function App() {
     viewApi: viewApiRef,
     kernel: kernelRef,
   });
+  // Opened a part from an assembly's instance row: a "Back to <assembly>" chip in
+  // the top bar takes you straight back, with that instance selected again. It
+  // lasts while you're in that part — editing it is the point — and goes the
+  // moment you open any other document, the assembly included.
+  const [backToAssembly, setBackToAssembly] = useState<{
+    assemblyId: string;
+    name: string;
+    partDocId: string;
+    instanceId: string;
+  } | null>(null);
+  useEffect(() => {
+    if (!backToAssembly || activeId === backToAssembly.partDocId) return;
+    // Declared after the workspace's own reset-on-switch effect, so this
+    // selection lands after it is cleared.
+    if (activeId === backToAssembly.assemblyId) setAsmSelected([backToAssembly.instanceId]);
+    setBackToAssembly(null);
+    // Only a document switch decides; setting the chip (still on the assembly)
+    // must not clear it on the spot.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeId]);
+  // A switch between a part and its assembly in flight: a second click while the
+  // first is still saving would race it (whichever document lands last wins,
+  // and the way back may not match), so it is ignored.
+  const navigating = useRef(false);
+  /** Open `docId` from the assembly/part pair, saying why if it can't be. */
+  const navigateTo = (docId: string) => {
+    if (navigating.current) return;
+    navigating.current = true;
+    openDocument(docId)
+      .catch((err: unknown) => {
+        setBackToAssembly(null);
+        flashMsg(err instanceof Error ? err.message : String(err));
+      })
+      .finally(() => {
+        navigating.current = false;
+      });
+  };
+  /** Open an instance's part document, remembering the way back. */
+  const openInstanceSource = (docId: string, instanceId: string) => {
+    if (navigating.current) return;
+    setBackToAssembly({ assemblyId: activeId!, name: docName, partDocId: docId, instanceId });
+    navigateTo(docId);
+  };
+  // The mate hovered in the Move panel's list (the side panel scrolls to it).
+  const [revealMateId, setRevealMateId] = useState<string | null>(null);
+  /** Open a mate for editing, from its side-panel row or the Move panel's list. */
+  const editMate = (id: string) => {
+    setAsmSelected([]);
+    mateAnimation.close();
+    mateRelations.close();
+    mates.openEdit(id);
+  };
   // The first-connect choice and auth outcomes need the user: bring the dialog
   // up for them. Later issues (conflicts…) only badge the button — they never
   // interrupt modelling.
@@ -7732,6 +7784,17 @@ export default function App() {
               }
             }}
           />
+          {/* Right of the part's name, where the eye already is. */}
+          {backToAssembly && backToAssembly.partDocId === activeId && (
+            <button
+              type="button"
+              className="text-btn back-to-assembly"
+              title={`Back to “${backToAssembly.name}”`}
+              onClick={() => navigateTo(backToAssembly.assemblyId)}
+            >
+              ↖ Back to assembly
+            </button>
+          )}
           <div className="doc-actions">
             {/* Split: the main half keeps what New always did (a part), the ▾
               half picks the kind. */}
@@ -8110,7 +8173,7 @@ export default function App() {
                     setAssembly(removeInstances(asmNow() ?? assembly, [id]));
                     setAsmSelected((cur) => cur.filter((x) => x !== id));
                   }}
-                  onOpenSource={(docId) => void openDocument(docId).catch(() => {})}
+                  onOpenSource={openInstanceSource}
                   onInsert={() => setInsertOpen(true)}
                   onDuplicate={askDuplicate}
                   onExport={(kind) => {
@@ -8124,12 +8187,10 @@ export default function App() {
                   drivenIds={mates.solution?.mated ?? NO_PROBLEMS}
                   editingMateId={mates.editingId}
                   onNewMate={() => openMateDialog()}
-                  onEditMate={(id) => {
-                    setAsmSelected([]);
-                    mateAnimation.close();
-                    mateRelations.close();
-                    mates.openEdit(id);
-                  }}
+                  onEditMate={editMate}
+                  hoveredMateId={mates.hoveredMateId}
+                  revealMateId={revealMateId}
+                  visible={sidebarOpen}
                   relationProblems={mates.solution?.relationProblems ?? NO_PROBLEMS}
                   editingRelationId={mateRelations.editingId}
                   relateBlocker={mateRelations.relateBlocker}
@@ -8376,6 +8437,8 @@ export default function App() {
               })()}
             {asmMoveOpen && asmMoveTarget && (
               <MoveDialog
+                // A new part is a new panel: nothing hovered carries over.
+                key={asmMoveTarget.id}
                 name={asmMoveTarget.name}
                 grounded={!!asmMoveTarget.grounded}
                 mode={asmMode}
@@ -8395,6 +8458,29 @@ export default function App() {
                   cancelInstanceMove();
                   clearAssemblySelection();
                 }}
+                mates={assembly!.mates
+                  .filter((m) => m.a.instanceId === asmMoveTarget.id || m.b.instanceId === asmMoveTarget.id)
+                  .map((m) => {
+                    const otherId = m.a.instanceId === asmMoveTarget.id ? m.b.instanceId : m.a.instanceId;
+                    return {
+                      id: m.id,
+                      name: m.name,
+                      type: m.type,
+                      other: assembly!.instances.find((i) => i.id === otherId)?.name ?? "?",
+                      problem: mates.solution?.problems.get(m.id),
+                      suppressed: !!m.suppressed,
+                    };
+                  })}
+                onHoverMate={(id) => {
+                  mates.hoverMate(id);
+                  setRevealMateId(id);
+                }}
+                onEditMate={editMate}
+                sourceName={(() => {
+                  const src = asmSources.get(asmMoveTarget.source.docId);
+                  return src && "name" in src ? src.name : null;
+                })()}
+                onOpenPart={() => openInstanceSource(asmMoveTarget.source.docId, asmMoveTarget.id)}
               />
             )}
             {mates.dialog && <MateDialog {...mates.dialog} showShortcuts={showShortcuts} />}
