@@ -278,6 +278,39 @@ check(
     .evaluate((el) => el.classList.contains("dim")),
 );
 check("…without the hint", (await third.page.locator(".view-only-hint").count()) === 0);
+// Selecting it opens the Move panel, titled by the instance; its Open part ↗
+// goes to the part, and back.
+const row = third.page.locator(".asm-row").first();
+const rowBox = await row.boundingBox();
+// Near the left edge: past the colour swatch, clear of the row's buttons.
+await row.click({ position: { x: 40, y: rowBox.height / 2 } });
+await third.page.locator(".asm-move-open").waitFor({ timeout: 10000 });
+const instName = await row.locator(".solid-name").inputValue();
+const moveTitle = await third.page.locator(".asm-move .ed-title:visible").first().textContent();
+check("…the Move panel is titled by the instance", !!instName && moveTitle === instName, `${moveTitle} vs ${instName}`);
+check(
+  "…its Open part ↗ says it's to view the part",
+  /to view it/.test((await third.page.locator(".asm-move-open").getAttribute("title")) ?? ""),
+);
+await third.page.locator(".asm-move-open").click();
+const openedPart = await third.page
+  .waitForFunction(() => document.querySelector(".doc-title")?.value === "Plate", null, { timeout: 10000 })
+  .then(() => true)
+  .catch(() => false);
+check("…Open part ↗ opens its part document", openedPart, await title(third.page));
+if (openedPart) {
+  await third.page.locator(".back-to-assembly").click();
+  const back = await third.page
+    .waitForFunction(() => document.querySelector(".doc-title")?.value === "Rig", null, { timeout: 10000 })
+    .then(() => true)
+    .catch(() => false);
+  check("…and Back to assembly returns", back, await title(third.page));
+  if (back) {
+    await third.page.locator(".asm-move-open").waitFor({ timeout: 10000 });
+    await third.page.locator(".asm-move").getByRole("button", { name: "Close", exact: true }).click();
+    check("…and the Move panel's Close closes it", (await third.page.locator(".asm-move").count()) === 0);
+  }
+}
 // Done with it: with no GPU every open page draws its 3D view on the CPU.
 await third.context.close();
 

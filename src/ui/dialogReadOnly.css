@@ -5,7 +5,7 @@
 .dialog-view-only-body input,
 .dialog-view-only-body select,
 .dialog-view-only-body textarea,
-.dialog-view-only-body button:not([aria-expanded]):not([role="tab"]) {
+.dialog-view-only-body button:not([aria-expanded]):not([role="tab"]):not([data-view-control]) {
   cursor: default;
 }
 .dialog-view-only-body .ed-title,

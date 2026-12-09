@@ -62,6 +62,8 @@ interface Props {
   sourceName: string | null;
   /** Open that document (with a way back to this assembly). */
   onOpenPart: () => void;
+  /** A share link's viewer: opening the part is only to look at it. */
+  viewOnly?: boolean;
   /** The mates this part takes part in. */
   mates: MoveMateRow[];
   /** The pointer is over one of them (null: it left): the side panel scrolls
@@ -86,7 +88,13 @@ export function MoveDialog(p: Props) {
         <button
           type="button"
           className="text-btn asm-move-open"
-          title={`Open ${p.sourceName ?? "its part document"} to edit the part, keeping any move made here (as double-clicking its row does)`}
+          // Still works in a share link's viewer: it only opens another document.
+          data-view-control
+          title={
+            p.viewOnly
+              ? `Open ${p.sourceName ?? "its part document"} to view it (as double-clicking its row does)`
+              : `Open ${p.sourceName ?? "its part document"} to edit the part, keeping any move made here (as double-clicking its row does)`
+          }
           onClick={p.onOpenPart}
         >
           Open part ↗
