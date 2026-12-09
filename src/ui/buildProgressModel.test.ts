@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { assemblyProgress, partProgress, stepFraction } from "./buildProgress";
+import { assemblyProgress, partProgress, stepFraction } from "./buildProgressModel";
 
 describe("build progress", () => {
   it("names the timeline step a part is building", () => {

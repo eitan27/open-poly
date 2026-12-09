@@ -231,7 +231,7 @@ import {
   assemblyProgress,
   partProgress,
   type NamedStep,
-} from "./ui/buildProgress";
+} from "./ui/buildProgressModel";
 import { makeThumbnail } from "./share/thumbnail";
 import { SharedLinksDialog } from "./share/SharedLinksDialog";
 import { useShares } from "./share/useShares";

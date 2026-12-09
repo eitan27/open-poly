@@ -3,7 +3,7 @@
 // It waits BUILD_PROGRESS_DELAY_MS before appearing, so a quick build shows
 // nothing, and never takes clicks: the view under it stays usable.
 import { useEffect, useState } from "react";
-import { BUILD_PROGRESS_DELAY_MS, type ProgressView } from "./buildProgress";
+import { BUILD_PROGRESS_DELAY_MS, type ProgressView } from "./buildProgressModel";
 import "./BuildProgress.css";
 
 export function BuildProgress({ view }: { view: ProgressView }) {
