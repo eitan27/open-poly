@@ -581,6 +581,7 @@ export function DocumentsDialog({
       if (r.opened && !r.errors.length) return onClose();
       const parts: string[] = [];
       if (r.imported) parts.push(`Imported ${r.imported} document${r.imported === 1 ? "" : "s"}.`);
+      else if (r.foldersMade) parts.push(`Made ${r.foldersMade} folder${r.foldersMade === 1 ? "" : "s"}.`);
       if (r.skipped)
         parts.push(
           `Skipped ${r.skipped} file${r.skipped === 1 ? "" : "s"} that ${r.skipped === 1 ? "isn't a document" : "aren't documents"}.`,
@@ -592,9 +593,9 @@ export function DocumentsDialog({
         const shown = r.errors.slice(0, 5).join("\n");
         const more = r.errors.length > 5 ? `\n…and ${r.errors.length - 5} more.` : "";
         setImportError(`Couldn't import ${r.errors.length} file${r.errors.length === 1 ? "" : "s"}:\n${shown}${more}`);
-      } else if (!r.imported && !r.skipped) {
+      } else if (!r.imported && !r.skipped && !r.foldersMade) {
         setImportError("Nothing to import.");
-      } else if (!r.imported) {
+      } else if (!r.imported && !r.foldersMade) {
         setImportError(
           "No Open Poly documents found. Import takes .openpoly.json files, .zip files of them, or a folder.",
         );
@@ -951,7 +952,8 @@ export function DocumentsDialog({
       onDragOver={(e) => e.preventDefault()}
       onDrop={(e) => {
         e.preventDefault();
-        if (e.dataTransfer.files?.length) void importUploads(uploadsFromDrop(e.dataTransfer));
+        // One import at a time: the buttons are disabled while busy, a drop isn't.
+        if (!busy && e.dataTransfer.files?.length) void importUploads(uploadsFromDrop(e.dataTransfer));
       }}
     >
       <div className="docs-header">

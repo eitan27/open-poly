@@ -568,7 +568,11 @@ export function usePersistedDocuments({
         });
       }
       if (!docs.length) return 0;
-      const bytes = zipBundle(docs);
+      // Every folder in what's exported, so empty ones come along too.
+      const folderPaths = folders
+        .filter((f) => !rootFolderId || folderChain(folders, f.id).includes(rootFolderId))
+        .map((f) => folderPath(folders, f.id).slice(cut));
+      const bytes = zipBundle(docs, folderPaths);
       downloadBlobRef.current(new Blob([bytes as BlobPart], { type: "application/zip" }), filename);
       return docs.length;
     },
@@ -590,8 +594,9 @@ export function usePersistedDocuments({
         skipped: plan.skipped,
         opened: false,
         folderIds: [],
+        foldersMade: 0,
       };
-      if (!plan.items.length) return result;
+      if (!plan.items.length && !plan.folders.length) return result;
       // Every new id first, so an assembly can point at a part imported after it.
       const newIds = plan.items.map(() => genId());
       const idMap = new Map<string, string>();
@@ -610,7 +615,10 @@ export function usePersistedDocuments({
             (f) => f.name === name && effectiveParent(f.parentId, byId) === parent,
           );
           const folder: Folder = found ?? (await createFolder(name, parent));
-          if (!found) folders = [...folders, folder];
+          if (!found) {
+            folders = [...folders, folder];
+            result.foldersMade++;
+          }
           if (parent === null) folderIds.add(folder.id);
           parent = folder.id;
         }
@@ -623,11 +631,14 @@ export function usePersistedDocuments({
         const key = effectiveParent(m.folderId, startById);
         namesIn.set(key, [...(namesIn.get(key) ?? []), m.name]);
       }
-      const openOne = plan.items.length === 1 && plan.items[0].folder.length === 0;
+      const openOne = plan.items.length === 1 && plan.items[0].folder.length === 0 && !plan.folders.length;
       if (openOne) {
         captureThumb(docIdRef.current!);
         await flushSave();
       }
+      // Folders the manifest lists, empty ones included. One that fails here
+      // is tried again (and reported) with the documents in it.
+      for (const names of plan.folders) await ensureFolder(names).catch(() => {});
       const now = Date.now();
       let first: StoredDoc | null = null;
       for (let i = 0; i < plan.items.length; i++) {
@@ -743,6 +754,8 @@ export interface ImportResult {
   opened: boolean;
   /** Top-level folders the import made or merged into, to expand in the list. */
   folderIds: string[];
+  /** Folders it had to make (not counting ones merged into). */
+  foldersMade: number;
 }
 
 /** A folder and its ancestors, nearest first; [] for the top level. */

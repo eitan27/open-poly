@@ -1,10 +1,15 @@
 // Turn what was picked or dropped onto the Documents dialog into
 // storage/bundle.ts's `UploadFile`s: each file's bytes with its path relative
 // to what was chosen, so a dropped directory keeps its folders.
-import type { UploadFile } from "../storage/bundle";
+import { isImportable, type UploadFile } from "../storage/bundle";
 
+const NONE = new Uint8Array(0);
+
+/** A file's bytes — only for what import reads. Anything else (a dropped
+ *  folder's STLs, photos…) is passed on empty, to be counted as skipped,
+ *  rather than loaded into memory for nothing. */
 async function fileUpload(file: File, path: string): Promise<UploadFile> {
-  return { path, bytes: new Uint8Array(await file.arrayBuffer()) };
+  return { path, bytes: isImportable(file.name) ? new Uint8Array(await file.arrayBuffer()) : NONE };
 }
 
 /** Files from an <input type="file"> (several, or a directory picker's). */

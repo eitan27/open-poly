@@ -16,7 +16,7 @@ import { IDBFactory } from "fake-indexeddb";
 import { __resetDBForTests, listMeta, loadDoc, putDoc, setActiveDocId, type StoredDoc } from "../storage/db";
 import { createDocument } from "../document/document";
 import { serializeDocFile } from "../storage/docFile";
-import { __resetFoldersForTests, folderPath, listFolders } from "../storage/folders";
+import { __resetFoldersForTests, deleteFolder, folderPath, listFolders } from "../storage/folders";
 import { createFolder } from "../storage/folderOps";
 import type { UploadFile } from "../storage/bundle";
 import { unzipSync, strFromU8 } from "fflate";
@@ -579,6 +579,7 @@ describe("moving many documents (Export all / folder Export / batch import)", ()
     expect(Object.keys(unzipSync(zipped)).sort()).toEqual([
       "Brackets/Arm.openpoly.json",
       "Brackets/V2/Hinge.openpoly.json",
+      "openpoly-bundle.json",
     ]);
 
     // Import it back into the same browser: new documents, merged into the
@@ -612,8 +613,32 @@ describe("moving many documents (Export all / folder Export / batch import)", ()
     });
     expect(n).toBe(2); // A plus the seeded Untitled
     const files = unzipSync(await blobBytes((p.downloadBlob.mock.calls.at(-1) as [Blob])[0]));
-    expect(Object.keys(files).sort()).toEqual(["Jigs/A.openpoly.json", "Untitled.openpoly.json"]);
+    expect(Object.keys(files).sort()).toEqual([
+      "Jigs/A.openpoly.json",
+      "Untitled.openpoly.json",
+      "openpoly-bundle.json",
+    ]);
     expect(JSON.parse(strFromU8(files["Jigs/A.openpoly.json"])).id).toBe("a");
+  });
+
+  it("an empty folder comes across, and a zip of only folders says so", async () => {
+    const { result, p } = await boot();
+    const jigs = await createFolder("Jigs", null);
+    await createFolder("Empty", jigs.id);
+    await putDoc(record("a", "A"), { folderId: jigs.id });
+    await act(async () => {
+      await result.current.exportDocuments(jigs.id, "jigs.zip");
+    });
+    const zipped = await blobBytes((p.downloadBlob.mock.calls.at(-1) as [Blob])[0]);
+    // Into a browser without them: remove the folders, keep the documents.
+    for (const f of await listFolders()) await deleteFolder(f.id);
+    let r: ImportResult | undefined;
+    await act(async () => {
+      r = await result.current.importDocuments([{ path: "jigs.zip", bytes: zipped }]);
+    });
+    expect(r).toMatchObject({ imported: 1, foldersMade: 2, errors: [] });
+    const folders = await listFolders();
+    expect(folders.map((f) => folderPath(folders, f.id).join("/")).sort()).toEqual(["Jigs", "Jigs/Empty"]);
   });
 
   it("a separately picked part and assembly still link up", async () => {

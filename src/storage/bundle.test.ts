@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { strToU8, zipSync } from "fflate";
 import {
+  MANIFEST_NAME,
   bundleFiles,
   bundleFilename,
   planImport,
@@ -38,6 +39,7 @@ describe("safeSegment", () => {
     expect(safeSegment("..")).toBe("_");
     expect(safeSegment("  ")).toBe("_");
     expect(safeSegment("trailing. ")).toBe("trailing");
+    expect(safeSegment("CON")).toBe("_CON");
   });
 });
 
@@ -48,9 +50,51 @@ describe("bundleFiles", () => {
       "Brackets/Hinge.openpoly.json",
       "Brackets/Hinge 2.openpoly.json",
       "Hinge.openpoly.json",
+      MANIFEST_NAME,
     ]);
     // The document's own name and id are inside.
     expect(JSON.parse(files["Brackets/Hinge 2.openpoly.json"])).toMatchObject({ name: "Hinge", id: "b" });
+  });
+
+  it("gives sibling folders whose safe names clash (or differ only by case) their own directories", () => {
+    const files = bundleFiles([part("a", "X", ["A/B"]), part("b", "Y", ["A_B"]), part("c", "Z", ["a_b"])]);
+    expect(Object.keys(files).filter((p) => p !== MANIFEST_NAME)).toEqual([
+      "A_B/X.openpoly.json",
+      "A_B 2/Y.openpoly.json",
+      "a_b 3/Z.openpoly.json",
+    ]);
+  });
+});
+
+describe("folder names and empty folders survive a round trip", () => {
+  it("restores names a directory can't hold, from the manifest", () => {
+    const zip = zipBundle([part("a", "Hinge", ["A/B: rev?", "CON"])]);
+    const plan = planImport([{ path: "x.zip", bytes: zip }]);
+    expect(plan.errors).toEqual([]);
+    expect(plan.items[0].folder).toEqual(["A/B: rev?", "CON"]);
+  });
+
+  it("carries empty folders, and their parents", () => {
+    const zip = zipBundle([part("a", "Hinge")], [["Jigs", "Empty"]]);
+    const plan = planImport([{ path: "x.zip", bytes: zip }]);
+    expect(plan.folders).toEqual([["Jigs"], ["Jigs", "Empty"]]);
+    expect(plan.items.map((i) => i.folder)).toEqual([[]]);
+  });
+
+  it("applies an extracted zip's manifest below the directory it sits in", () => {
+    const files = bundleFiles([part("a", "Hinge", ["A/B"])]);
+    const uploads = Object.entries(files).map(([p, text]) => ({ path: `Dropped/${p}`, bytes: strToU8(text) }));
+    const plan = planImport(uploads);
+    expect(plan.errors).toEqual([]);
+    expect(plan.items[0].folder).toEqual(["Dropped", "A/B"]);
+    expect(plan.folders).toEqual([["Dropped", "A/B"]]);
+  });
+
+  it("falls back to the directory names when the manifest is broken", () => {
+    const doc = strToU8(serializeDocFile("A", createDocument()));
+    const zip = zipSync({ "F_G/A.openpoly.json": doc, [MANIFEST_NAME]: strToU8("{ nope") });
+    const plan = planImport([{ path: "a.zip", bytes: zip }]);
+    expect(plan.items[0].folder).toEqual(["F_G"]);
   });
 });
 
@@ -94,6 +138,21 @@ describe("planImport", () => {
     const zip = zipSync({ "A.openpoly.json": doc, "__MACOSX/._A.openpoly.json": strToU8("junk") });
     const plan = planImport([{ path: "a.zip", bytes: zip }]);
     expect(plan.items).toHaveLength(1);
+    expect(plan.errors).toEqual([]);
+  });
+
+  it("drops '..' from paths instead of making a folder of it", () => {
+    const doc = strToU8(serializeDocFile("A", createDocument()));
+    const plan = planImport([{ path: "z.zip", bytes: zipSync({ "../../evil/A.openpoly.json": doc }) }]);
+    expect(plan.items[0].folder).toEqual(["evil"]);
+  });
+
+  it("skips what isn't a document inside a zip without failing it", () => {
+    const doc = strToU8(serializeDocFile("A", createDocument()));
+    const zip = zipSync({ "A.openpoly.json": doc, "model.stl": strToU8("solid x"), "dir/": new Uint8Array(0) });
+    const plan = planImport([{ path: "z.zip", bytes: zip }]);
+    expect(plan.items).toHaveLength(1);
+    expect(plan.skipped).toBe(1);
     expect(plan.errors).toEqual([]);
   });
 

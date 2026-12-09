@@ -80,7 +80,8 @@ const { unzipSync } = await import("fflate");
 const folderFiles = Object.keys(unzipSync(new Uint8Array(await readFile(await folderDl.path())))).sort();
 check(
   "folder zip holds just that folder, with itself on top",
-  JSON.stringify(folderFiles) === JSON.stringify(["Brackets/Arm.openpoly.json", "Brackets/V2/Hinge.openpoly.json"]),
+  JSON.stringify(folderFiles) ===
+    JSON.stringify(["Brackets/Arm.openpoly.json", "Brackets/V2/Hinge.openpoly.json", "openpoly-bundle.json"]),
   folderFiles.join(", "),
 );
 if (SHOTS) await page.screenshot({ path: `${SHOTS}/bundle-export.png` });
