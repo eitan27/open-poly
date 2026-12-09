@@ -3,7 +3,8 @@
 // DraggableDialog is the separate primitive for panels the user can drag
 // around the viewport (Boolean, Edit) — a centered modal never moves, so it
 // doesn't need that machinery.
-import { useEffect, useRef, type DragEventHandler, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, type DragEventHandler, type ReactNode } from "react";
+import { keepKeyboardDown } from "./phone";
 
 interface ModalProps {
   onClose: () => void;
@@ -27,6 +28,9 @@ const closedOn = new WeakSet<Event>();
 
 export function Modal({ onClose, ariaLabel, className, children, escapeCapture, onDragOver, onDrop }: ModalProps) {
   const overlay = useRef<HTMLDivElement>(null);
+  const panel = useRef<HTMLDivElement>(null);
+  // On a phone, open without the keyboard up (see keepKeyboardDown).
+  useLayoutEffect(() => (panel.current ? keepKeyboardDown(panel.current) : undefined), []);
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== "Escape" || closedOn.has(e)) return;
@@ -47,7 +51,14 @@ export function Modal({ onClose, ariaLabel, className, children, escapeCapture, 
 
   return (
     <div ref={overlay} className="modal-overlay" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
-      <div className={className} role="dialog" aria-label={ariaLabel} onDragOver={onDragOver} onDrop={onDrop}>
+      <div
+        ref={panel}
+        className={className}
+        role="dialog"
+        aria-label={ariaLabel}
+        onDragOver={onDragOver}
+        onDrop={onDrop}
+      >
         {children}
       </div>
     </div>

@@ -10,8 +10,10 @@ import {
   type ReactNode,
   type RefObject,
 } from "react";
+import { createPortal } from "react-dom";
 import { SearchIcon } from "./icons";
 import { MoreFlyout } from "./MoreFlyout";
+import { PHONE_QUERY } from "./phone";
 import { fitLabels, splitFace, toRows, type ToolbarChoice, type ToolbarItem, type ToolbarRow } from "./toolbarOverflow";
 import { shortcutHint } from "../settings/shortcuts";
 import { useLatest } from "../hooks/useLatest";
@@ -31,10 +33,6 @@ interface Props {
    *  straight into More. */
   dropLabels?: boolean;
 }
-
-/** A phone: narrow, and driven by a finger. Matches the stylesheet's 820px
- *  breakpoint, where the side panel becomes a drawer. */
-const TOUCH_QUERY = "(max-width: 820px) and (pointer: coarse)";
 
 function useMediaQuery(query: string): boolean {
   const get = () => {
@@ -101,11 +99,22 @@ export function OverflowToolbar({ className, items, showShortcuts, openRequest, 
   const moreRef = useRef<HTMLDivElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   /** The open ▾ dropdown or split button, for its outside-click close. */
+  // The open choices dropdown's wrapper and menu, and the open split menu's.
+  // Separate pairs: the two can be up for a moment together (a shortcut opens
+  // Body's dropdown over a split menu, which then closes), and one shared ref
+  // would be nulled by the closing one under the menu still showing. On a
+  // phone the menu is drawn outside its wrapper (see AnchoredMenu), so a tap
+  // in it counts as inside through its own ref.
   const dropdownRef = useRef<HTMLDivElement>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
+  const splitRef = useRef<HTMLDivElement>(null);
+  const splitMenuRef = useRef<HTMLDivElement>(null);
+  const inside = (t: EventTarget | null, ...refs: RefObject<HTMLDivElement | null>[]) =>
+    refs.some((r) => r.current?.contains(t as Node));
 
   // On a phone the grouped bar scrolls instead of fitting: every button stays
   // on it, icon-only.
-  const touch = useMediaQuery(TOUCH_QUERY);
+  const touch = useMediaQuery(PHONE_QUERY);
   const scrolling = dropLabels && touch;
 
   const [fit, setFit] = useState({ visible: items.length, compactFrom: items.length });
@@ -234,7 +243,7 @@ export function OverflowToolbar({ className, items, showShortcuts, openRequest, 
     // Only one menu at a time: opening Body's closes an open split menu.
     setOpenSplit(null);
     const onDown = (e: MouseEvent) => {
-      if (!dropdownRef.current?.contains(e.target as Node)) {
+      if (!inside(e.target, dropdownRef, menuRef)) {
         openDropdownRef.current?.onChoicesOpenChange?.(false);
       }
     };
@@ -245,7 +254,7 @@ export function OverflowToolbar({ className, items, showShortcuts, openRequest, 
   useEffect(() => {
     if (!openSplit) return;
     const onDown = (e: MouseEvent) => {
-      if (!dropdownRef.current?.contains(e.target as Node)) setOpenSplit(null);
+      if (!inside(e.target, splitRef, splitMenuRef)) setOpenSplit(null);
     };
     // Escape closes the menu and nothing else: capture phase, stopped, so the
     // app's own Escape (deselect, cancel) doesn't also run on the same press.
@@ -273,6 +282,26 @@ export function OverflowToolbar({ className, items, showShortcuts, openRequest, 
     if (splitStale) setOpenSplit(null);
   }, [splitStale]);
 
+  /** Until when scroll events on the strip are ours (see revealInStrip). */
+  const ownScrollUntil = useRef(0);
+  /** On a phone, scroll the strip so a button whose menu is opening is wholly
+   *  on screen: the menu lines up under the button's left edge, and a button
+   *  half scrolled off the edge would take its menu off screen with it. */
+  const revealInStrip = (el: HTMLElement | null) => {
+    const strip = scrollRef.current;
+    if (!scrolling || !strip || !el) return;
+    const s = strip.getBoundingClientRect();
+    const r = el.getBoundingClientRect();
+    const M = 6;
+    const dx = r.left < s.left + M ? r.left - s.left - M : r.right > s.right - M ? r.right - s.right + M : 0;
+    if (!dx) return;
+    const before = strip.scrollLeft;
+    strip.scrollLeft += dx;
+    // Only a scroll that happened raises a scroll event to excuse; at either
+    // end the position is clamped and nothing moves.
+    if (strip.scrollLeft !== before) ownScrollUntil.current = performance.now() + 300;
+  };
+
   // A scrolled bar would leave a fixed-position menu behind: close it instead.
   const closeAllRef = useLatest(() => {
     setOpenSplit(null);
@@ -282,12 +311,21 @@ export function OverflowToolbar({ className, items, showShortcuts, openRequest, 
     const el = scrollRef.current;
     if (!scrolling || !el) return;
     // Rotating or resizing moves the buttons too.
-    const onScroll = () => closeAllRef.current();
+    const close = () => closeAllRef.current();
+    const onScroll = () => {
+      // Our own scroll, bringing a button fully into view as its menu opens:
+      // excused once, so the user's next swipe still closes the menu.
+      if (performance.now() < ownScrollUntil.current) {
+        ownScrollUntil.current = 0;
+        return;
+      }
+      close();
+    };
     el.addEventListener("scroll", onScroll, { passive: true });
-    window.addEventListener("resize", onScroll);
+    window.addEventListener("resize", close);
     return () => {
       el.removeEventListener("scroll", onScroll);
-      window.removeEventListener("resize", onScroll);
+      window.removeEventListener("resize", close);
     };
   }, [scrolling, closeAllRef]);
 
@@ -364,7 +402,7 @@ export function OverflowToolbar({ className, items, showShortcuts, openRequest, 
       const allOff = item.variants.every((v) => v.disabled);
       const others = item.variants.map((v) => v.label).join(", ");
       return (
-        <div className="tb-split" key={item.id} ref={open ? dropdownRef : undefined}>
+        <div className="tb-split" key={item.id} ref={open ? splitRef : undefined}>
           <button
             {...common}
             className={`tb-split-face${compact ? " tb-compact" : ""}`}
@@ -388,7 +426,8 @@ export function OverflowToolbar({ className, items, showShortcuts, openRequest, 
             aria-haspopup="menu"
             aria-expanded={open}
             disabled={allOff}
-            onClick={() => {
+            onClick={(e) => {
+              if (!open) revealInStrip(e.currentTarget.parentElement);
               openDropdown?.onChoicesOpenChange?.(false);
               setOpenSplit(open ? null : item.id);
             }}
@@ -396,7 +435,7 @@ export function OverflowToolbar({ className, items, showShortcuts, openRequest, 
             ▾
           </button>
           {open && (
-            <AnchoredMenu anchor={dropdownRef} fixed={scrolling}>
+            <AnchoredMenu anchor={splitRef} fixed={scrolling} host={barRef.current} menuRef={splitMenuRef}>
               {item.variants.map((v) => (
                 <button
                   key={v.id}
@@ -434,12 +473,24 @@ export function OverflowToolbar({ className, items, showShortcuts, openRequest, 
             disabled={item.disabled}
             aria-expanded={open}
             {...(compact && !mirror ? pressHandlers(item.label) : {})}
-            onClick={guarded(() => item.onChoicesOpenChange?.(!item.choicesOpen))}
+            onClick={(e) => {
+              const wrap = e.currentTarget.parentElement;
+              guarded(() => {
+                if (!item.choicesOpen) revealInStrip(wrap);
+                item.onChoicesOpenChange?.(!item.choicesOpen);
+              })();
+            }}
           >
             {face(item, compact, true)}
           </button>
           {open && (
-            <AnchoredMenu anchor={dropdownRef} fixed={scrolling} className="mt-menu">
+            <AnchoredMenu
+              anchor={dropdownRef}
+              fixed={scrolling}
+              className="mt-menu"
+              host={barRef.current}
+              menuRef={menuRef}
+            >
               {item.choices.map((c, k) => (
                 <Fragment key={c.id}>
                   {sectioned && c.section && c.section !== item.choices[k - 1]?.section ? (
@@ -582,28 +633,58 @@ export function OverflowToolbar({ className, items, showShortcuts, openRequest, 
 function AnchoredMenu({
   anchor,
   fixed,
+  host,
+  menuRef,
   className = "mt-menu tb-split-menu",
   children,
 }: {
   anchor: RefObject<HTMLDivElement | null>;
   fixed: boolean;
+  /** The bar: where a fixed (phone) menu is drawn, rather than beside its
+   *  button inside the sideways-scrolling strip. iOS clips a scroller's
+   *  contents to the scroller — fixed position or not — so a menu drawn in
+   *  the 40px-tall strip opened invisibly: the button lit up, no choices
+   *  showed. The bar itself doesn't scroll or clip, and its toolbar styles
+   *  still reach the menu there. */
+  host: HTMLElement | null;
+  menuRef: RefObject<HTMLDivElement | null>;
   className?: string;
   children: ReactNode;
 }) {
-  const [style, setStyle] = useState<CSSProperties | undefined>(undefined);
+  // Hidden until placed, so it never shows at the bar's corner first.
+  const [style, setStyle] = useState<CSSProperties | undefined>(
+    fixed ? { position: "fixed", visibility: "hidden" } : undefined,
+  );
   useLayoutEffect(() => {
-    if (!fixed || !anchor.current) return setStyle(undefined);
-    const r = anchor.current.getBoundingClientRect();
-    const width = 180;
-    setStyle({
-      position: "fixed",
-      top: r.bottom + 4,
-      left: Math.max(8, Math.min(r.left, window.innerWidth - width - 8)),
-    });
-  }, [fixed, anchor]);
-  return (
-    <div className={className} role="menu" style={style}>
+    if (!fixed) return setStyle(undefined);
+    // Under the button, left edges lined up; pulled left only as far as it
+    // takes to stay on screen. The button's wrapper can get its ref after this
+    // first runs (React attaches a parent's ref after its children's layout
+    // effects), and iOS can report it before layout settles — so if it isn't
+    // there yet, try again next frame.
+    let raf = 0;
+    let tries = 0;
+    const place = () => {
+      const r = anchor.current?.getBoundingClientRect();
+      if (!r?.width) {
+        if (tries++ < 10) raf = requestAnimationFrame(place);
+        else setStyle(undefined); // shown at the bar's corner rather than not at all
+        return;
+      }
+      const width = menuRef.current?.offsetWidth || 180;
+      setStyle({
+        position: "fixed",
+        top: r.bottom + 4,
+        left: Math.max(8, Math.min(r.left, window.innerWidth - width - 8)),
+      });
+    };
+    place();
+    return () => cancelAnimationFrame(raf);
+  }, [fixed, anchor, menuRef]);
+  const menu = (
+    <div ref={menuRef} className={className} role="menu" style={style}>
       {children}
     </div>
   );
+  return fixed && host ? createPortal(menu, host) : menu;
 }

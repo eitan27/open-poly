@@ -2150,7 +2150,8 @@ export default function App() {
     deleteDocument,
     renameDocument,
     exportDocument,
-    importDocumentFile,
+    exportDocuments,
+    importDocuments,
     flushSave,
     canReplaceActive,
     adoptExternalRecord,
@@ -8373,7 +8374,8 @@ export default function App() {
               onDelete={(id) => deleteDocumentAndLink(id, deleteDocument)}
               onRename={renameDocument}
               onExport={exportDocument}
-              onImport={importDocumentFile}
+              onExportMany={exportDocuments}
+              onImport={importDocuments}
               drive={
                 drive.engine && drive.snapshot
                   ? {

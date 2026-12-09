@@ -10,6 +10,23 @@ import {
 import { shiftIntoView } from "./dialogFit";
 import { ReadOnlyDialogsContext } from "./dialogReadOnly";
 import "./dialogReadOnly.css";
+import { isPhone, keepKeyboardDown } from "./phone";
+
+/** Where a feature dialog sits on a phone, relative to its positioned parent:
+ *  the view's top-left corner, below the modelling toolbar and right of the
+ *  sketch toolbar's column when they're showing. */
+function phoneCorner(el: HTMLElement): { left: number; top: number } {
+  const GAP = 8;
+  const parent = (el.offsetParent as HTMLElement | null) ?? document.body;
+  const p = parent.getBoundingClientRect();
+  let left = GAP,
+    top = GAP;
+  const bar = document.querySelector(".model-toolbar-wrap")?.getBoundingClientRect();
+  if (bar?.height) top = Math.max(top, bar.bottom - p.top + GAP);
+  const col = document.querySelector(".sketch-toolbar-wrap")?.getBoundingClientRect();
+  if (col?.width && col.bottom > p.top + top) left = Math.max(left, col.right - p.left + GAP);
+  return { left, top };
+}
 
 /** A dialog box the user can drag by its title bar. Drag is applied as an extra
  *  `translate(dx, dy)` composed on top of the dialog's own CSS positioning (and
@@ -27,7 +44,12 @@ import "./dialogReadOnly.css";
  *  Under a ReadOnlyDialogsContext (a share link's viewer), a `feature-dialog`
  *  becomes a view of the feature: its fields shown but refusing input, its own
  *  buttons hidden by CSS, and a Close. Controls that only change what's shown
- *  (a disclosure, a tab: see `isViewControl`) keep working. */
+ *  (a disclosure, a tab: see `isViewControl`) keep working.
+ *
+ *  On a phone a feature dialog (class `feature-dialog`) opens in the view's
+ *  top-left corner instead of at its anchor — anchored at the geometry, it
+ *  covered the very faces and edges you then had to tap — and with no field
+ *  focused, so the keyboard doesn't come up over the model either. */
 export function DraggableDialog({
   baseTransform,
   style,
@@ -38,6 +60,22 @@ export function DraggableDialog({
   const ref = useRef<HTMLDivElement>(null);
   const readOnly = useContext(ReadOnlyDialogsContext);
   const viewOnly = !!readOnly && /(^|\s)feature-dialog(\s|$)/.test(rest.className ?? "");
+  // Decided once, at open: a phone rotating under an open dialog keeps it where it is.
+  const [phoneFeature] = useState(() => isPhone() && /(^|\s)feature-dialog(\s|$)/.test(rest.className ?? ""));
+  // Where a phone pins it: undefined until decided, null for "not pinned".
+  const [pin, setPin] = useState<{ left: number; top: number } | null | undefined>(phoneFeature ? undefined : null);
+
+  useLayoutEffect(() => {
+    if (!phoneFeature || !ref.current) return;
+    // One dialog to the corner: a second opened over one already there (a
+    // sketch pattern over the sketch's edit panel) keeps its own place rather
+    // than landing exactly on top of it. Looked up here, after the commit, so
+    // a dialog that replaced another in the same update isn't put off by it.
+    const taken = [...document.querySelectorAll("[data-phone-pinned]")].some((d) => d !== ref.current);
+    setPin(taken ? null : phoneCorner(ref.current));
+  }, [phoneFeature]);
+  // On a phone, a feature dialog opens without the keyboard (see keepKeyboardDown).
+  useLayoutEffect(() => (phoneFeature && ref.current ? keepKeyboardDown(ref.current) : undefined), [phoneFeature]);
 
   // Re-run whenever the dialog moves (drag, or the caller re-anchoring it).
   // Converges in one step: once shifted, shiftIntoView returns {0, 0}.
@@ -45,7 +83,7 @@ export function DraggableDialog({
   const top = style?.top;
   useLayoutEffect(() => {
     const el = ref.current;
-    if (!el) return;
+    if (!el || pin === undefined) return;
     const fit = () => {
       const s = shiftIntoView(el.getBoundingClientRect(), window.innerWidth, window.innerHeight);
       if (s.x || s.y) setDelta((d) => ({ x: d.x + s.x, y: d.y + s.y }));
@@ -58,7 +96,7 @@ export function DraggableDialog({
       ro?.disconnect();
       window.removeEventListener("resize", fit);
     };
-  }, [delta, left, top, baseTransform]);
+  }, [delta, left, top, baseTransform, pin]);
 
   const startDrag = (e: PointerEvent<HTMLDivElement>) => {
     if (!(e.target as HTMLElement).closest("[data-drag-handle]")) return;
@@ -86,7 +124,10 @@ export function DraggableDialog({
     }
   });
 
-  const transform = [baseTransform, `translate(${delta.x}px, ${delta.y}px)`].filter(Boolean).join(" ");
+  const transform = [pin ? undefined : baseTransform, `translate(${delta.x}px, ${delta.y}px)`]
+    .filter(Boolean)
+    .join(" ");
+  const placed = pin ? { ...style, left: pin.left, top: pin.top, right: "auto", bottom: "auto" } : style;
 
   if (viewOnly) {
     return (
@@ -94,8 +135,9 @@ export function DraggableDialog({
         {...rest}
         className={`${rest.className} dialog-view-only`}
         ref={ref}
-        style={{ ...style, transform }}
+        style={{ ...placed, transform }}
         onPointerDown={startDrag}
+        data-phone-pinned={pin ? "" : undefined}
       >
         <div className="ed-title" data-drag-handle>
           {readOnly.title}
@@ -125,7 +167,13 @@ export function DraggableDialog({
     );
   }
   return (
-    <div {...rest} ref={ref} style={{ ...style, transform }} onPointerDown={startDrag}>
+    <div
+      {...rest}
+      ref={ref}
+      style={{ ...placed, transform }}
+      onPointerDown={startDrag}
+      data-phone-pinned={pin ? "" : undefined}
+    >
       {children}
     </div>
   );

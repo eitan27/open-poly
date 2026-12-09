@@ -745,7 +745,7 @@ export class SyncEngine {
     const updated = await this.api.updateDoc(fileId, {
       name: record.name,
       docId: record.id,
-      content: serializeDocFile(record.name, record.doc, record.assembly, await originFor(record.id)),
+      content: serializeDocFile(record.name, record.doc, record.assembly, { origin: await originFor(record.id) }),
       thumbnail: thumb?.hint,
       editedAt: record.updatedAt,
     });
@@ -765,7 +765,9 @@ export class SyncEngine {
       parentId,
       name: local.record.name,
       docId,
-      content: serializeDocFile(local.record.name, local.record.doc, local.record.assembly, await originFor(docId)),
+      content: serializeDocFile(local.record.name, local.record.doc, local.record.assembly, {
+        origin: await originFor(docId),
+      }),
       thumbnail: thumb?.hint,
       editedAt: local.record.updatedAt,
     });

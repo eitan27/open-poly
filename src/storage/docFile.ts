@@ -19,6 +19,11 @@ export interface DocFile {
   format: typeof DOC_FILE_FORMAT;
   version: number;
   name: string;
+  /** The document's id where it was exported from — only in files saved by
+   *  Export (not Drive sync's). Never reused as the imported id; it lets an
+   *  import of several files point an assembly at the copies of its parts.
+   *  Older builds ignore it, so it needs no version bump. */
+  id?: string;
   doc: Document;
   assembly?: AssemblyDoc;
   /** Drive sync only: where a copy of a share link came from
@@ -27,19 +32,22 @@ export interface DocFile {
   origin?: SyncedOrigin;
 }
 
-export function serializeDocFile(name: string, doc: Document, assembly?: AssemblyDoc, origin?: SyncedOrigin): string {
-  return JSON.stringify(
-    origin ? { ...docFileOf(name, doc, assembly), origin } : docFileOf(name, doc, assembly),
-    null,
-    2,
-  );
+export function serializeDocFile(
+  name: string,
+  doc: Document,
+  assembly?: AssemblyDoc,
+  opts: { id?: string; origin?: SyncedOrigin } = {},
+): string {
+  const file: DocFile = { ...docFileOf(name, doc, assembly, opts.id), ...(opts.origin ? { origin: opts.origin } : {}) };
+  return JSON.stringify(file, null, 2);
 }
 
 /** The envelope `serializeDocFile` writes, as an object. */
-export function docFileOf(name: string, doc: Document, assembly?: AssemblyDoc): DocFile {
+export function docFileOf(name: string, doc: Document, assembly?: AssemblyDoc, exportedId?: string): DocFile {
+  const id = exportedId ? { id: exportedId } : {};
   return assembly
-    ? { format: DOC_FILE_FORMAT, version: 2, name, doc, assembly }
-    : { format: DOC_FILE_FORMAT, version: 1, name, doc };
+    ? { format: DOC_FILE_FORMAT, version: 2, name, ...id, doc, assembly }
+    : { format: DOC_FILE_FORMAT, version: 1, name, ...id, doc };
 }
 
 /** Parse + validate a document file. Throws a READABLE error (surfaced as-is
@@ -48,6 +56,7 @@ export function docFileOf(name: string, doc: Document, assembly?: AssemblyDoc): 
  *  (an import must never silently overwrite an existing document). */
 export function parseDocFile(text: string): {
   name: string;
+  id?: string;
   doc: Document;
   assembly?: AssemblyDoc;
   origin?: SyncedOrigin;
@@ -84,7 +93,7 @@ function originOf(raw: unknown): SyncedOrigin | undefined {
 
 /** `parseDocFile` for an envelope that's already parsed (one inside a share
  *  bundle). Same errors, same guarantees. */
-export function validateDocFile(raw: unknown): { name: string; doc: Document; assembly?: AssemblyDoc } {
+export function validateDocFile(raw: unknown): { name: string; id?: string; doc: Document; assembly?: AssemblyDoc } {
   const file = raw as Partial<DocFile> | null;
   if (!file || typeof file !== "object" || file.format !== DOC_FILE_FORMAT) {
     throw new Error("Not an Open Poly document file.");
@@ -105,5 +114,6 @@ export function validateDocFile(raw: unknown): { name: string; doc: Document; as
     }
   }
   const name = typeof file.name === "string" && file.name.trim() ? file.name : "Imported";
-  return assembly ? { name, doc, assembly } : { name, doc };
+  const id = typeof file.id === "string" && file.id ? { id: file.id } : {};
+  return assembly ? { name, ...id, doc, assembly } : { name, ...id, doc };
 }
