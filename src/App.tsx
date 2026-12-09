@@ -8871,7 +8871,9 @@ export default function App() {
                     }
                     onDone={clearAssemblySelection}
                     onCancel={() => {
-                      cancelInstanceMove();
+                      // A viewer can't have moved it (no gizmo, fields refused);
+                      // putting it back would only trip the view lock's hint.
+                      if (!READ_ONLY) cancelInstanceMove();
                       clearAssemblySelection();
                     }}
                     mates={assembly!.mates

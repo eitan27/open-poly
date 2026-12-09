@@ -281,13 +281,21 @@ check("…without the hint", (await third.page.locator(".view-only-hint").count(
 // Selecting it opens the Move panel, titled by the instance; its Open part ↗
 // goes to the part, and back.
 const row = third.page.locator(".asm-row").first();
-const rowBox = await row.boundingBox();
-// Near the left edge: past the colour swatch, clear of the row's buttons.
-await row.click({ position: { x: 40, y: rowBox.height / 2 } });
+// Its name field (read-only in a viewer): a click there selects the row.
+await row.locator(".solid-name").click();
 await third.page.locator(".asm-move-open").waitFor({ timeout: 10000 });
 const instName = await row.locator(".solid-name").inputValue();
-const moveTitle = await third.page.locator(".asm-move .ed-title:visible").first().textContent();
+// The view's own title, the one DraggableDialog puts above the panel's body.
+const moveTitle = await third.page.locator(".asm-move.dialog-view-only > .ed-title").textContent();
 check("…the Move panel is titled by the instance", !!instName && moveTitle === instName, `${moveTitle} vs ${instName}`);
+check(
+  "…without the controls that would move it",
+  (await third.page.locator(".asm-move .ed-modes").count()) === 0 &&
+    (await third.page
+      .locator(".asm-move")
+      .getByText(/Drag the gizmo|Unground/)
+      .count()) === 0,
+);
 check(
   "…its Open part ↗ says it's to view the part",
   /to view it/.test((await third.page.locator(".asm-move-open").getAttribute("title")) ?? ""),

@@ -412,4 +412,6 @@
 }
 .asm-move-open {
   flex: 0 0 auto;
+  /* Right-aligned even when the title beside it is hidden (a viewer's view). */
+  margin-left: auto;
 }
