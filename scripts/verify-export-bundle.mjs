@@ -96,7 +96,13 @@ await openPoly(page2).waitIdle();
 await page2.locator(".docs-btn").click();
 const dialog2 = page2.locator(".docs-dialog");
 await dialog2.locator(".docs-list").first().waitFor();
-await dialog2.locator('input[type="file"]').setInputFiles(allZip);
+// Picked under its download name: Playwright keeps downloads under a random
+// one, and import knows a zip by its .zip.
+await dialog2.locator('input[type="file"]').setInputFiles({
+  name: allDl.suggestedFilename(),
+  mimeType: "application/zip",
+  buffer: await readFile(allZip),
+});
 await dialog2.locator(".docs-attention", { hasText: "Imported" }).waitFor({ timeout: 10000 });
 const note = (await dialog2.locator(".docs-attention", { hasText: "Imported" }).textContent())?.trim();
 check("a batch import reports what it did and stays open", note === "Imported 4 documents.", note);
