@@ -618,12 +618,12 @@ check("a blocked owner's link says it has been disabled", await viewerHeading(br
 await owner.page.locator(".share-btn").click();
 await owner.page.getByRole("button", { name: "Update" }).click();
 await owner.page
-  .getByText("turned off sharing for this Google account")
+  .getByText("has turned off share links for you")
   .waitFor({ timeout: 15000 })
   .catch(() => {});
 check(
   "…and they can't update or make links",
-  (await owner.page.getByText("turned off sharing for this Google account").count()) > 0,
+  (await owner.page.getByText("has turned off share links for you").count()) > 0,
 );
 await shot(owner.page, "share-blocked");
 await owner.page.keyboard.press("Escape");

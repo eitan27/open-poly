@@ -29,7 +29,9 @@ async function brokerPost<T>(path: string, body: unknown): Promise<T> {
   if (!res.ok) {
     const err = ((await res.json().catch(() => ({}))) as { error?: string }).error;
     if (err === "blocked") {
-      throw new Error("Open Poly has turned off sharing for this Google account. Your documents aren't affected.");
+      throw new Error(
+        "Open Poly has turned off share links for you (see its terms of use). Your documents and syncing aren't affected.",
+      );
     }
     throw new Error(`Couldn't update the share link (${err ?? res.status}).`);
   }
