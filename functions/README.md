@@ -84,8 +84,8 @@ key are present.
 Google Cloud console, once:
 
 1. Enable the **Google Drive API** for the project.
-2. OAuth consent screen: app name, support email, homepage + privacy policy
-   URLs, authorized domain `openpoly.dev`; scopes `openid`, `email`,
+2. OAuth consent screen: app name, support email, homepage, privacy policy
+   (`/privacy`) and terms of use (`/terms`) URLs, authorized domain `openpoly.dev`; scopes `openid`, `email`,
    `.../auth/drive.file`. **Publish to Production** — in Testing, refresh
    tokens expire after 7 days and only listed test users can sign in.
 3. Credentials → OAuth client ID → Web application. Authorized redirect URIs:

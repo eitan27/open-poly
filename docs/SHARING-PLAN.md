@@ -243,12 +243,13 @@ their own documents. Nobody can edit anything through a link.
       the other).
 - [x] Takedown, per account: `blocked:<sub>` in KV turns off every link that
       account made (views answer "blocked": "This link has been disabled";
-      copies say "Link disabled") and refuses new ones; stopping stays open.
+      copies just say "No longer shared": why is between Open Poly and the
+      owner) and refuses new ones; stopping stays open.
       Checked on a view the cache missed, so a block lands within about two
       minutes. Nothing is deleted: unblocking brings the links back. Sync is
       untouched. `scripts/share-admin.mjs` looks up a link's account (and its
-      email, while connected), blocks, unblocks and lists. Privacy policy
-      says so.
+      email, while connected), blocks, unblocks and lists. The privacy
+      policy says so, and the terms of use (`/terms`) say what may be shared.
 - [ ] Takedown of a single link (`takedown:<id>`, checked in the same place),
       when blocking a whole account is too much.
 

@@ -25,7 +25,7 @@ function summary(fork: Fork): { text: string; tone?: "accent" | "muted" } {
     case "skipped":
       return { text: "Update skipped" };
     case "gone":
-      return { text: fork.state.disabled ? "Link disabled" : "No longer shared", tone: "muted" };
+      return { text: "No longer shared", tone: "muted" };
     case "unknown":
       return { text: "" };
   }
@@ -99,10 +99,7 @@ export function ForkStatusLine({ fork, onReview, onCheck, onStop }: Props) {
             {s.kind === "available" && `The owner shared a new version on ${versionDate(s.sharedAt)}.`}
             {s.kind === "skipped" &&
               `You skipped the owner's version of ${versionDate(s.sharedAt)}. A newer one will be offered.`}
-            {s.kind === "gone" &&
-              (s.disabled
-                ? "Open Poly has disabled the original's link, so no more versions will come."
-                : "The owner has stopped sharing it, so no more versions will come.")}
+            {s.kind === "gone" && "The original is no longer shared, so no more versions will come."}
             {s.kind === "unknown" && `Couldn't check for a newer version. ${s.message}`}
           </p>
           {confirmStop ? (
