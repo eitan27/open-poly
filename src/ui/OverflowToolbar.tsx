@@ -10,6 +10,7 @@ import {
   type ReactNode,
   type RefObject,
 } from "react";
+import { createPortal } from "react-dom";
 import { SearchIcon } from "./icons";
 import { MoreFlyout } from "./MoreFlyout";
 import { PHONE_QUERY } from "./phone";
@@ -99,6 +100,11 @@ export function OverflowToolbar({ className, items, showShortcuts, openRequest, 
   const scrollRef = useRef<HTMLDivElement>(null);
   /** The open ▾ dropdown or split button, for its outside-click close. */
   const dropdownRef = useRef<HTMLDivElement>(null);
+  /** The open menu itself: on a phone it's drawn outside its button's wrapper
+   *  (see AnchoredMenu), so a tap in it is "inside" through this, not dropdownRef. */
+  const menuRef = useRef<HTMLDivElement>(null);
+  const inMenu = (t: EventTarget | null) =>
+    !!dropdownRef.current?.contains(t as Node) || !!menuRef.current?.contains(t as Node);
 
   // On a phone the grouped bar scrolls instead of fitting: every button stays
   // on it, icon-only.
@@ -231,7 +237,7 @@ export function OverflowToolbar({ className, items, showShortcuts, openRequest, 
     // Only one menu at a time: opening Body's closes an open split menu.
     setOpenSplit(null);
     const onDown = (e: MouseEvent) => {
-      if (!dropdownRef.current?.contains(e.target as Node)) {
+      if (!inMenu(e.target)) {
         openDropdownRef.current?.onChoicesOpenChange?.(false);
       }
     };
@@ -242,7 +248,7 @@ export function OverflowToolbar({ className, items, showShortcuts, openRequest, 
   useEffect(() => {
     if (!openSplit) return;
     const onDown = (e: MouseEvent) => {
-      if (!dropdownRef.current?.contains(e.target as Node)) setOpenSplit(null);
+      if (!inMenu(e.target)) setOpenSplit(null);
     };
     // Escape closes the menu and nothing else: capture phase, stopped, so the
     // app's own Escape (deselect, cancel) doesn't also run on the same press.
@@ -393,7 +399,7 @@ export function OverflowToolbar({ className, items, showShortcuts, openRequest, 
             ▾
           </button>
           {open && (
-            <AnchoredMenu anchor={dropdownRef} fixed={scrolling}>
+            <AnchoredMenu anchor={dropdownRef} fixed={scrolling} host={barRef.current} menuRef={menuRef}>
               {item.variants.map((v) => (
                 <button
                   key={v.id}
@@ -436,7 +442,13 @@ export function OverflowToolbar({ className, items, showShortcuts, openRequest, 
             {face(item, compact, true)}
           </button>
           {open && (
-            <AnchoredMenu anchor={dropdownRef} fixed={scrolling} className="mt-menu">
+            <AnchoredMenu
+              anchor={dropdownRef}
+              fixed={scrolling}
+              className="mt-menu"
+              host={barRef.current}
+              menuRef={menuRef}
+            >
               {item.choices.map((c, k) => (
                 <Fragment key={c.id}>
                   {sectioned && c.section && c.section !== item.choices[k - 1]?.section ? (
@@ -579,11 +591,21 @@ export function OverflowToolbar({ className, items, showShortcuts, openRequest, 
 function AnchoredMenu({
   anchor,
   fixed,
+  host,
+  menuRef,
   className = "mt-menu tb-split-menu",
   children,
 }: {
   anchor: RefObject<HTMLDivElement | null>;
   fixed: boolean;
+  /** The bar: where a fixed (phone) menu is drawn, rather than beside its
+   *  button inside the sideways-scrolling strip. iOS clips a scroller's
+   *  contents to the scroller — fixed position or not — so a menu drawn in
+   *  the 40px-tall strip opened invisibly: the button lit up, no choices
+   *  showed. The bar itself doesn't scroll or clip, and its toolbar styles
+   *  still reach the menu there. */
+  host: HTMLElement | null;
+  menuRef: RefObject<HTMLDivElement | null>;
   className?: string;
   children: ReactNode;
 }) {
@@ -598,9 +620,10 @@ function AnchoredMenu({
       left: Math.max(8, Math.min(r.left, window.innerWidth - width - 8)),
     });
   }, [fixed, anchor]);
-  return (
-    <div className={className} role="menu" style={style}>
+  const menu = (
+    <div ref={menuRef} className={className} role="menu" style={style}>
       {children}
     </div>
   );
+  return fixed && host ? createPortal(menu, host) : menu;
 }
