@@ -62,6 +62,10 @@ interface Props {
   sourceName: string | null;
   /** Open that document (with a way back to this assembly). */
   onOpenPart: () => void;
+  /** A share link's viewer: the panel only shows where the part is and what
+   *  holds it, so the controls that move it (or edit a mate) are left out, and
+   *  opening the part is only to look at it. */
+  viewOnly?: boolean;
   /** The mates this part takes part in. */
   mates: MoveMateRow[];
   /** The pointer is over one of them (null: it left): the side panel scrolls
@@ -86,25 +90,35 @@ export function MoveDialog(p: Props) {
         <button
           type="button"
           className="text-btn asm-move-open"
-          title={`Open ${p.sourceName ?? "its part document"} to edit the part, keeping any move made here (as double-clicking its row does)`}
+          // Still works in a share link's viewer: it only opens another document.
+          data-view-control
+          title={
+            p.viewOnly
+              ? `Open ${p.sourceName ?? "its part document"} to view it (as double-clicking its row does)`
+              : `Open ${p.sourceName ?? "its part document"} to edit the part, keeping any move made here (as double-clicking its row does)`
+          }
           onClick={p.onOpenPart}
+          // A viewer has only what the link shared: no source, nothing to open.
+          disabled={p.viewOnly && !p.sourceName}
         >
           Open part ↗
         </button>
       </div>
-      <MateList mates={p.mates} onHover={p.onHoverMate} onEdit={p.onEditMate} />
+      <MateList mates={p.mates} onHover={p.onHoverMate} onEdit={p.onEditMate} viewOnly={p.viewOnly} />
       {p.grounded ? (
         <>
           <p className="ed-hint">Grounded: it stays where it is.</p>
-          <button className="text-btn" onClick={p.onUnground}>
-            Unground to move it
-          </button>
+          {!p.viewOnly && (
+            <button className="text-btn" onClick={p.onUnground}>
+              Unground to move it
+            </button>
+          )}
         </>
       ) : p.mate?.type === "fastened" ? (
         <p className="ed-hint">Fastened by {p.mate.name}: it moves with the part it's fastened to.</p>
       ) : (
         <>
-          {p.canTranslate && p.canRotate && (
+          {!p.viewOnly && p.canTranslate && p.canRotate && (
             <div className="ed-modes">
               <button className={p.mode === "translate" ? "active" : ""} onClick={() => p.onMode("translate")}>
                 Move
@@ -114,7 +128,7 @@ export function MoveDialog(p: Props) {
               </button>
             </div>
           )}
-          {p.mode === "rotate" && (!p.mate || p.mate.type === "ball") && (
+          {!p.viewOnly && p.mode === "rotate" && (!p.mate || p.mate.type === "ball") && (
             <>
               <div className="bool-group-label">About</div>
               <div className="ed-modes">
@@ -129,10 +143,12 @@ export function MoveDialog(p: Props) {
           {p.fields.map((f) => (
             <NumField key={f.key} field={f} />
           ))}
-          <p className="ed-hint">
-            Drag the gizmo to {p.mate ? `move it along ${p.mate.name}` : p.mode === "rotate" ? "turn it" : "move it"},
-            or type exact values.
-          </p>
+          {!p.viewOnly && (
+            <p className="ed-hint">
+              Drag the gizmo to {p.mate ? `move it along ${p.mate.name}` : p.mode === "rotate" ? "turn it" : "move it"},
+              or type exact values.
+            </p>
+          )}
           {p.message && <p className="ed-warning">{p.message}</p>}
           <div className="ed-actions">
             <button className="ed-primary" onClick={p.onDone}>
@@ -152,10 +168,12 @@ function MateList({
   mates,
   onHover,
   onEdit,
+  viewOnly,
 }: {
   mates: MoveMateRow[];
   onHover: (id: string | null) => void;
   onEdit: (id: string) => void;
+  viewOnly?: boolean;
 }) {
   // The row under the pointer, if any. It must be let go when the panel closes
   // (Done, Esc, another part) or when the row itself goes (its mate deleted):
@@ -186,7 +204,11 @@ function MateList({
         <li
           key={m.id}
           className={[m.problem && "bad", m.suppressed && "suppressed"].filter(Boolean).join(" ") || undefined}
-          title={m.problem ? `⚠ ${m.problem}` : `${m.name}${m.suppressed ? " (suppressed)" : ""}: click to edit`}
+          title={
+            m.problem
+              ? `⚠ ${m.problem}`
+              : `${m.name}${m.suppressed ? " (suppressed)" : ""}${viewOnly ? "" : ": click to edit"}`
+          }
           onMouseEnter={() => hover(m.id)}
           onMouseLeave={() => hover(null)}
           onClick={() => {

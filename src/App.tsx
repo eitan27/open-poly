@@ -8847,52 +8847,61 @@ export default function App() {
                   ) : null;
                 })()}
               {asmMoveOpen && asmMoveTarget && (
-                <MoveDialog
-                  // A new part is a new panel: nothing hovered carries over.
-                  key={asmMoveTarget.id}
-                  name={asmMoveTarget.name}
-                  grounded={!!asmMoveTarget.grounded}
-                  mode={asmMode}
-                  axis={rotateAxis}
-                  mate={asmDrag ? { name: asmDrag.mate.name, type: asmDrag.mate.type } : null}
-                  canTranslate={asmDragTranslates}
-                  canRotate={asmDragRotates}
-                  message={asmDragMessage}
-                  fields={asmMoveFields}
-                  onMode={setMoveMode}
-                  onAxis={setRotateAxis}
-                  onUnground={() =>
-                    assembly && setAssembly(updateInstance(assembly, asmMoveTarget.id, { grounded: false }))
-                  }
-                  onDone={clearAssemblySelection}
-                  onCancel={() => {
-                    cancelInstanceMove();
-                    clearAssemblySelection();
-                  }}
-                  mates={assembly!.mates
-                    .filter((m) => m.a.instanceId === asmMoveTarget.id || m.b.instanceId === asmMoveTarget.id)
-                    .map((m) => {
-                      const otherId = m.a.instanceId === asmMoveTarget.id ? m.b.instanceId : m.a.instanceId;
-                      return {
-                        id: m.id,
-                        name: m.name,
-                        type: m.type,
-                        other: assembly!.instances.find((i) => i.id === otherId)?.name ?? "?",
-                        problem: mates.solution?.problems.get(m.id),
-                        suppressed: !!m.suppressed,
-                      };
-                    })}
-                  onHoverMate={(id) => {
-                    mates.hoverMate(id);
-                    setRevealMateId(id);
-                  }}
-                  onEditMate={editMate}
-                  sourceName={(() => {
-                    const src = asmSources.get(asmMoveTarget.source.docId);
-                    return src && "name" in src ? src.name : null;
-                  })()}
-                  onOpenPart={() => openInstanceSource(asmMoveTarget.source.docId, asmMoveTarget.id)}
-                />
+                // In a viewer it is a view of the instance: titled by its name
+                // (the app-wide view title names features), and Close deselects.
+                <ReadOnlyDialogsContext.Provider
+                  value={READ_ONLY ? { close: clearAssemblySelection, title: asmMoveTarget.name } : null}
+                >
+                  <MoveDialog
+                    // A new part is a new panel: nothing hovered carries over.
+                    key={asmMoveTarget.id}
+                    name={asmMoveTarget.name}
+                    grounded={!!asmMoveTarget.grounded}
+                    mode={asmMode}
+                    axis={rotateAxis}
+                    mate={asmDrag ? { name: asmDrag.mate.name, type: asmDrag.mate.type } : null}
+                    canTranslate={asmDragTranslates}
+                    canRotate={asmDragRotates}
+                    message={asmDragMessage}
+                    fields={asmMoveFields}
+                    onMode={setMoveMode}
+                    onAxis={setRotateAxis}
+                    onUnground={() =>
+                      assembly && setAssembly(updateInstance(assembly, asmMoveTarget.id, { grounded: false }))
+                    }
+                    onDone={clearAssemblySelection}
+                    onCancel={() => {
+                      // A viewer can't have moved it (no gizmo, fields refused);
+                      // putting it back would only trip the view lock's hint.
+                      if (!READ_ONLY) cancelInstanceMove();
+                      clearAssemblySelection();
+                    }}
+                    mates={assembly!.mates
+                      .filter((m) => m.a.instanceId === asmMoveTarget.id || m.b.instanceId === asmMoveTarget.id)
+                      .map((m) => {
+                        const otherId = m.a.instanceId === asmMoveTarget.id ? m.b.instanceId : m.a.instanceId;
+                        return {
+                          id: m.id,
+                          name: m.name,
+                          type: m.type,
+                          other: assembly!.instances.find((i) => i.id === otherId)?.name ?? "?",
+                          problem: mates.solution?.problems.get(m.id),
+                          suppressed: !!m.suppressed,
+                        };
+                      })}
+                    onHoverMate={(id) => {
+                      mates.hoverMate(id);
+                      setRevealMateId(id);
+                    }}
+                    onEditMate={editMate}
+                    sourceName={(() => {
+                      const src = asmSources.get(asmMoveTarget.source.docId);
+                      return src && "name" in src ? src.name : null;
+                    })()}
+                    onOpenPart={() => openInstanceSource(asmMoveTarget.source.docId, asmMoveTarget.id)}
+                    viewOnly={READ_ONLY}
+                  />
+                </ReadOnlyDialogsContext.Provider>
               )}
               {mates.dialog && <MateDialog {...mates.dialog} showShortcuts={showShortcuts} />}
               {isAssembly && duplicating && (

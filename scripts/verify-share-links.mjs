@@ -278,6 +278,47 @@ check(
     .evaluate((el) => el.classList.contains("dim")),
 );
 check("…without the hint", (await third.page.locator(".view-only-hint").count()) === 0);
+// Selecting it opens the Move panel, titled by the instance; its Open part ↗
+// goes to the part, and back.
+const row = third.page.locator(".asm-row").first();
+// Its name field (read-only in a viewer): a click there selects the row.
+await row.locator(".solid-name").click();
+await third.page.locator(".asm-move-open").waitFor({ timeout: 10000 });
+const instName = await row.locator(".solid-name").inputValue();
+// The view's own title, the one DraggableDialog puts above the panel's body.
+const moveTitle = await third.page.locator(".asm-move.dialog-view-only > .ed-title").textContent();
+check("…the Move panel is titled by the instance", !!instName && moveTitle === instName, `${moveTitle} vs ${instName}`);
+check(
+  "…without the controls that would move it",
+  (await third.page.locator(".asm-move .ed-modes").count()) === 0 &&
+    (await third.page
+      .locator(".asm-move")
+      .getByText(/Drag the gizmo|Unground/)
+      .count()) === 0,
+);
+check(
+  "…its Open part ↗ says it's to view the part",
+  /to view it/.test((await third.page.locator(".asm-move-open").getAttribute("title")) ?? ""),
+);
+await third.page.locator(".asm-move-open").click();
+const openedPart = await third.page
+  .waitForFunction(() => document.querySelector(".doc-title")?.value === "Plate", null, { timeout: 10000 })
+  .then(() => true)
+  .catch(() => false);
+check("…Open part ↗ opens its part document", openedPart, await title(third.page));
+if (openedPart) {
+  await third.page.locator(".back-to-assembly").click();
+  const back = await third.page
+    .waitForFunction(() => document.querySelector(".doc-title")?.value === "Rig", null, { timeout: 10000 })
+    .then(() => true)
+    .catch(() => false);
+  check("…and Back to assembly returns", back, await title(third.page));
+  if (back) {
+    await third.page.locator(".asm-move-open").waitFor({ timeout: 10000 });
+    await third.page.locator(".asm-move").getByRole("button", { name: "Close", exact: true }).click();
+    check("…and the Move panel's Close closes it", (await third.page.locator(".asm-move").count()) === 0);
+  }
+}
 // Done with it: with no GPU every open page draws its 3D view on the CPU.
 await third.context.close();
 

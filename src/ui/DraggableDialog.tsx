@@ -44,7 +44,8 @@ function phoneCorner(el: HTMLElement): { left: number; top: number } {
  *  Under a ReadOnlyDialogsContext (a share link's viewer), a `feature-dialog`
  *  becomes a view of the feature: its fields shown but refusing input, its own
  *  buttons hidden by CSS, and a Close. Controls that only change what's shown
- *  (a disclosure, a tab: see `isViewControl`) keep working.
+ *  (a disclosure, a tab, a link to another document: see `isViewControl`) keep
+ *  working.
  *
  *  On a phone a feature dialog (class `feature-dialog`) opens in the view's
  *  top-left corner instead of at its anchor — anchored at the geometry, it
@@ -180,9 +181,11 @@ export function DraggableDialog({
 }
 
 /** Controls in a feature dialog that only change what it shows, so a view of
- *  the feature keeps them: a disclosure (Gear's Advanced) or a tab. */
+ *  the feature keeps them: a disclosure (Gear's Advanced), a tab, or one marked
+ *  `data-view-control` because it changes nothing (the Move panel's Open part ↗,
+ *  which only goes to another document). */
 function isViewControl(target: EventTarget): boolean {
-  return target instanceof Element && !!target.closest('[aria-expanded], [role="tab"]');
+  return target instanceof Element && !!target.closest('[aria-expanded], [role="tab"], [data-view-control]');
 }
 
 function refuse(e: SyntheticEvent) {
