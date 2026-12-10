@@ -209,6 +209,45 @@ check("the Stop button shows while playing", await page.locator(".asm-animate-st
 rec = await saved();
 check("nothing is saved while it plays", JSON.stringify(rec.assembly) === before);
 
+// The action buttons, each on one line (Pause/Resume wrapped in a narrow dialog).
+const oneLine = () =>
+  page.$$eval(".asm-animate .ed-actions button", (bs) =>
+    bs.every(
+      (b) =>
+        b.scrollHeight <= b.clientHeight + 1 &&
+        b.scrollWidth <= b.clientWidth + 1 &&
+        b.getBoundingClientRect().height < 34,
+    ),
+  );
+check("…its buttons each fit on one line", await oneLine());
+// Pause holds the frame; Resume goes on from it.
+await page.locator(".asm-animate-pause").click();
+await page.waitForTimeout(200);
+const paused1 = await shot();
+const pausedLive1 = await page.locator(".asm-animate-live").textContent();
+await page.waitForTimeout(600);
+const paused2 = await shot();
+const pausedLive2 = await page.locator(".asm-animate-live").textContent();
+check(
+  "Pause holds the arm where it is",
+  same(paused1, paused2) && !same(paused1, stillOpen) && pausedLive1 === pausedLive2,
+  pausedLive2,
+);
+if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/animate-paused.png` });
+check("…its buttons still on one line", await oneLine());
+check(
+  "…with Resume and Stop to press",
+  (await page.locator(".asm-animate-resume").isVisible()) && (await page.locator(".asm-animate-stop").isVisible()),
+);
+await page.locator(".asm-animate-resume").click();
+await page.waitForTimeout(500);
+const resumedLive = await page.locator(".asm-animate-live").textContent();
+check(
+  "Resume goes on from there",
+  !same(await shot(), paused2) && resumedLive !== pausedLive2 && (await page.locator(".asm-animate-pause").isVisible()),
+  `${pausedLive2} → ${resumedLive}`,
+);
+
 await page.locator(".asm-animate-stop").click();
 await page.waitForTimeout(400);
 check("Stop puts the arm back", same(await shot(), stillOpen));

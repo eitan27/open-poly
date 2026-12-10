@@ -25,7 +25,7 @@ async function runCheck() {
   else await panel.locator(".asm-interference-check").click();
   await panel.waitFor();
   await page.waitForFunction(
-    () => !/Checking…/.test(document.querySelector(".asm-interference")?.textContent ?? "Checking…"),
+    () => !/Checking /.test(document.querySelector(".asm-interference")?.textContent ?? "Checking "),
     null,
     { timeout: 60000 },
   );
@@ -65,6 +65,13 @@ check(
 );
 
 let r = await runCheck();
+const doneText = (await panel.locator(".asm-interference-scope").textContent()) ?? "";
+check(
+  "once done, one line says what was checked",
+  doneText.trim() === "Checked all 3 parts at their current positions." &&
+    !/Checking/.test((await panel.textContent()) ?? ""),
+  doneText,
+);
 check(
   "one overlap: A ↔ B",
   r.rows.length === 1 && [r.rows[0].a, r.rows[0].b].sort().join() === "A,B",
@@ -91,10 +98,10 @@ await page
 await panel.locator("button", { hasText: "Close" }).click();
 r = await runCheck();
 const scopeText = (await panel.locator(".ed-hint").first().textContent()) ?? "";
-check("scoped to the selection", /Checking C against the rest/.test(scopeText), scopeText);
+check("scoped to the selection", /Check(ing|ed) C against the rest/.test(scopeText), scopeText);
 check("C only touches: no interference", r.rows.length === 0 && /only touch/.test(r.status), JSON.stringify(r));
 await panel.locator(".asm-interference-all").click();
-await page.waitForFunction(() => !/Checking…/.test(document.querySelector(".asm-interference")?.textContent ?? ""));
+await page.waitForFunction(() => !/Checking /.test(document.querySelector(".asm-interference")?.textContent ?? ""));
 r = await runCheck();
 check("Check all finds A ↔ B again", r.rows.length === 1, JSON.stringify(r));
 

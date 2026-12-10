@@ -415,3 +415,14 @@
   /* Right-aligned even when the title beside it is hidden (a viewer's view). */
   margin-left: auto;
 }
+
+/* The Animate dialog: wide enough for ▶ Resume, ■ Stop and Close on one row. */
+.feature-dialog.asm-animate {
+  width: 230px;
+}
+.asm-animate .ed-actions button {
+  /* Sized by their labels, so the longest (▶ Resume) isn't squeezed. */
+  flex: 1 1 auto;
+  padding: 6px 8px;
+  white-space: nowrap;
+}
