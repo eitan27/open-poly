@@ -3,7 +3,7 @@
 // gizmo drag does, so nothing is re-baked and React doesn't re-render per
 // frame: only the readout updates, a few times a second. Nothing is written to
 // the document; Stop, closing the dialog, or any edit to the assembly puts
-// every part back.
+// every part back. Pause holds the frame on screen; Resume goes on from it.
 import { useEffect, useRef, useState } from "react";
 import { evaluateVariables } from "../document/document";
 import type { ViewportApi } from "../viewport/types";
@@ -30,6 +30,8 @@ export interface MateAnimation {
   mateId: string | null;
   spec: AnimateSpec | null;
   playing: boolean;
+  /** Paused: the parts hold the frame it stopped on, ready to resume. */
+  paused: boolean;
   /** The DOF's value in the frame on screen, while an animation is shown. */
   live: number | null;
   error: string | null;
@@ -44,6 +46,10 @@ export interface MateAnimation {
   /** Switch the DOF, starting it from its own default sweep. */
   setDof(dof: Dof): void;
   play(): void;
+  /** Hold the frame on screen. */
+  pause(): void;
+  /** Go on from the held frame. */
+  resume(): void;
   stop(): void;
   /** An export under way: its format and how far it's got. */
   exporting: { format: ExportFormat; done: number; total: number } | null;
@@ -66,6 +72,10 @@ export function useMateAnimation({
   const [mateId, setMateId] = useState<string | null>(null);
   const [spec, setSpecState] = useState<AnimateSpec | null>(null);
   const [playing, setPlaying] = useState(false);
+  const [paused, setPaused] = useState(false);
+  // How far into the animation the frame on screen is, in seconds: where
+  // Resume picks up.
+  const elapsed = useRef(0);
   const [live, setLive] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [check, setCheck] = useState<SweepCheck | null>(null);
@@ -81,7 +91,9 @@ export function useMateAnimation({
     raf.current = null;
     if (posed.current) viewApi.current?.poseBodies(null);
     posed.current = false;
+    elapsed.current = 0;
     setPlaying(false);
+    setPaused(false);
     setLive(null);
   };
 
@@ -127,18 +139,37 @@ export function useMateAnimation({
 
   const play = () => {
     release();
+    run(0);
+  };
+  const pause = () => {
+    if (raf.current === null) return;
+    cancelAnimationFrame(raf.current);
+    raf.current = null;
+    setPlaying(false);
+    setPaused(true);
+    if (spec) setLive(valueAt(spec, elapsed.current).value);
+  };
+  const resume = () => {
+    if (!paused) return;
+    setPaused(false);
+    run(elapsed.current);
+  };
+
+  /** Play from `from` seconds in, the parts posed frame by frame. */
+  const run = (from: number) => {
     if (!assembly || !solution || !spec) return;
     // The viewport's meshes are baked where this solution put them; each frame
     // poses a part by its motion from there.
     const baked = solution.placements;
-    const run = animator(assembly, frameFor(assembly), spec);
-    const t0 = performance.now();
+    const motion = animator(assembly, frameFor(assembly), spec);
+    const t0 = performance.now() - from * 1000;
     let shown = -Infinity;
     setError(null);
     setPlaying(true);
     const frame = (now: number) => {
-      const { value, done } = valueAt(spec, (now - t0) / 1000);
-      const s = run.at(value);
+      elapsed.current = (now - t0) / 1000;
+      const { value, done } = valueAt(spec, elapsed.current);
+      const s = motion.at(value);
       const bad = [...s.problems.keys()].filter((id) => !solution.problems.has(id));
       if (bad.length) {
         // The sweep went somewhere the mates can't follow: stop there.
@@ -251,15 +282,18 @@ export function useMateAnimation({
           }
         : null;
 
-  // Editing the sweep while it plays restarts it with the new one.
+  // Editing the sweep while it plays restarts it with the new one; while it's
+  // paused, the held frame was of the old one, so the parts go back.
   useEffect(() => {
     if (raf.current !== null) play();
+    else if (paused) release();
   }, [spec]); // eslint-disable-line react-hooks/exhaustive-deps
 
   return {
     mateId,
     spec,
     playing,
+    paused,
     live,
     error,
     check,
@@ -269,6 +303,8 @@ export function useMateAnimation({
     setSpec,
     setDof,
     play,
+    pause,
+    resume,
     stop: release,
     exporting,
     exportAs: (f) => void exportAs(f),

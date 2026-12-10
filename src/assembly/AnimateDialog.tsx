@@ -1,7 +1,7 @@
 // Animating one of a mate's free DOFs (see animate.ts, useMateAnimation.ts):
 // which DOF, from and to, how long one sweep takes, and once, loop or bounce.
-// Play shows it; nothing is written to the document, and Stop or Close puts
-// every part back.
+// Play shows it and Pause holds it; nothing is written to the document, and
+// Stop or Close puts every part back.
 import { useEffect, useState } from "react";
 import { DraggableDialog } from "../ui/DraggableDialog";
 import type { AnimateMode } from "./animate";
@@ -104,10 +104,21 @@ export function AnimateDialog({ mate, anim, dofs }: { mate: Mate; anim: MateAnim
         </div>
       )}
       <div className="ed-actions">
-        {anim.playing ? (
-          <button className="ed-primary asm-animate-stop" onClick={anim.stop}>
-            ■ Stop
-          </button>
+        {anim.playing || anim.paused ? (
+          <>
+            {anim.playing ? (
+              <button className="ed-primary asm-animate-pause" title="Hold it where it is" onClick={anim.pause}>
+                ❚❚ Pause
+              </button>
+            ) : (
+              <button className="ed-primary asm-animate-resume" title="Go on from here" onClick={anim.resume}>
+                ▶ Resume
+              </button>
+            )}
+            <button className="asm-animate-stop" title="Put every part back" onClick={anim.stop}>
+              ■ Stop
+            </button>
+          </>
         ) : (
           <button
             className="ed-primary asm-animate-play"

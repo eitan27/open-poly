@@ -15,8 +15,12 @@ export function InterferenceDialog(p: InterferenceDialogProps) {
       <div className="ed-title" data-drag-handle>
         Interference
       </div>
-      <p className="ed-hint">
-        Checking {scopeText}, where they are now.
+      {/* One line for what's checked and whether it's still going: a separate
+          "Checking…" under it only said the same again. */}
+      <p className="ed-hint asm-interference-scope">
+        {p.running
+          ? `Checking ${scopeText} at their current positions…`
+          : `Checked ${scopeText} at their current positions.`}
         {p.scope.length > 0 && (
           <>
             {" "}
@@ -26,7 +30,6 @@ export function InterferenceDialog(p: InterferenceDialogProps) {
           </>
         )}
       </p>
-      {p.running && <p className="ed-hint asm-interference-status">Checking…</p>}
       {p.error && <p className="ed-warning">{p.error}</p>}
       {r && !p.running && (
         <>
