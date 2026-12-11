@@ -2198,6 +2198,9 @@ export default function App() {
     deleteDocument,
   });
   const [driveDialogOpen, setDriveDialogOpen] = useState(false);
+  /** The Drive dialog was opened from the Documents list's Review link, so it
+   *  offers the way back there. */
+  const [driveFromDocs, setDriveFromDocs] = useState(false);
   const [shareDialogOpen, setShareDialogOpen] = useState(false);
   const [sharedLinksOpen, setSharedLinksOpen] = useState(false);
   // The account's share links (share/useShares.ts), while sharing is on and
@@ -2367,6 +2370,28 @@ export default function App() {
     viewApi: viewApiRef,
     kernel: kernelRef,
   });
+  // An open assembly whose parts are still only in Drive (it came down before
+  // they did, or they were taken off this device): bring them down and show
+  // them, rather than a list of missing parts. Asked once per document per
+  // assembly; a sync pass that changed documents re-reads the sources either way.
+  const askedSources = useRef(new Set<string>());
+  useEffect(() => {
+    if (!isAssembly || !asmSourcesSettled || !activeId || !drive.engine || !drive.snapshot) return;
+    const inDrive = new Set(drive.snapshot.cloudOnly.flatMap((r) => (r.docId ? [r.docId] : [])));
+    const want = [...asmSources]
+      .filter(([id, s]) => s.status === "missing" && inDrive.has(id) && !askedSources.current.has(`${activeId}:${id}`))
+      .map(([id]) => id);
+    if (!want.length) return;
+    for (const id of want) askedSources.current.add(`${activeId}:${id}`);
+    drive.engine
+      .pullSources(want)
+      .then(refreshSources)
+      .catch(() => {});
+  }, [isAssembly, asmSourcesSettled, asmSources, activeId, drive.engine, drive.snapshot, refreshSources]);
+  useEffect(() => {
+    if (isAssembly) refreshSources();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [syncRevision]);
   // Opened a part from an assembly's instance row: a "Back to <assembly>" chip in
   // the top bar takes you straight back, with that instance selected again. It
   // lasts while you're in that part — editing it is the point — and goes the
@@ -8400,6 +8425,7 @@ export default function App() {
                       onUpload: (id) => drive.engine!.upload(id),
                       onReview: () => {
                         setDocsDialogOpen(false);
+                        setDriveFromDocs(true);
                         setDriveDialogOpen(true);
                       },
                     }
@@ -8465,11 +8491,24 @@ export default function App() {
           {driveDialogOpen && drive.config?.enabled && (
             <DriveDialog
               sync={drive}
-              onClose={() => setDriveDialogOpen(false)}
+              onClose={() => {
+                setDriveDialogOpen(false);
+                setDriveFromDocs(false);
+              }}
               onShowDocuments={() => {
                 setDriveDialogOpen(false);
+                setDriveFromDocs(false);
                 setDocsDialogOpen(true);
               }}
+              onBack={
+                driveFromDocs
+                  ? () => {
+                      setDriveDialogOpen(false);
+                      setDriveFromDocs(false);
+                      setDocsDialogOpen(true);
+                    }
+                  : undefined
+              }
               onShowSharedLinks={
                 drive.config?.sharing
                   ? () => {

@@ -171,13 +171,20 @@ await desktop.page.waitForTimeout(5500);
 await laptop.context.setOffline(false);
 await laptop.page.evaluate(() => window.dispatchEvent(new Event("online")));
 check("back online, the laptop flags a conflict", await driveState(laptop.page, "attention"));
-await openDriveDialog(laptop.page);
+// Reviewed from Documents (its banner's Review link), the Drive dialog leads
+// back there once the conflict is settled.
+await laptop.page.locator(".docs-btn").click();
+await laptop.page.locator(".docs-dialog").getByRole("button", { name: "Review" }).click();
 const issue = laptop.page.locator(".drive-issue--conflict");
 check("the conflict card names the document", (await issue.textContent())?.includes("“Bracket”") ?? false);
+check("reviewing from Documents offers the way back", await laptop.page.locator(".drive-back").isVisible());
 await issue.getByRole("button", { name: "Keep both" }).click();
 check("resolved, the laptop is synced again", await driveState(laptop.page, "ok"));
-await closeDialog(laptop.page);
-await laptop.page.locator(".docs-btn").click();
+const back = laptop.page.getByRole("button", { name: "Back to documents" });
+await back.waitFor({ timeout: 10000 }).catch(() => {});
+check("the last issue settled offers Back to documents", await back.isVisible());
+await back.click();
+check("Back to documents reopens the list", await laptop.page.locator(".docs-dialog:not(.drive-dialog)").isVisible());
 // The list loads after the dialog opens: wait for the copy rather than reading
 // whatever has rendered so far.
 await laptop.page

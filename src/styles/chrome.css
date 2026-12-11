@@ -240,17 +240,12 @@ button:disabled .kbd-hint {
   }
 }
 
-/* The chip still has to read as "working" without motion, so the ring breathes
-   in place rather than spinning. */
+/* Reduced motion: a breathing ring read as a stuck, pulsing horseshoe (on a
+   phone with Reduce Motion on). An 11px spinner isn't the large motion the
+   setting is for, so it keeps turning, just slower. */
 @media (prefers-reduced-motion: reduce) {
   .status-spinner {
-    animation: status-fade 1.4s ease-in-out infinite;
-  }
-}
-
-@keyframes status-fade {
-  50% {
-    opacity: 0.3;
+    animation-duration: 1.6s;
   }
 }
 

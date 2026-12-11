@@ -161,11 +161,14 @@ export function DriveDialog({
   onClose,
   onShowDocuments,
   onShowSharedLinks,
+  onBack,
 }: {
   sync: DriveSync;
   onClose: () => void;
   /** Close this dialog and open the Documents list. */
   onShowDocuments?: () => void;
+  /** Opened from the Documents list (its Review link): the way back there. */
+  onBack?: () => void;
   /** Close this dialog and open the Shared links list (when sharing is on). */
   onShowSharedLinks?: () => void;
 }) {
@@ -173,6 +176,11 @@ export function DriveDialog({
   return (
     <Modal onClose={onClose} ariaLabel="Google Drive" className="docs-dialog drive-dialog" escapeCapture>
       <div className="docs-header">
+        {onBack && (
+          <button className="text-btn drive-back" title="Back to your documents" onClick={onBack}>
+            ‹ Documents
+          </button>
+        )}
         <h2>Google Drive</h2>
         <button className="row-icon docs-close" title="Close (Esc)" onClick={onClose}>
           ✕
@@ -235,7 +243,7 @@ export function DriveDialog({
       ) : sync.snapshot!.onboarding ? (
         <OnboardingView docs={sync.snapshot!.onboarding} sync={sync} />
       ) : (
-        <ConnectedView sync={sync} snapshot={sync.snapshot!} onShowSharedLinks={onShowSharedLinks} />
+        <ConnectedView sync={sync} snapshot={sync.snapshot!} onShowSharedLinks={onShowSharedLinks} onBack={onBack} />
       )}
     </Modal>
   );
@@ -388,12 +396,18 @@ function ConnectedView({
   sync,
   snapshot,
   onShowSharedLinks,
+  onBack,
 }: {
   sync: DriveSync;
   snapshot: SyncSnapshot;
   onShowSharedLinks?: () => void;
+  onBack?: () => void;
 }) {
   const [confirmRevoke, setConfirmRevoke] = useState(false);
+  // Came to review issues and the last one is settled: say so, and offer the
+  // way back as the obvious next step.
+  const [hadIssues] = useState(snapshot.issues.length > 0);
+  const allSettled = !!onBack && hadIssues && snapshot.issues.length === 0;
   return (
     <div className="drive-connected">
       <div className="drive-account">
@@ -413,6 +427,21 @@ function ConnectedView({
         </button>
       </div>
 
+      {allSettled && (
+        <div className="drive-success">
+          <div className="drive-notice-body">
+            <p>
+              <span className="drive-success-mark" aria-hidden>
+                ✓{" "}
+              </span>
+              Nothing left to review.
+            </p>
+          </div>
+          <button className="text-btn drive-primary" autoFocus onClick={onBack}>
+            Back to documents
+          </button>
+        </div>
+      )}
       {snapshot.issues.length > 0 && (
         <ul className="docs-list drive-issues">
           {snapshot.issues.map((issue) => (
