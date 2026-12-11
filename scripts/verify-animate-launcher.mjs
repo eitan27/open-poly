@@ -92,7 +92,7 @@ check(
 );
 check(
   "…under All together, first",
-  /All together.*2 mates at once/.test((await all.textContent()).replace(/\s+/g, " ")),
+  /All together.*Every mate at once/.test((await all.textContent()).replace(/\s+/g, " ")),
   await all.textContent(),
 );
 await shot("list");
@@ -182,6 +182,15 @@ check(
   left,
 );
 await shot("left-out");
+// Folded, it still says what was left out.
+await page.locator(".asm-animate-all .asm-animate-fold").click();
+await page.waitForTimeout(200);
+check(
+  "folded, the left-out note still shows",
+  (await page.locator(".asm-animate-all .asm-animate-blocked").isVisible()) &&
+    !(await page.locator(".asm-animate-all-list").isVisible()),
+);
+await page.locator(".asm-animate-all .asm-animate-fold").click();
 await page.locator(".asm-animate-all .asm-animate-close").click();
 await op.apply({ op: "setSuppressed", id: holdB, suppressed: true });
 await page.waitForTimeout(800);

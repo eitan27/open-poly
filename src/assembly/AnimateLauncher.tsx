@@ -46,7 +46,17 @@ export function AnimateLauncher({
     };
     place();
     window.addEventListener("resize", place);
-    return () => window.removeEventListener("resize", place);
+    // The toolbar can change height with no window resize (it wraps when the
+    // side panel opens, or the toolbar style changes): watch it, and the view.
+    const ro = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(place);
+    const bar = document.querySelector(".model-toolbar-wrap");
+    const parent = ref.current?.offsetParent;
+    if (bar) ro?.observe(bar);
+    if (parent) ro?.observe(parent);
+    return () => {
+      window.removeEventListener("resize", place);
+      ro?.disconnect();
+    };
   }, [mates.length > 0]); // eslint-disable-line react-hooks/exhaustive-deps
   // The list closes on a click elsewhere or Escape.
   useEffect(() => {
@@ -103,7 +113,8 @@ export function AnimateLauncher({
               </span>
               <span className="asm-launcher-text">
                 <span className="asm-launcher-name">All together</span>
-                <span className="asm-launcher-between">{mates.length} mates at once</span>
+                {/* Not a count: some may be left out once they're tried together. */}
+                <span className="asm-launcher-between">Every mate at once</span>
               </span>
             </button>
           </li>

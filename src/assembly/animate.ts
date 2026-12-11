@@ -219,6 +219,21 @@ export function checkTogether(
   specs: readonly AnimateSpec[],
   scope?: Scope,
 ): TogetherCheck {
+  const steps = checkTogetherSteps(assembly, frameOf, specs, scope);
+  for (;;) {
+    const r = steps.next();
+    if (r.done) return r.value;
+  }
+}
+
+/** checkTogether a trial at a time: it yields after each mate is tried, so a
+ *  caller can let the page breathe between them, and returns the result. */
+export function* checkTogetherSteps(
+  assembly: AssemblyDoc,
+  frameOf: (c: MateConnector) => Mat4 | string,
+  specs: readonly AnimateSpec[],
+  scope?: Scope,
+): Generator<void, TogetherCheck, void> {
   const cache = new Map<string, Mat4 | string>();
   const cached = (c: MateConnector) => {
     const k = JSON.stringify(c);
@@ -248,6 +263,7 @@ export function checkTogether(
     }
     if (bad.length) dropped.push({ mateId: spec.mateId, with: bad.find((id) => id !== spec.mateId) });
     else kept.push(spec);
+    yield;
   }
   return { kept, dropped };
 }

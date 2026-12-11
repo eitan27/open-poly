@@ -439,8 +439,10 @@
   height: 22px;
   color: var(--text-5);
 }
-/* Folded: just the title and the buttons, so a phone sees the model. */
-.asm-animate.collapsed > :not(.asm-animate-head):not(.ed-actions) {
+/* Folded: just the title and the buttons, so a phone sees the model; but a
+   warning (why it can't play, where it stopped, what was left out) and an
+   export under way still show. */
+.asm-animate.collapsed > :not(.asm-animate-head):not(.ed-actions):not(.ed-warning):not(.asm-export-progress) {
   display: none;
 }
 .asm-animate .ed-actions button {

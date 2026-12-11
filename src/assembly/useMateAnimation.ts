@@ -15,7 +15,7 @@ import {
   animatableDofs,
   animator,
   checkSweep,
-  checkTogether,
+  checkTogetherSteps,
   defaultSpec,
   groupAnimator,
   valueAt,
@@ -105,12 +105,22 @@ export function useMateAnimation({
   // Whether parts are posed away from their meshes (playing, or a finished
   // "once" holding its last frame).
   const posed = useRef(false);
+  // The motion on screen, kept through a pause so Resume goes on from the
+  // frame it held: each frame is solved from the one before, and a fresh
+  // motion would solve the resumed frame from the rest pose, which can land a
+  // linkage on its other branch. `baked` is where the meshes were.
+  const held = useRef<{
+    single?: ReturnType<typeof animator>;
+    group?: ReturnType<typeof groupAnimator>;
+    baked: Solution["placements"];
+  } | null>(null);
 
   const release = () => {
     if (raf.current !== null) cancelAnimationFrame(raf.current);
     raf.current = null;
     if (posed.current) viewApi.current?.poseBodies(null);
     posed.current = false;
+    held.current = null;
     elapsed.current = 0;
     setPlaying(false);
     setPaused(false);
@@ -204,8 +214,10 @@ export function useMateAnimation({
   /** Play every sweep `together` kept, from `from` seconds in. */
   const runGroup = (from: number) => {
     if (!assembly || !solution || !together?.kept.length) return;
-    const baked = solution.placements;
-    const motion = groupAnimator(assembly, frameFor(assembly), together.kept);
+    const kept = held.current?.group ? held.current : null;
+    const baked = kept?.baked ?? solution.placements;
+    const motion = kept?.group ?? groupAnimator(assembly, frameFor(assembly), together.kept);
+    held.current = { group: motion, baked };
     const t0 = performance.now() - from * 1000;
     setError(null);
     setPlaying(true);
@@ -235,8 +247,10 @@ export function useMateAnimation({
     if (!assembly || !solution || !spec) return;
     // The viewport's meshes are baked where this solution put them; each frame
     // poses a part by its motion from there.
-    const baked = solution.placements;
-    const motion = animator(assembly, frameFor(assembly), spec);
+    const kept = held.current?.single ? held.current : null;
+    const baked = kept?.baked ?? solution.placements;
+    const motion = kept?.single ?? animator(assembly, frameFor(assembly), spec);
+    held.current = { single: motion, baked };
     const t0 = performance.now() - from * 1000;
     let shown = -Infinity;
     setError(null);
@@ -329,14 +343,26 @@ export function useMateAnimation({
   }, [assembly, solution, spec?.mateId, spec?.dof, spec?.from, spec?.to]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Which of the group can play together: worked out when it opens, and
-  // again if the assembly changes under it.
+  // again if the assembly changes under it (which also stops the playing).
+  // Not when only the solution is re-made with the same assembly (a part's
+  // mesh arriving, in a viewer): that would drop the list mid-play and leave
+  // Resume nothing to go on with. One trial a task, so a big assembly's check
+  // doesn't hold the page.
+  const hasSolution = solution !== null;
   useEffect(() => {
     setTogether(null);
     if (!assembly || !solution || !group) return;
     const specs = group.map((id) => specFor(id)).filter((s): s is AnimateSpec => s !== null);
-    const t = setTimeout(() => setTogether(checkTogether(assembly, frameFor(assembly), specs)), 0);
+    const steps = checkTogetherSteps(assembly, frameFor(assembly), specs);
+    let t: ReturnType<typeof setTimeout>;
+    const step = () => {
+      const r = steps.next();
+      if (r.done) setTogether(r.value);
+      else t = setTimeout(step, 0);
+    };
+    t = setTimeout(step, 0);
     return () => clearTimeout(t);
-  }, [assembly, solution, group]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [assembly, hasSolution, group]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     if (!together || !playOnCheck.current) return;
     playOnCheck.current = false;
