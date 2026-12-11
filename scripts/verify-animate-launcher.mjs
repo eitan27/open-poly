@@ -122,7 +122,7 @@ check(
   "All together: one dialog, both mates moving",
   (await page.locator(".asm-animate-all .ed-title").textContent()) === "Animate all together" &&
     moving.join() === "Spin A,Spin B" &&
-    /^2 mates moving/.test(await page.locator(".asm-animate-all .asm-animate-live").textContent()),
+    (await page.locator(".asm-animate-all .ed-hint").count()) === 0,
   moving.join(),
 );
 const f1 = await frameOfView();
@@ -131,6 +131,23 @@ const f2 = await frameOfView();
 check("…and the view is moving", f1 !== f2);
 check("…with the button out of the way", (await launcher.count()) === 0);
 await shot("all");
+// The fold toggle leaves just the title and the buttons, and is remembered.
+const fold = page.locator(".asm-animate-all .asm-animate-fold");
+const allBox = async () => (await page.locator(".asm-animate-all").boundingBox()).height;
+const tall = await allBox();
+await fold.click();
+await page.waitForTimeout(200);
+check(
+  "Fold: just the title and the buttons",
+  !(await page.locator(".asm-animate-all-list").isVisible()) &&
+    (await page.locator(".asm-animate-all .asm-animate-pause").isVisible()) &&
+    (await allBox()) < tall,
+  `${tall} → ${await allBox()}`,
+);
+await shot("folded");
+await fold.click();
+await page.waitForTimeout(200);
+check("…and unfolds", await page.locator(".asm-animate-all-list").isVisible());
 await page.locator(".asm-animate-all .asm-animate-pause").click();
 await page.waitForTimeout(200);
 const p1 = await frameOfView();
@@ -160,7 +177,7 @@ await page.locator(".asm-animate-all .asm-animate-pause").waitFor({ timeout: 100
 const left = await page.locator(".asm-animate-all .asm-animate-blocked").textContent();
 check(
   "held still: Spin A plays, Spin B is left out, naming Hold B",
-  /^Playing 1 of 2/.test(await page.locator(".asm-animate-all .asm-animate-live").textContent()) &&
+  (await page.locator(".asm-animate-all-list li").allTextContents()).map((t) => t.trim()).join() === "Spin A" &&
     /Spin B \(blocked by Hold B\)/.test(left),
   left,
 );

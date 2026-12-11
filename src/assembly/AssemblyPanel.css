@@ -420,6 +420,29 @@
 .feature-dialog.asm-animate {
   width: 230px;
 }
+/* Its title, the drag handle, with the fold toggle beside it. */
+.asm-animate-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.asm-animate-head .ed-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.asm-animate-head .asm-animate-fold {
+  flex: none;
+  width: 22px;
+  height: 22px;
+  color: var(--text-5);
+}
+/* Folded: just the title and the buttons, so a phone sees the model. */
+.asm-animate.collapsed > :not(.asm-animate-head):not(.ed-actions) {
+  display: none;
+}
 .asm-animate .ed-actions button {
   /* Sized by their labels, so the longest (▶ Resume) isn't squeezed. */
   flex: 1 1 auto;

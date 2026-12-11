@@ -18,8 +18,63 @@ const MODES: { mode: AnimateMode; label: string; title: string }[] = [
   { mode: "bounce", label: "Bounce", title: "From → to → from, again and again" },
 ];
 
+/** Whether the Animate dialogs are folded to their title and buttons, kept
+ *  across openings (on a phone the dialog otherwise covers much of the model). */
+const COLLAPSED_KEY = "openpoly.animateCollapsed";
+function useCollapsed(): [boolean, () => void] {
+  const [collapsed, set] = useState(() => {
+    try {
+      return localStorage.getItem(COLLAPSED_KEY) === "1";
+    } catch {
+      return false;
+    }
+  });
+  const toggle = () =>
+    set((c) => {
+      try {
+        localStorage.setItem(COLLAPSED_KEY, c ? "0" : "1");
+      } catch {
+        /* best-effort */
+      }
+      return !c;
+    });
+  return [collapsed, toggle];
+}
+
+/** The title (the drag handle) and, beside it, the fold toggle. */
+function AnimateHead({ title, collapsed, onToggle }: { title: string; collapsed: boolean; onToggle: () => void }) {
+  return (
+    <div className="asm-animate-head">
+      <div className="ed-title" data-drag-handle>
+        {title}
+      </div>
+      <button
+        type="button"
+        className="row-icon asm-animate-fold"
+        aria-expanded={!collapsed}
+        title={collapsed ? "Show the settings" : "Fold to just the buttons"}
+        onClick={onToggle}
+      >
+        {/* A chevron, not the side panel's ▶ caret: beside Play and Pause
+            that would read as one more play button. Up folds, down unfolds. */}
+        <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden>
+          <path
+            d={collapsed ? "M2.5 4.5 6 8l3.5-3.5" : "M2.5 7.5 6 4l3.5 3.5"}
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.6"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+        </svg>
+      </button>
+    </div>
+  );
+}
+
 export function AnimateDialog({ mate, anim, dofs }: { mate: Mate; anim: MateAnimation; dofs: Dof[] }) {
   const spec = anim.spec;
+  const [collapsed, toggle] = useCollapsed();
   if (!spec) return null;
   const rot = isRotation(spec.dof);
   const canVideo = videoMimeType() !== null;
@@ -27,10 +82,11 @@ export function AnimateDialog({ mate, anim, dofs }: { mate: Mate; anim: MateAnim
   // Export waits for the sweep to be checked, and needs it to run clean.
   const exportable = anim.check !== null && !anim.blocked;
   return (
-    <DraggableDialog className="feature-dialog asm-animate" style={{ left: 16, top: 72 }}>
-      <div className="ed-title" data-drag-handle>
-        Animate {mate.name}
-      </div>
+    <DraggableDialog
+      className={"feature-dialog asm-animate" + (collapsed ? " collapsed" : "")}
+      style={{ left: 16, top: 72 }}
+    >
+      <AnimateHead title={`Animate ${mate.name}`} collapsed={collapsed} onToggle={toggle} />
       {dofs.length > 1 && (
         <div className="ed-modes">
           {dofs.map((d) => (
@@ -144,23 +200,18 @@ export function AnimateAllDialog({ mates, anim }: { mates: Mate[]; anim: MateAni
   const t = anim.together;
   const name = (id?: string) => mates.find((m) => m.id === id)?.name ?? "a mate";
   const kept = t ? t.kept.map((s) => mates.find((m) => m.id === s.mateId)).filter((m): m is Mate => !!m) : [];
-  const asked = anim.group?.length ?? 0;
+  const [collapsed, toggle] = useCollapsed();
   return (
-    <DraggableDialog className="feature-dialog asm-animate asm-animate-all" style={{ left: 16, top: 72 }}>
-      <div className="ed-title" data-drag-handle>
-        Animate all together
-      </div>
+    <DraggableDialog
+      className={"feature-dialog asm-animate asm-animate-all" + (collapsed ? " collapsed" : "")}
+      style={{ left: 16, top: 72 }}
+    >
+      <AnimateHead title="Animate all together" collapsed={collapsed} onToggle={toggle} />
       {!t ? (
         <p className="ed-hint asm-animate-live">Checking which mates can move together…</p>
       ) : (
         <>
-          <p className="ed-hint asm-animate-live">
-            {!kept.length
-              ? "None of them can move from where they stand."
-              : kept.length === asked
-                ? `${kept.length} mates moving. Plays in the view only: nothing is saved.`
-                : `Playing ${kept.length} of ${asked} mates. Plays in the view only: nothing is saved.`}
-          </p>
+          {!kept.length && <p className="ed-hint">None of them can move from where they stand.</p>}
           <ul className="asm-animate-all-list">
             {kept.map((m) => (
               <li key={m.id}>
