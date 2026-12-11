@@ -4,6 +4,10 @@
 // frame: only the readout updates, a few times a second. Nothing is written to
 // the document; Stop, closing the dialog, or any edit to the assembly puts
 // every part back. Pause holds the frame on screen; Resume goes on from it.
+//
+// It also plays several mates at once (the view's ▶ Animate → All together):
+// each on its default sweep and its own clock, after checkTogether has left
+// out any that fight the rest.
 import { useEffect, useRef, useState } from "react";
 import { evaluateVariables } from "../document/document";
 import type { ViewportApi } from "../viewport/types";
@@ -11,10 +15,13 @@ import {
   animatableDofs,
   animator,
   checkSweep,
+  checkTogether,
   defaultSpec,
+  groupAnimator,
   valueAt,
   type AnimateSpec,
   type SweepCheck,
+  type TogetherCheck,
 } from "./animate";
 import { EXPORT_FPS, exportAnimation, exportFrameValues, extensionOf, type ExportFormat } from "./exportAnimation";
 import { saveBlob } from "../lib/download";
@@ -28,6 +35,10 @@ const READOUT_MS = 100;
 export interface MateAnimation {
   /** The mate the dialog is open on, or null. */
   mateId: string | null;
+  /** Playing several mates at once: the ones asked for, or null. */
+  group: string[] | null;
+  /** Which of `group` can play together, once worked out. */
+  together: TogetherCheck | null;
   spec: AnimateSpec | null;
   playing: boolean;
   /** Paused: the parts hold the frame it stopped on, ready to resume. */
@@ -40,7 +51,11 @@ export interface MateAnimation {
   check: SweepCheck | null;
   /** What the check found, in words, and what it rules out. */
   blocked: { text: string; play: boolean; exportable: boolean } | null;
-  open(mateId: string): void;
+  /** Open the dialog on a mate; `play` starts it as soon as its sweep is
+   *  checked (unless the check finds it locked). */
+  open(mateId: string, opts?: { play?: boolean }): void;
+  /** Play `mateIds` all at once, as soon as it's known which can. */
+  openAll(mateIds: string[]): void;
   close(): void;
   setSpec(patch: Partial<AnimateSpec>): void;
   /** Switch the DOF, starting it from its own default sweep. */
@@ -70,6 +85,8 @@ export function useMateAnimation({
   viewApi: { current: ViewportApi | null };
 }): MateAnimation {
   const [mateId, setMateId] = useState<string | null>(null);
+  const [group, setGroup] = useState<string[] | null>(null);
+  const [together, setTogether] = useState<TogetherCheck | null>(null);
   const [spec, setSpecState] = useState<AnimateSpec | null>(null);
   const [playing, setPlaying] = useState(false);
   const [paused, setPaused] = useState(false);
@@ -80,6 +97,9 @@ export function useMateAnimation({
   const [error, setError] = useState<string | null>(null);
   const [check, setCheck] = useState<SweepCheck | null>(null);
   const raf = useRef<number | null>(null);
+  // Opened to play straight away (the view's ▶ Animate): played once the
+  // sweep's check is in.
+  const playOnCheck = useRef(false);
   const [exporting, setExporting] = useState<MateAnimation["exporting"]>(null);
   const exportAbort = useRef<AbortController | null>(null);
   // Whether parts are posed away from their meshes (playing, or a finished
@@ -117,17 +137,29 @@ export function useMateAnimation({
     return defaultSpec(mate, d, current, evaluateVariables(assembly.variables).scope);
   };
 
-  const open = (id: string) => {
+  const open = (id: string, opts?: { play?: boolean }) => {
     release();
+    playOnCheck.current = !!opts?.play;
     setError(null);
+    setGroup(null);
     setMateId(id);
     setSpecState(specFor(id));
   };
+  const openAll = (ids: string[]) => {
+    release();
+    playOnCheck.current = true;
+    setError(null);
+    setMateId(null);
+    setSpecState(null);
+    setGroup(ids);
+  };
   const close = () => {
+    playOnCheck.current = false;
     exportAbort.current?.abort();
     release();
     setMateId(null);
     setSpecState(null);
+    setGroup(null);
     setError(null);
   };
   const setSpec = (patch: Partial<AnimateSpec>) => setSpecState((s) => (s ? { ...s, ...patch } : s));
@@ -139,7 +171,8 @@ export function useMateAnimation({
 
   const play = () => {
     release();
-    run(0);
+    if (group) runGroup(0);
+    else run(0);
   };
   const pause = () => {
     if (raf.current === null) return;
@@ -152,7 +185,49 @@ export function useMateAnimation({
   const resume = () => {
     if (!paused) return;
     setPaused(false);
-    run(elapsed.current);
+    if (group) runGroup(elapsed.current);
+    else run(elapsed.current);
+  };
+
+  /** The parts posed as `s` places them, each by its motion from where the
+   *  viewport's meshes were baked (`baked`). */
+  const pose = (s: Solution, baked: Solution["placements"]) => {
+    const poses = new Map<string, Mat4>();
+    for (const [id, p] of s.placements) {
+      const was = baked.get(id);
+      if (was) poses.set(id, multiply(p, invertRigid(was)));
+    }
+    viewApi.current?.poseBodies(poses);
+    posed.current = true;
+  };
+
+  /** Play every sweep `together` kept, from `from` seconds in. */
+  const runGroup = (from: number) => {
+    if (!assembly || !solution || !together?.kept.length) return;
+    const baked = solution.placements;
+    const motion = groupAnimator(assembly, frameFor(assembly), together.kept);
+    const t0 = performance.now() - from * 1000;
+    setError(null);
+    setPlaying(true);
+    const frame = (now: number) => {
+      elapsed.current = (now - t0) / 1000;
+      const { solution: s, done } = motion.at(elapsed.current);
+      const bad = [...s.problems.keys()].filter((id) => !solution.problems.has(id));
+      if (bad.length) {
+        setError(`Stopped: ${mateName(bad[0])} can't follow.`);
+        raf.current = null;
+        setPlaying(false);
+        return;
+      }
+      pose(s, baked);
+      if (done) {
+        raf.current = null;
+        setPlaying(false);
+        return;
+      }
+      raf.current = requestAnimationFrame(frame);
+    };
+    raf.current = requestAnimationFrame(frame);
   };
 
   /** Play from `from` seconds in, the parts posed frame by frame. */
@@ -181,13 +256,7 @@ export function useMateAnimation({
         setPlaying(false);
         return;
       }
-      const poses = new Map<string, Mat4>();
-      for (const [id, p] of s.placements) {
-        const was = baked.get(id);
-        if (was) poses.set(id, multiply(p, invertRigid(was)));
-      }
-      viewApi.current?.poseBodies(poses);
-      posed.current = true;
+      pose(s, baked);
       if (done || now - shown >= READOUT_MS) {
         shown = now;
         setLive(value);
@@ -259,6 +328,21 @@ export function useMateAnimation({
     return () => clearTimeout(t);
   }, [assembly, solution, spec?.mateId, spec?.dof, spec?.from, spec?.to]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // Which of the group can play together: worked out when it opens, and
+  // again if the assembly changes under it.
+  useEffect(() => {
+    setTogether(null);
+    if (!assembly || !solution || !group) return;
+    const specs = group.map((id) => specFor(id)).filter((s): s is AnimateSpec => s !== null);
+    const t = setTimeout(() => setTogether(checkTogether(assembly, frameFor(assembly), specs)), 0);
+    return () => clearTimeout(t);
+  }, [assembly, solution, group]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    if (!together || !playOnCheck.current) return;
+    playOnCheck.current = false;
+    if (together.kept.length) play();
+  }, [together]); // eslint-disable-line react-hooks/exhaustive-deps
+
   const mateName = (id: string) => assembly?.mates.find((m) => m.id === id)?.name ?? "a mate";
 
   const names = (ids: string[]) =>
@@ -282,6 +366,14 @@ export function useMateAnimation({
           }
         : null;
 
+  // Opened to play: once the check is in, play, unless it found the mate
+  // locked (the dialog then says why).
+  useEffect(() => {
+    if (!check || !playOnCheck.current) return;
+    playOnCheck.current = false;
+    if (check.kind !== "locked") play();
+  }, [check]); // eslint-disable-line react-hooks/exhaustive-deps
+
   // Editing the sweep while it plays restarts it with the new one; while it's
   // paused, the held frame was of the old one, so the parts go back.
   useEffect(() => {
@@ -291,6 +383,8 @@ export function useMateAnimation({
 
   return {
     mateId,
+    group,
+    together,
     spec,
     playing,
     paused,
@@ -299,6 +393,7 @@ export function useMateAnimation({
     check,
     blocked,
     open,
+    openAll,
     close,
     setSpec,
     setDof,

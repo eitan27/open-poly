@@ -316,7 +316,8 @@ import type { AssemblyDoc } from "./assembly/types";
 import { AssemblyPanel } from "./assembly/AssemblyPanel";
 import { InsertDialog } from "./assembly/InsertDialog";
 import { MoveDialog } from "./assembly/MoveDialog";
-import { AnimateDialog } from "./assembly/AnimateDialog";
+import { AnimateAllDialog, AnimateDialog } from "./assembly/AnimateDialog";
+import { AnimateLauncher } from "./assembly/AnimateLauncher";
 import { RelationDialog } from "./assembly/RelationDialog";
 import { ConfirmDialog } from "./ui/ConfirmDialog";
 import { DuplicateDialog } from "./assembly/DuplicateDialog";
@@ -2328,6 +2329,7 @@ export default function App() {
     asmVariablesOpen,
     animation: mateAnimation,
     openAnimation,
+    openAnimationAll,
     exportAssembly,
     duplicating,
     askDuplicate,
@@ -4494,7 +4496,7 @@ export default function App() {
     // with the dialog object.
     onCancel: () => {
       if (isAssembly) {
-        if (mateAnimation.mateId) mateAnimation.close();
+        if (mateAnimation.mateId || mateAnimation.group) mateAnimation.close();
         else if (mateRelations.dialog) mateRelations.close();
         else if (mates.sessionOpen) mates.close();
         else {
@@ -8835,6 +8837,38 @@ export default function App() {
                 apiRef={viewApiRef}
               />
               {isAssembly &&
+                assembly &&
+                mates.solution &&
+                // Its corner is the dialogs': it steps aside while one is open.
+                !mateAnimation.mateId &&
+                !mateAnimation.group &&
+                !asmMoveOpen &&
+                !mates.dialog &&
+                !mateRelations.dialog &&
+                !interference.dialog &&
+                !insertOpen &&
+                (() => {
+                  // The mates whose row has a ▶: free to move, not suppressed,
+                  // and holding as solved.
+                  const movable = assembly.mates.filter(
+                    (m) =>
+                      !m.suppressed && !mates.solution!.problems.has(m.id) && animatableDofs(assembly, m).length > 0,
+                  );
+                  const part = (id: string) => assembly.instances.find((i) => i.id === id)?.name ?? "?";
+                  return (
+                    <AnimateLauncher
+                      mates={movable.map((m) => ({
+                        id: m.id,
+                        name: m.name,
+                        type: m.type,
+                        between: `${part(m.a.instanceId)} ↔ ${part(m.b.instanceId)}`,
+                      }))}
+                      onPlay={(id) => openAnimation(id, { play: true })}
+                      onPlayAll={() => openAnimationAll(movable.map((m) => m.id))}
+                    />
+                  );
+                })()}
+              {isAssembly &&
                 (() => {
                   const m = mateAnimation.mateId
                     ? assembly?.mates.find((x) => x.id === mateAnimation.mateId)
@@ -8843,6 +8877,10 @@ export default function App() {
                   return m ? (
                     <ReadOnlyDialogsContext.Provider value={null}>
                       <AnimateDialog mate={m} anim={mateAnimation} dofs={animatableDofs(assembly!, m)} />
+                    </ReadOnlyDialogsContext.Provider>
+                  ) : mateAnimation.group && assembly ? (
+                    <ReadOnlyDialogsContext.Provider value={null}>
+                      <AnimateAllDialog mates={assembly.mates} anim={mateAnimation} />
                     </ReadOnlyDialogsContext.Provider>
                   ) : null;
                 })()}

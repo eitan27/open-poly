@@ -97,15 +97,25 @@ export function useAssemblyWorkspace({
   };
   // While the Animate dialog is open, the view is its: nothing is picked or
   // moved, so no frame is drawn over a part the gizmo is on.
-  const animating = animation.mateId !== null;
-  /** Open the Animate dialog on a mate, closing what would compete with it. */
-  const openAnimation = (mateId: string) => {
+  const animating = animation.mateId !== null || animation.group !== null;
+  /** Open the Animate dialog on a mate, closing what would compete with it;
+   *  `play` starts it straight away. */
+  const openAnimation = (mateId: string, opts?: { play?: boolean }) => {
     mates.close();
     relations.close();
     interference.close();
     setAsmSelected([]);
     setAsmFaces([]);
-    animation.open(mateId);
+    animation.open(mateId, opts);
+  };
+  /** Play several mates at once (▶ Animate → All together). */
+  const openAnimationAll = (mateIds: string[]) => {
+    mates.close();
+    relations.close();
+    interference.close();
+    setAsmSelected([]);
+    setAsmFaces([]);
+    animation.openAll(mateIds);
   };
   const [asmSelected, setAsmSelected] = useState<string[]>([]);
   const asmSelectedSet = useMemo(() => new Set(asmSelected), [asmSelected]);
@@ -479,6 +489,7 @@ export function useAssemblyWorkspace({
     duplicate,
     animation,
     openAnimation,
+    openAnimationAll,
     relations,
     openRelation,
     interference,

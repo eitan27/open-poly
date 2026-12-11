@@ -10,6 +10,7 @@ import { dofLabel } from "./mateTypes";
 import { formatValue, isRotation } from "./solve";
 import type { MateAnimation } from "./useMateAnimation";
 import type { Dof, Mate } from "./types";
+import { MateIcon } from "./MateIcon";
 
 const MODES: { mode: AnimateMode; label: string; title: string }[] = [
   { mode: "once", label: "Once", title: "From → to, then stop" },
@@ -125,6 +126,85 @@ export function AnimateDialog({ mate, anim, dofs }: { mate: Mate; anim: MateAnim
             disabled={!!anim.exporting || anim.blocked?.play === false}
             onClick={anim.play}
           >
+            ▶ Play
+          </button>
+        )}
+        <button className="asm-animate-close" onClick={anim.close}>
+          Close
+        </button>
+      </div>
+    </DraggableDialog>
+  );
+}
+
+/** Several mates playing at once (▶ Animate → All together): which ones,
+ *  any left out because they fight the rest, and Play/Pause/Stop. Each mate
+ *  runs its default sweep; to tune one, animate it on its own. */
+export function AnimateAllDialog({ mates, anim }: { mates: Mate[]; anim: MateAnimation }) {
+  const t = anim.together;
+  const name = (id?: string) => mates.find((m) => m.id === id)?.name ?? "a mate";
+  const kept = t ? t.kept.map((s) => mates.find((m) => m.id === s.mateId)).filter((m): m is Mate => !!m) : [];
+  const asked = anim.group?.length ?? 0;
+  return (
+    <DraggableDialog className="feature-dialog asm-animate asm-animate-all" style={{ left: 16, top: 72 }}>
+      <div className="ed-title" data-drag-handle>
+        Animate all together
+      </div>
+      {!t ? (
+        <p className="ed-hint asm-animate-live">Checking which mates can move together…</p>
+      ) : (
+        <>
+          <p className="ed-hint asm-animate-live">
+            {!kept.length
+              ? "None of them can move from where they stand."
+              : kept.length === asked
+                ? `${kept.length} mates moving. Plays in the view only: nothing is saved.`
+                : `Playing ${kept.length} of ${asked} mates. Plays in the view only: nothing is saved.`}
+          </p>
+          <ul className="asm-animate-all-list">
+            {kept.map((m) => (
+              <li key={m.id}>
+                <span className="asm-mate-icon">
+                  <MateIcon type={m.type} size={14} />
+                </span>
+                {m.name}
+              </li>
+            ))}
+          </ul>
+          {t.dropped.length > 0 && (
+            <p className="ed-warning asm-animate-blocked">
+              Left out:{" "}
+              {t.dropped
+                .map((d) =>
+                  d.with
+                    ? `${name(d.mateId)} (blocked by ${name(d.with)})`
+                    : `${name(d.mateId)} (can't move with the rest)`,
+                )
+                .join(", ")}
+              .
+            </p>
+          )}
+        </>
+      )}
+      {anim.error && <p className="ed-warning">{anim.error}</p>}
+      <div className="ed-actions">
+        {anim.playing || anim.paused ? (
+          <>
+            {anim.playing ? (
+              <button className="ed-primary asm-animate-pause" title="Hold it where it is" onClick={anim.pause}>
+                ❚❚ Pause
+              </button>
+            ) : (
+              <button className="ed-primary asm-animate-resume" title="Go on from here" onClick={anim.resume}>
+                ▶ Resume
+              </button>
+            )}
+            <button className="asm-animate-stop" title="Put every part back" onClick={anim.stop}>
+              ■ Stop
+            </button>
+          </>
+        ) : (
+          <button className="ed-primary asm-animate-play" disabled={!kept.length} onClick={anim.play}>
             ▶ Play
           </button>
         )}

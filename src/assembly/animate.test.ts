@@ -1,5 +1,15 @@
 import { describe, expect, it } from "vitest";
-import { animator, checkSweep, defaultSpec, phase, valueAt, type AnimateSpec } from "./animate";
+import {
+  animator,
+  checkSweep,
+  checkTogether,
+  cycleSeconds,
+  defaultSpec,
+  groupAnimator,
+  phase,
+  valueAt,
+  type AnimateSpec,
+} from "./animate";
 import { defaultX, frameMatrix } from "./frames";
 import { applyPoint, IDENTITY, type Vec3 } from "./placement";
 import { solve } from "./solve";
@@ -213,5 +223,86 @@ describe("checkSweep", () => {
       if (c.kind === "jams") expect(Math.abs(c.at)).toBeGreaterThan(0);
       if (c.kind === "jams") expect(Math.abs(c.at)).toBeLessThan(360);
     }
+  });
+});
+
+describe("animating mates together", () => {
+  const z: Vec3 = [0, 0, 1];
+  const spin = (mateId: string, seconds = 4): AnimateSpec => ({
+    mateId,
+    dof: "rz",
+    from: 0,
+    to: 360,
+    seconds,
+    mode: "loop",
+  });
+  // Two parts hinged to the ground, side by side: nothing ties them.
+  const twoHinges = (): AssemblyDoc => ({
+    instances: [inst("A", { grounded: true }), inst("B"), inst("C")],
+    mates: [
+      mate("r1", "revolute", conn("A", "O"), conn("B", "O"), { flip: true }),
+      mate("r2", "revolute", conn("A", "P"), conn("C", "P"), { flip: true }),
+    ],
+    variables: [],
+  });
+  const lookup = lookupIn({ O: frame([0, 0, 0], z), P: frame([50, 0, 0], z), Q: frame([10, 0, 0], z) });
+
+  it("knows how long a sweep takes to come back", () => {
+    expect(cycleSeconds({ seconds: 2, mode: "bounce" })).toBe(4);
+    expect(cycleSeconds({ seconds: 4, mode: "loop" })).toBe(4);
+  });
+
+  it("drives every mate at once, each on its own clock", () => {
+    const run = groupAnimator(twoHinges(), lookup, [spin("r1", 4), spin("r2", 2)]);
+    const { solution, done } = run.at(1);
+    expect(done).toBe(false);
+    expect(solution.problems.size).toBe(0);
+    expect(solution.values.get("r1")?.rz).toBeCloseTo(90);
+    expect(solution.values.get("r2")?.rz).toBeCloseTo(180);
+  });
+
+  it("keeps mates that don't fight", () => {
+    expect(checkTogether(twoHinges(), lookup, [spin("r1"), spin("r2")])).toEqual({
+      kept: [spin("r1"), spin("r2")],
+      dropped: [],
+    });
+  });
+
+  it("leaves out a mate held still, naming what holds it", () => {
+    const asm = twoHinges();
+    asm.mates.push(mate("f", "fastened", conn("A", "Q"), conn("C", "Q"), { flip: true }));
+    const got = checkTogether(asm, lookup, [spin("r1"), spin("r2")]);
+    expect(got.kept.map((s) => s.mateId)).toEqual(["r1"]);
+    expect(got.dropped).toEqual([{ mateId: "r2", with: "f" }]);
+  });
+
+  it("leaves out a second drive on one linkage: it can only follow the first", () => {
+    // A parallelogram four-bar: turning the crank turns the rocker with it, so
+    // the rocker can't also loop on a clock of its own.
+    const lookup4 = lookupIn({
+      O1: frame([0, 0, 0], z),
+      O2: frame([40, 0, 0], z),
+      B1: frame([0, 0, 0], z),
+      B2: frame([0, 30, 0], z),
+      C1: frame([0, 30, 0], z),
+      C2: frame([40, 30, 0], z),
+      D1: frame([40, 0, 0], z),
+      D2: frame([40, 30, 0], z),
+    });
+    const hinge = (id: string, a: MateConnector, b: MateConnector) => mate(id, "revolute", a, b, { flip: true });
+    const asm: AssemblyDoc = {
+      instances: [inst("A", { grounded: true }), inst("B"), inst("C"), inst("D")],
+      mates: [
+        hinge("r1", conn("A", "O1"), conn("B", "B1")),
+        hinge("r2", conn("B", "B2"), conn("C", "C1")),
+        hinge("r3", conn("C", "C2"), conn("D", "D2")),
+        hinge("r4", conn("A", "O2"), conn("D", "D1")),
+      ],
+      variables: [],
+    };
+    expect(solve(asm, lookup4).problems.size).toBe(0);
+    const got = checkTogether(asm, lookup4, [spin("r1", 4), spin("r4", 3)]);
+    expect(got.kept.map((s) => s.mateId)).toEqual(["r1"]);
+    expect(got.dropped.map((d) => d.mateId)).toEqual(["r4"]);
   });
 });

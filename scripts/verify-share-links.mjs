@@ -241,6 +241,35 @@ await waitIdle(owner.page);
 const inserted = await apply(owner.page, { op: "insertInstance", documentId: partId });
 check("an instance of the part is placed", inserted.ok, JSON.stringify(inserted));
 await owner.page.waitForTimeout(1200);
+// Two more, each turning on the first: mates the viewer's ▶ Animate can play.
+await apply(owner.page, { op: "insertInstance", documentId: partId, position: [0, 0, 40] });
+await apply(owner.page, { op: "insertInstance", documentId: partId, position: [0, 0, 80] });
+await owner.page.waitForTimeout(1200);
+{
+  const s = await owner.page.evaluate(() => window.__openpoly.read({ read: "sceneSummary" }));
+  // The part has two bodies, so each insert placed two: the same body twice.
+  const first = s.instances[0];
+  const [second, third] = s.instances.filter((i) => i.part === first.part && i.id !== first.id);
+  const faces = s.parts.find((p) => p.key === first.part).faces;
+  const top = faces.find((f) => /(\/top|\/\+z)$/.test(f));
+  const bottom = faces.find((f) => /(\/bottom|\/-z)$/.test(f));
+  await apply(owner.page, { op: "groundInstance", instanceId: first.id });
+  const spin = (name, on) =>
+    apply(owner.page, {
+      op: "addMate",
+      type: "revolute",
+      name,
+      a: { instanceId: first.id, face: top },
+      b: { instanceId: on.id, face: bottom },
+    });
+  const mated = [await spin("Spin", second), await spin("Spin 2", third)];
+  check(
+    "…and two more turning on it",
+    mated.every((m) => m.ok),
+    JSON.stringify(mated) + " " + JSON.stringify(faces),
+  );
+  await owner.page.waitForTimeout(1200);
+}
 const asmLink = await shareLink(owner.page);
 await owner.page.keyboard.press("Escape");
 
@@ -278,6 +307,35 @@ check(
     .evaluate((el) => el.classList.contains("dim")),
 );
 check("…without the hint", (await third.page.locator(".view-only-hint").count()) === 0);
+// ▶ Animate: at the view's top (no toolbar in a viewer); a click lists the
+// mates, and a second plays them all, or one.
+const launch = third.page.locator(".asm-launcher-btn");
+check("▶ Animate shows in the viewer", await launch.isVisible());
+{
+  const btn = await launch.boundingBox();
+  const view = await third.page.locator(".viewport").boundingBox();
+  check("…at the view's top left", btn.y - view.y <= 16 && btn.x - view.x <= 16, JSON.stringify([btn, view]));
+}
+await launch.click();
+await third.page.locator(".asm-launcher-all button").click();
+await third.page.locator(".asm-animate-all .asm-animate-pause").waitFor({ timeout: 10000 });
+check(
+  "…and two clicks play them all together",
+  (await third.page.locator(".asm-animate-all-list li").count()) === 2 &&
+    (await third.page.locator(".view-only-hint").count()) === 0,
+);
+await shot(third.page, "viewer-animating-all");
+await third.page.locator(".asm-animate-all .asm-animate-close").click();
+await launch.click();
+await third.page.locator(".asm-launcher-list li:not(.asm-launcher-all) button").first().click();
+await third.page.locator(".asm-animate-pause").waitFor({ timeout: 10000 });
+check(
+  "…or one of them",
+  (await third.page.locator(".asm-animate .ed-title").textContent()) === "Animate Spin" &&
+    (await third.page.locator(".view-only-hint").count()) === 0,
+);
+await shot(third.page, "viewer-animating");
+await third.page.locator(".asm-animate-close").click();
 // Selecting it opens the Move panel, titled by the instance; its Open part ↗
 // goes to the part, and back.
 const row = third.page.locator(".asm-row").first();
