@@ -103,6 +103,9 @@ export function useShortcutHandler(config: ShortcutHandlerConfig): void {
       }
       const tag = (e.target as HTMLElement | null)?.tagName;
       if (tag === "INPUT" || tag === "TEXTAREA") return;
+      // A centered modal (Documents, Settings, Report…) has the keyboard: the
+      // app's keys behind it stand down, wherever the focus is in it.
+      if (document.querySelector(".modal-overlay")) return;
 
       const id = matchShortcut(e, c.mode)?.id;
 

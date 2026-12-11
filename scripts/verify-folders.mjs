@@ -163,6 +163,38 @@ await page.locator(".docs-dialog h2").click();
 await page.keyboard.press("/");
 check("/ focuses the search box", await page.locator(".docs-search").evaluate((el) => el === document.activeElement));
 
+// 7b. Open… puts the cursor in search: typing goes there, not to the app's
+// keys (s = Sketch, e = Extrude), and with the focus elsewhere in the dialog
+// those keys still stand down.
+await page.keyboard.press("Escape");
+await page.waitForTimeout(200);
+await page.locator(".docs-btn").click();
+await page.keyboard.type("se");
+await page.waitForTimeout(300);
+check(
+  "Open… starts in the search box: typing searches",
+  (await page.locator(".docs-search").inputValue()) === "se" && (await page.locator(".feature-dialog").count()) === 0,
+  await page.locator(".docs-search").inputValue(),
+);
+await page.locator(".docs-search").fill("");
+await page.locator(".docs-dialog h2").click();
+await page.keyboard.press("e");
+await page.keyboard.press("s");
+await page.waitForTimeout(300);
+check(
+  "…and the app's shortcuts stay off behind it",
+  (await page.locator(".feature-dialog").count()) === 0 && (await page.locator(".sketch-toolbar").count()) === 0,
+);
+// The control: with the dialog closed, e opens Extrude.
+await page.keyboard.press("Escape");
+await page.waitForTimeout(200);
+await page.keyboard.press("e");
+await page.waitForTimeout(300);
+check("(control: without it, e opens Extrude)", (await page.locator(".feature-dialog").count()) === 1);
+await page.keyboard.press("Escape");
+await page.waitForTimeout(200);
+await openDialog();
+
 // 8. Delete V2, keeping its documents: Hinge moves up into Brackets.
 const delDialog = page.locator(".delete-dialog");
 await folderRow("V2").locator(".text-btn", { hasText: "Delete" }).click();

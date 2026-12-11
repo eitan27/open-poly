@@ -1048,6 +1048,9 @@ export function DocumentsDialog({
         </div>
         <input
           ref={searchRef}
+          // Open… is mostly for finding a document: typing goes straight in.
+          // (A phone keeps its keyboard down: see Modal's keepKeyboardDown.)
+          autoFocus
           className="docs-search"
           type="search"
           placeholder="Search all folders  ( / )"
