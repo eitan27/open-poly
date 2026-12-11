@@ -2201,6 +2201,12 @@ export default function App() {
   /** The Drive dialog was opened from the Documents list's Review link, so it
    *  offers the way back there. */
   const [driveFromDocs, setDriveFromDocs] = useState(false);
+  // However the dialog goes away (closed, Shared links, Drive switched off
+  // under it), the next one opened from elsewhere has no way back to offer.
+  const driveDialogShown = driveDialogOpen && !!drive.config?.enabled;
+  useEffect(() => {
+    if (!driveDialogShown) setDriveFromDocs(false);
+  }, [driveDialogShown]);
   const [shareDialogOpen, setShareDialogOpen] = useState(false);
   const [sharedLinksOpen, setSharedLinksOpen] = useState(false);
   // The account's share links (share/useShares.ts), while sharing is on and
@@ -2372,17 +2378,20 @@ export default function App() {
   });
   // An open assembly whose parts are still only in Drive (it came down before
   // they did, or they were taken off this device): bring them down and show
-  // them, rather than a list of missing parts. Asked once per document per
-  // assembly; a sync pass that changed documents re-reads the sources either way.
-  const askedSources = useRef(new Set<string>());
+  // them, rather than a list of missing parts. Checked once each time an
+  // assembly is opened, after a sync pass has said what Drive holds: a part
+  // taken off this device while the assembly is open stays off. The engine
+  // keeps asking for what didn't come down (offline, a name clash), and a
+  // sync pass that changed documents re-reads the sources.
+  const sourcesCheckedFor = useRef<string | null>(null);
   useEffect(() => {
-    if (!isAssembly || !asmSourcesSettled || !activeId || !drive.engine || !drive.snapshot) return;
+    if (activeId !== sourcesCheckedFor.current) sourcesCheckedFor.current = null;
+    if (!isAssembly || !asmSourcesSettled || !activeId || sourcesCheckedFor.current === activeId) return;
+    if (!drive.engine || !drive.snapshot?.lastSyncedAt) return;
+    sourcesCheckedFor.current = activeId;
     const inDrive = new Set(drive.snapshot.cloudOnly.flatMap((r) => (r.docId ? [r.docId] : [])));
-    const want = [...asmSources]
-      .filter(([id, s]) => s.status === "missing" && inDrive.has(id) && !askedSources.current.has(`${activeId}:${id}`))
-      .map(([id]) => id);
+    const want = [...asmSources].filter(([id, s]) => s.status === "missing" && inDrive.has(id)).map(([id]) => id);
     if (!want.length) return;
-    for (const id of want) askedSources.current.add(`${activeId}:${id}`);
     drive.engine
       .pullSources(want)
       .then(refreshSources)

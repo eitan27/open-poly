@@ -1013,6 +1013,40 @@ describe("assemblies", () => {
     });
   });
 
+  it("an edit made elsewhere doesn't undo a removal here; an instance it adds brings its part", async () => {
+    const a = device();
+    const b = device();
+    const twoSources = (): AssemblyDoc => ({
+      ...withInstances(1),
+      instances: [
+        ...withInstances(1).instances,
+        { id: "j", name: "Pin <1>", source: { docId: "p2", partId: "ext1" }, transform: IDENTITY },
+      ],
+    });
+    await on(a, async () => {
+      await putDoc(rec("p1", "Bracket"));
+      await putDoc(rec("p2", "Pin"));
+      await putDoc({ ...rec("asm", "Arm"), assembly: withInstances(1) });
+      await a.engine.sync();
+    });
+    await on(b, async () => {
+      await b.engine.sync();
+      await b.engine.download(b.engine.snapshot.cloudOnly.find((r) => r.name === "Arm")!.fileId);
+      await b.engine.removeFromDevice(["p1"]);
+    });
+    await on(a, async () => {
+      const r = (await loadDoc("asm"))!;
+      await putDoc({ ...r, assembly: twoSources(), updatedAt: tick() });
+      await a.engine.sync();
+    });
+    await on(b, async () => {
+      await b.engine.sync();
+      expect((await loadDoc("asm"))?.assembly).toEqual(twoSources());
+      expect(await loadDoc("p1")).toBeFalsy();
+      expect(await loadDoc("p2")).toBeTruthy();
+    });
+  });
+
   it("a part taken off this device comes back when its assembly asks for it", async () => {
     const a = device();
     const b = device();
