@@ -28,6 +28,10 @@ export interface MeshedFaces {
   vertices: FloatBuffer;
   triangles: IndexBuffer;
   normals?: FloatBuffer;
+  /** Meshed coarser than usual, for its size (a huge imported body, meshed
+   *  face by face): fine to look at, but an STL of it is made from the exact
+   *  shape instead. Absent on a normal body, whose mesh is what STL writes. */
+  coarse?: boolean;
   /** Maps ranges of the triangle buffer back to a topological face. `faceId` is
    *  the build-local pick id (OCCT hash); `name` is the persistent topological
    *  name (stable across rebuilds) used by feature references; `surface` is the
@@ -499,8 +503,15 @@ export interface Kernel {
     onStep?: (step: RegenStep) => void,
   ): Promise<RegenOutcome>;
   /** Replays the feature list and exports the result body with `bodyId`.
-   *  Geometry is authored in millimetres throughout, so STEP declares "mm". */
-  exportBody(features: ResolvedFeature[], bodyId: string, format: ExportFormat): Promise<Blob>;
+   *  Geometry is authored in millimetres throughout, so STEP declares "mm".
+   *  `onStep`, if given, fires as each timeline step starts (`build`), then
+   *  once as the file is written (`mesh`, index 0 of 1), for a progress card. */
+  exportBody(
+    features: ResolvedFeature[],
+    bodyId: string,
+    format: ExportFormat,
+    onStep?: (step: RegenStep) => void,
+  ): Promise<Blob>;
   /** For each frame (a set of placed pairs), what each pair shares. */
   interfere(docs: InterferenceDoc[], frames: InterferencePair[][], withMesh: boolean): Promise<InterferenceResult[][]>;
   dispose(): void;

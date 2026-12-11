@@ -5918,6 +5918,7 @@ function meshBody(
     // triangles and re-transfers to the main thread every regen, so the
     // ArrayBuffer copy (vs per-number structured clone) is a big win here.
     faces = meshFaceByFace(b.shape, referenceMeshOpts(b.shape), (done, total) => onMeshProgress?.(b.id, done, total));
+    faces.coarse = true;
     edges = { lines: [], edgeGroups: [] }; // edges omitted for a reference body
   } else {
     // Normal body: replicad's one-shot mesh (number[]); a big one is
@@ -7040,14 +7041,23 @@ function regenerate(
 // Export one result body: run the same fold, pick the body whose id matches,
 // and serialise it. (Exporting a single feature standalone would be wrong now —
 // extrude/add/remove only make sense within the running model.)
-function exportBody(features: ResolvedFeature[], bodyId: string, format: ExportFormat): Blob {
-  const { bodies, previews } = buildBodies(features);
+function exportBody(
+  features: ResolvedFeature[],
+  bodyId: string,
+  format: ExportFormat,
+  onStep?: (step: RegenStep) => void,
+): Blob {
+  const { bodies, previews } = buildBodies(features, undefined, undefined, onStep);
   try {
     const target = bodies.find((b) => b.id === bodyId);
     if (!target) throw new Error("export: body not found");
+    // Writing it: for STL this tessellates the body, which can take a while.
+    onStep?.({ phase: "mesh", index: 0, total: 1, featureId: bodyId });
     // STEP declares its unit explicitly; STL coordinates are already mm. STL
     // uses the viewport's tessellation quality (replicad's 1e-3 default makes
-    // far larger files than useful for curved shapes).
+    // far larger files than useful for curved shapes). The app only asks for
+    // an STL here when the body's view mesh is coarse (MeshedFaces.coarse);
+    // otherwise it writes the mesh it already has.
     return format === "step"
       ? exportSTEP([{ shape: target.shape, name: bodyId }], { unit: "mm" })
       : target.shape.blobSTL(MESH_OPTS);
@@ -7198,7 +7208,14 @@ ctx.onmessage = async (event: MessageEvent<KernelRequest>) => {
         break;
       }
       case "export":
-        res = { id: req.id, ok: true, op: "export", blob: exportBody(req.features, req.bodyId, req.format) };
+        res = {
+          id: req.id,
+          ok: true,
+          op: "export",
+          blob: exportBody(req.features, req.bodyId, req.format, (step) =>
+            ctx.postMessage({ id: req.id, ok: true, op: "regen-step", ...step }),
+          ),
+        };
         break;
       case "interfere":
         if (

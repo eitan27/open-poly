@@ -79,3 +79,15 @@ export function assemblyProgress(
     fraction: (ready + within) / total,
   };
 }
+
+/** A part's body being exported (Parts panel → STL / STEP): its model rebuilt
+ *  step by step, then the file written. */
+export function exportProgress(fileName: string, step: NamedStep | null): ProgressView {
+  const title = `Exporting ${fileName}`;
+  if (!step) return { title, detail: null, fraction: 0 };
+  if (step.phase === "build") {
+    const where = `Building step ${step.index + 1} of ${step.total}`;
+    return { title, detail: step.name ? `${where}: ${step.name}` : where, fraction: stepFraction(step) };
+  }
+  return { title, detail: "Writing the file", fraction: stepFraction(step) };
+}

@@ -226,9 +226,11 @@ import { versionDate } from "./share/update";
 import type { BuildCheck } from "./share/buildCheck";
 import { ShareDialog } from "./share/ShareDialog";
 import { BuildProgress } from "./ui/BuildProgress";
+import { toStl, weld } from "./assembly/exportAssembly";
 import {
   SHOW_BUILD_PROGRESS_FOR_OWN_DOCUMENTS,
   assemblyProgress,
+  exportProgress,
   partProgress,
   type NamedStep,
 } from "./ui/buildProgressModel";
@@ -7179,6 +7181,11 @@ export default function App() {
    *  renames the feature, which is what the timeline row shows too. */
   const handleSolidRename = (id: string, name: string) => setDoc(setPartAppearance(doc, id, { name }), `rename:${id}`);
 
+  // An export under way, for its progress card: the file and the step the
+  // worker is on. `job` tells one export from the next, so a finished one
+  // doesn't clear a later one's card.
+  const [exportJob, setExportJob] = useState<{ job: number; fileName: string; step: NamedStep | null } | null>(null);
+  const exportJobSeq = useRef(0);
   const exportSolid = (id: string, format: "step" | "stl") => {
     const kernel = kernelRef.current;
     // `id` is a result-body id (a rendered mesh). The worker replays the feature
@@ -7188,10 +7195,33 @@ export default function App() {
       return;
     }
     const name = partAppearance(doc, id, DEFAULT_SOLID_COLOR).name;
+    const fileName = `${safeFilename(name)}.${format}`;
+    // An STL is triangles, and the view already has this body's, meshed as an
+    // STL would be: write those, at once, as an assembly's export does. The
+    // worker only rebuilds the model for STEP (exact geometry, which it doesn't
+    // keep), a coarse view mesh (a huge import), or while a rebuild is under
+    // way and the mesh on screen may be out of date.
+    const shown = rawMeshes.find((m) => m.id === id);
+    if (format === "stl" && shown && !shown.mesh.faces.coarse && !busy) {
+      const bytes = toStl([weld(shown.mesh)], name);
+      downloadBlob(new Blob([bytes as Uint8Array<ArrayBuffer>], { type: "model/stl" }), fileName);
+      return;
+    }
+    const job = ++exportJobSeq.current;
+    // Step names from the document as it was when the export began.
+    const named = doc.features;
+    setExportJob({ job, fileName, step: null });
     kernel
-      .exportBody(resolved.features, id, format)
-      .then((blob) => downloadBlob(blob, `${safeFilename(name)}.${format}`))
-      .catch((err) => setFatal(String(err?.message ?? err)));
+      .exportBody(resolved.features, id, format, (step) =>
+        setExportJob((cur) =>
+          cur?.job === job
+            ? { ...cur, step: { ...step, name: named.find((f) => f.id === step.featureId)?.name } }
+            : cur,
+        ),
+      )
+      .then((blob) => downloadBlob(blob, fileName))
+      .catch((err) => setFatal(String(err?.message ?? err)))
+      .finally(() => setExportJob((cur) => (cur?.job === job ? null : cur)));
   };
 
   const handleExportStep = (id: string) => exportSolid(id, "step");
@@ -8754,7 +8784,15 @@ export default function App() {
               )}
             </aside>
             <main className="viewport" ref={viewportElRef}>
-              {buildProgressView && <BuildProgress key={activeId ?? ""} view={buildProgressView} />}
+              {exportJob ? (
+                <BuildProgress
+                  key={`export-${exportJob.job}`}
+                  view={exportProgress(exportJob.fileName, exportJob.step)}
+                  label="Export progress"
+                />
+              ) : (
+                buildProgressView && <BuildProgress key={activeId ?? ""} view={buildProgressView} />
+              )}
               <Viewport
                 // An assembly's instances are whole-body picks: the selection is
                 // shown as the whole-body highlight, and the gizmo moves the one

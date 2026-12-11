@@ -23,7 +23,12 @@ type Pending =
       onMeshProgress?: (featureId: string, done: number, total: number) => void;
       onStep?: (step: RegenStep) => void;
     }
-  | { op: "export"; resolve: (value: Blob) => void; reject: (reason: Error) => void }
+  | {
+      op: "export";
+      resolve: (value: Blob) => void;
+      reject: (reason: Error) => void;
+      onStep?: (step: RegenStep) => void;
+    }
   | { op: "interfere"; resolve: (value: InterferenceResult[][]) => void; reject: (reason: Error) => void };
 
 export class KernelClient implements Kernel {
@@ -46,7 +51,7 @@ export class KernelClient implements Kernel {
         return;
       }
       if (res.ok && res.op === "regen-step") {
-        if (p.op === "regenerate")
+        if (p.op === "regenerate" || p.op === "export")
           p.onStep?.({ phase: res.phase, index: res.index, total: res.total, featureId: res.featureId });
         return;
       }
@@ -91,11 +96,16 @@ export class KernelClient implements Kernel {
     });
   }
 
-  exportBody(features: ResolvedFeature[], bodyId: string, format: ExportFormat): Promise<Blob> {
+  exportBody(
+    features: ResolvedFeature[],
+    bodyId: string,
+    format: ExportFormat,
+    onStep?: (step: RegenStep) => void,
+  ): Promise<Blob> {
     const id = this.nextId++;
     const req: KernelRequest = { id, op: "export", features, bodyId, format };
     return new Promise<Blob>((resolve, reject) => {
-      this.pending.set(id, { op: "export", resolve, reject });
+      this.pending.set(id, { op: "export", resolve, reject, onStep });
       this.worker.postMessage(req);
     });
   }

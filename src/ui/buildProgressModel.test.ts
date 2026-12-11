@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { assemblyProgress, partProgress, stepFraction } from "./buildProgressModel";
+import { assemblyProgress, exportProgress, partProgress, stepFraction } from "./buildProgressModel";
 
 describe("build progress", () => {
   it("names the timeline step a part is building", () => {
@@ -25,6 +25,15 @@ describe("build progress", () => {
     ];
     for (let i = 1; i < steps.length; i++) expect(steps[i]).toBeGreaterThanOrEqual(steps[i - 1]);
     expect(steps.at(-1)).toBeLessThanOrEqual(1);
+  });
+
+  it("an export names the file, then each step, then the writing", () => {
+    expect(exportProgress("Plate.stl", null)).toEqual({ title: "Exporting Plate.stl", detail: null, fraction: 0 });
+    const b = exportProgress("Plate.stl", { phase: "build", index: 1, total: 4, featureId: "f", name: "Extrude 1" });
+    expect(b).toMatchObject({ title: "Exporting Plate.stl", detail: "Building step 2 of 4: Extrude 1" });
+    expect(b.fraction).toBeCloseTo(0.8 * (1 / 4));
+    const w = exportProgress("Plate.stl", { phase: "mesh", index: 0, total: 1, featureId: "b" });
+    expect(w).toMatchObject({ detail: "Writing the file", fraction: 0.8 });
   });
 
   it("has a title before the first step arrives", () => {

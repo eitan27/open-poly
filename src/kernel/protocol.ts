@@ -27,6 +27,7 @@ export type KernelResponse =
   // UI can show "processing N/M faces". `featureId` is the body being meshed.
   | { id: number; ok: true; op: "mesh-progress"; featureId: string; done: number; total: number }
   // Each timeline step as it starts, then each body as it's meshed (RegenStep).
+  // An export sends them too: its steps, then one `mesh` step as it writes.
   | ({ id: number; ok: true; op: "regen-step" } & RegenStep)
   | { id: number; ok: true; op: "export"; blob: Blob }
   | { id: number; ok: true; op: "interfere"; results: InterferenceResult[][] }

@@ -1,12 +1,13 @@
 // The build progress card: centred over the 3D view while a document's model is
-// first built, saying what's being built and how far along (buildProgressModel.ts).
+// first built, or a part is exported, saying what's being built and how far
+// along (buildProgressModel.ts).
 // It waits BUILD_PROGRESS_DELAY_MS before appearing, so a quick build shows
 // nothing, and never takes clicks: the view under it stays usable.
 import { useEffect, useState } from "react";
 import { BUILD_PROGRESS_DELAY_MS, type ProgressView } from "./buildProgressModel";
 import "./BuildProgress.css";
 
-export function BuildProgress({ view }: { view: ProgressView }) {
+export function BuildProgress({ view, label = "Build progress" }: { view: ProgressView; label?: string }) {
   const [shown, setShown] = useState(false);
   useEffect(() => {
     const t = setTimeout(() => setShown(true), BUILD_PROGRESS_DELAY_MS);
@@ -27,7 +28,7 @@ export function BuildProgress({ view }: { view: ProgressView }) {
         aria-valuemin={0}
         aria-valuemax={100}
         aria-valuenow={percent}
-        aria-label="Build progress"
+        aria-label={label}
       >
         <div className="build-progress-fill" style={{ width: `${percent}%` }} />
       </div>
