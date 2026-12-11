@@ -437,8 +437,7 @@ export class SyncEngine {
       }
       // Wanted with nowhere to get it from: already here, or not in Drive.
       const inDrive = new Set(cloudOnly.flatMap((r) => (r.docId ? [r.docId] : [])));
-      for (const id of [...this.wantedSources])
-        if (metaIds.has(id) || !inDrive.has(id)) this.wantedSources.delete(id);
+      for (const id of [...this.wantedSources]) if (metaIds.has(id) || !inDrive.has(id)) this.wantedSources.delete(id);
       if (!byDoc.size) break;
       for (const [docId, r] of byDoc) {
         const id = await this.downloadOne(r.fileId);
