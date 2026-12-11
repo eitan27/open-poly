@@ -993,6 +993,81 @@ describe("assemblies", () => {
     });
   });
 
+  it("opening one from Drive brings down the part documents it uses", async () => {
+    const a = device();
+    const b = device();
+    await on(a, async () => {
+      await putDoc(rec("p1", "Bracket", withVar("10")));
+      await putDoc(rec("other", "Unrelated"));
+      await putDoc({ ...rec("asm", "Arm"), assembly: withInstances(2) });
+      await a.engine.sync();
+    });
+    await on(b, async () => {
+      await b.engine.sync();
+      const asm = b.engine.snapshot.cloudOnly.find((r) => r.name === "Arm")!;
+      await b.engine.download(asm.fileId);
+      expect((await loadDoc("p1"))?.doc).toEqual(withVar("10"));
+      expect(b.engine.snapshot.docStates.p1).toBe("synced");
+      // Only what the assembly uses: the rest stays in Drive.
+      expect(b.engine.snapshot.cloudOnly.map((r) => r.name)).toEqual(["Unrelated"]);
+    });
+  });
+
+  it("an edit made elsewhere doesn't undo a removal here; an instance it adds brings its part", async () => {
+    const a = device();
+    const b = device();
+    const twoSources = (): AssemblyDoc => ({
+      ...withInstances(1),
+      instances: [
+        ...withInstances(1).instances,
+        { id: "j", name: "Pin <1>", source: { docId: "p2", partId: "ext1" }, transform: IDENTITY },
+      ],
+    });
+    await on(a, async () => {
+      await putDoc(rec("p1", "Bracket"));
+      await putDoc(rec("p2", "Pin"));
+      await putDoc({ ...rec("asm", "Arm"), assembly: withInstances(1) });
+      await a.engine.sync();
+    });
+    await on(b, async () => {
+      await b.engine.sync();
+      await b.engine.download(b.engine.snapshot.cloudOnly.find((r) => r.name === "Arm")!.fileId);
+      await b.engine.removeFromDevice(["p1"]);
+    });
+    await on(a, async () => {
+      const r = (await loadDoc("asm"))!;
+      await putDoc({ ...r, assembly: twoSources(), updatedAt: tick() });
+      await a.engine.sync();
+    });
+    await on(b, async () => {
+      await b.engine.sync();
+      expect((await loadDoc("asm"))?.assembly).toEqual(twoSources());
+      expect(await loadDoc("p1")).toBeFalsy();
+      expect(await loadDoc("p2")).toBeTruthy();
+    });
+  });
+
+  it("a part taken off this device comes back when its assembly asks for it", async () => {
+    const a = device();
+    const b = device();
+    await on(a, async () => {
+      await putDoc(rec("p1", "Bracket"));
+      await putDoc({ ...rec("asm", "Arm"), assembly: withInstances(1) });
+      await a.engine.sync();
+    });
+    await on(b, async () => {
+      await b.engine.sync();
+      await b.engine.download(b.engine.snapshot.cloudOnly.find((r) => r.name === "Arm")!.fileId);
+      await b.engine.removeFromDevice(["p1"]);
+      await b.engine.sync();
+      // A pass alone doesn't undo the removal…
+      expect(await loadDoc("p1")).toBeFalsy();
+      // …opening the assembly does.
+      await b.engine.pullSources(["p1"]);
+      expect(await loadDoc("p1")).toBeTruthy();
+    });
+  });
+
   it("an untouched new assembly stays on this device; a placed part makes it upload", async () => {
     const a = device();
     await on(a, async () => {

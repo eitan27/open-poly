@@ -2198,6 +2198,15 @@ export default function App() {
     deleteDocument,
   });
   const [driveDialogOpen, setDriveDialogOpen] = useState(false);
+  /** The Drive dialog was opened from the Documents list's Review link, so it
+   *  offers the way back there. */
+  const [driveFromDocs, setDriveFromDocs] = useState(false);
+  // However the dialog goes away (closed, Shared links, Drive switched off
+  // under it), the next one opened from elsewhere has no way back to offer.
+  const driveDialogShown = driveDialogOpen && !!drive.config?.enabled;
+  useEffect(() => {
+    if (!driveDialogShown) setDriveFromDocs(false);
+  }, [driveDialogShown]);
   const [shareDialogOpen, setShareDialogOpen] = useState(false);
   const [sharedLinksOpen, setSharedLinksOpen] = useState(false);
   // The account's share links (share/useShares.ts), while sharing is on and
@@ -2367,6 +2376,31 @@ export default function App() {
     viewApi: viewApiRef,
     kernel: kernelRef,
   });
+  // An open assembly whose parts are still only in Drive (it came down before
+  // they did, or they were taken off this device): bring them down and show
+  // them, rather than a list of missing parts. Checked once each time an
+  // assembly is opened, after a sync pass has said what Drive holds: a part
+  // taken off this device while the assembly is open stays off. The engine
+  // keeps asking for what didn't come down (offline, a name clash), and a
+  // sync pass that changed documents re-reads the sources.
+  const sourcesCheckedFor = useRef<string | null>(null);
+  useEffect(() => {
+    if (activeId !== sourcesCheckedFor.current) sourcesCheckedFor.current = null;
+    if (!isAssembly || !asmSourcesSettled || !activeId || sourcesCheckedFor.current === activeId) return;
+    if (!drive.engine || !drive.snapshot?.lastSyncedAt) return;
+    sourcesCheckedFor.current = activeId;
+    const inDrive = new Set(drive.snapshot.cloudOnly.flatMap((r) => (r.docId ? [r.docId] : [])));
+    const want = [...asmSources].filter(([id, s]) => s.status === "missing" && inDrive.has(id)).map(([id]) => id);
+    if (!want.length) return;
+    drive.engine
+      .pullSources(want)
+      .then(refreshSources)
+      .catch(() => {});
+  }, [isAssembly, asmSourcesSettled, asmSources, activeId, drive.engine, drive.snapshot, refreshSources]);
+  useEffect(() => {
+    if (isAssembly) refreshSources();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [syncRevision]);
   // Opened a part from an assembly's instance row: a "Back to <assembly>" chip in
   // the top bar takes you straight back, with that instance selected again. It
   // lasts while you're in that part — editing it is the point — and goes the
@@ -8400,6 +8434,7 @@ export default function App() {
                       onUpload: (id) => drive.engine!.upload(id),
                       onReview: () => {
                         setDocsDialogOpen(false);
+                        setDriveFromDocs(true);
                         setDriveDialogOpen(true);
                       },
                     }
@@ -8465,11 +8500,24 @@ export default function App() {
           {driveDialogOpen && drive.config?.enabled && (
             <DriveDialog
               sync={drive}
-              onClose={() => setDriveDialogOpen(false)}
+              onClose={() => {
+                setDriveDialogOpen(false);
+                setDriveFromDocs(false);
+              }}
               onShowDocuments={() => {
                 setDriveDialogOpen(false);
+                setDriveFromDocs(false);
                 setDocsDialogOpen(true);
               }}
+              onBack={
+                driveFromDocs
+                  ? () => {
+                      setDriveDialogOpen(false);
+                      setDriveFromDocs(false);
+                      setDocsDialogOpen(true);
+                    }
+                  : undefined
+              }
               onShowSharedLinks={
                 drive.config?.sharing
                   ? () => {

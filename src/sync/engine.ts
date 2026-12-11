@@ -256,6 +256,18 @@ export class SyncEngine {
     for (const fn of this.listeners) fn(this.snap);
   }
 
+  /** Doc ids of the sources of assemblies pulled from Drive since the last
+   *  pass: the pass brings down those that are only in Drive. */
+  private wantedSources = new Set<string>();
+
+  /** `before` = the assembly this pull replaced: only sources it lacked are
+   *  wanted, so an edit made elsewhere can't undo a removal made here. */
+  private noteSources(pulled: Pulled, before?: AssemblyDoc) {
+    const had = new Set((before?.instances ?? []).map((i) => i.source.docId));
+    for (const inst of pulled.assembly?.instances ?? [])
+      if (!had.has(inst.source.docId)) this.wantedSources.add(inst.source.docId);
+  }
+
   private touchedLocal() {
     this.set({ localRevision: this.snap.localRevision + 1 });
   }
@@ -397,12 +409,46 @@ export class SyncEngine {
     }
 
     // Drive-only documents, each with the folder it's in here (for the list).
-    const cloudOnly = remotes
+    let cloudOnly = remotes
       .filter((r) => !claimed.has(r.fileId))
       .map((r) => {
         const folder = fs.toLocal(r.parentId);
         return folder && folder !== "unknown" ? { ...r, folderId: folder } : r;
       });
+
+    // An assembly that came down from Drive brings the documents its
+    // instances come from, so it opens whole rather than as a list of missing
+    // parts. Only for an assembly just downloaded, instances an update added,
+    // and an open assembly's ask: a part the user took off this device on
+    // purpose isn't pulled back by an assembly that merely sits here.
+    // Pulled assemblies add their own sources, so nested ones come down too.
+    // One that would sit beside a same-named document here (same folder)
+    // waits for that clash's choice, and stays wanted until it is made. An id
+    // stays wanted until it comes down, so the next pass retries a failure.
+    const clashesHere = (r: RemoteDoc) =>
+      unlinked.some((m) => m.name === r.name && fs.localFolderOf(m.folderId) === (r.folderId ?? null));
+    for (;;) {
+      // One file per document: a copy made in Drive keeps the doc id.
+      const byDoc = new Map<string, RemoteDoc>();
+      for (const r of cloudOnly) {
+        if (!r.docId || !this.wantedSources.has(r.docId) || metaIds.has(r.docId) || clashesHere(r)) continue;
+        const seen = byDoc.get(r.docId);
+        if (!seen || Date.parse(r.modifiedTime) > Date.parse(seen.modifiedTime)) byDoc.set(r.docId, r);
+      }
+      // Wanted with nowhere to get it from: already here, or not in Drive.
+      const inDrive = new Set(cloudOnly.flatMap((r) => (r.docId ? [r.docId] : [])));
+      for (const id of [...this.wantedSources]) if (metaIds.has(id) || !inDrive.has(id)) this.wantedSources.delete(id);
+      if (!byDoc.size) break;
+      for (const [docId, r] of byDoc) {
+        const id = await this.downloadOne(r.fileId);
+        this.wantedSources.delete(docId);
+        claimed.add(r.fileId);
+        metaIds.add(id);
+        metaIds.add(docId);
+        docStates[id] = "synced";
+        cloudOnly = cloudOnly.filter((x) => x.fileId !== r.fileId);
+      }
+    }
     // Two documents clash only if they'd sit side by side: same name, same
     // folder (a Drive parent we can't place counts as the top level).
     const collisionFor = (name: string, folderId?: string) => {
@@ -796,6 +842,7 @@ export class SyncEngine {
     };
     await putDoc(record);
     await keepOrigin(docId, pulled);
+    this.noteSources(pulled, existing?.assembly);
     await this.linkTo(docId, remote, pulled.hash, record);
     if (active) this.host.activeReplaced(record);
     this.touchedLocal();
@@ -892,6 +939,7 @@ export class SyncEngine {
     };
     await putDoc(record);
     await keepOrigin(docId, pulled);
+    this.noteSources(pulled, existing?.assembly);
     await this.linkTo(docId, remote, pulled.hash, record);
     if (this.host.getActiveId() === docId) this.host.activeReplaced(record);
     this.touchedLocal();
@@ -955,6 +1003,15 @@ export class SyncEngine {
     });
   }
 
+  /** Bring down the Drive-only documents among `docIds` (an open assembly's
+   *  missing sources), with the same name-clash rule as a pulled assembly's. */
+  pullSources(docIds: string[]): Promise<void> {
+    return this.run(async () => {
+      for (const id of docIds) this.wantedSources.add(id);
+      await this.pass();
+    });
+  }
+
   /** Right after connecting: bring down the `limit` Drive documents edited
    *  most recently that aren't on this device yet (the rest stay listed, and
    *  sync when opened). Resolves what came down, newest first, plus what the
@@ -1003,6 +1060,7 @@ export class SyncEngine {
     const folderId = placed === "unknown" ? null : placed;
     await putDoc(record, { folderId });
     await keepOrigin(id, pulled);
+    this.noteSources(pulled);
     await this.linkTo(id, remote, pulled.hash, record, undefined, {
       syncedFolderId: folderId,
       // Outside a pass, a Drive folder another device made since the last one
