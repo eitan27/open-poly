@@ -159,3 +159,111 @@ export function checkSweep(
   }
   return { kind: "ok" };
 }
+
+/** How long `spec` takes to come back to where it started: one sweep for a
+ *  loop, there and back for a bounce, one sweep for once. */
+export const cycleSeconds = (spec: Pick<AnimateSpec, "seconds" | "mode">) =>
+  spec.mode === "bounce" ? 2 * spec.seconds : spec.seconds;
+
+/** Several mates animated together, each on its own sweep and clock: each
+ *  `at(t)`, `t` seconds in, solves the assembly with every DOF driven at once,
+ *  seeded from the frame before. Done once every sweep is ("once" sweeps). */
+export function groupAnimator(
+  assembly: AssemblyDoc,
+  frameOf: (c: MateConnector) => Mat4 | string,
+  specs: readonly AnimateSpec[],
+  scope?: Scope,
+): { at(t: number): { solution: Solution; done: boolean } } {
+  const frames = new Map<string, Mat4 | string>();
+  const cached = (c: MateConnector) => {
+    const k = JSON.stringify(c);
+    let f = frames.get(k);
+    if (f === undefined) frames.set(k, (f = frameOf(c)));
+    return f;
+  };
+  let seed = assembly;
+  return {
+    at(t) {
+      let done = true;
+      const drive = specs.map((spec) => {
+        const v = valueAt(spec, t);
+        done &&= v.done;
+        return { mateId: spec.mateId, dof: spec.dof, value: v.value };
+      });
+      const solution = solve(seed, cached, scope, { drive });
+      seed = keepPlacements(seed, solution.placements);
+      return { solution, done };
+    },
+  };
+}
+
+/** What `checkTogether` found: the sweeps that can play at once, and the
+ *  ones left out. `with` is a mate that couldn't hold when it joined, when
+ *  that isn't the one left out. */
+export interface TogetherCheck {
+  kept: AnimateSpec[];
+  dropped: { mateId: string; with?: string }[];
+}
+
+/** How many evenly spaced instants `checkTogether` tries, over the longest
+ *  cycle among the sweeps. */
+const TOGETHER_SAMPLES = 48;
+
+/** Which of `specs` can play at the same time. Taken in order, each joins the
+ *  ones kept so far if the lot still run clean (no mate failing that doesn't
+ *  fail at rest) at every sampled instant; otherwise it's left out. A mate
+ *  that can't move at all is left out as well. */
+export function checkTogether(
+  assembly: AssemblyDoc,
+  frameOf: (c: MateConnector) => Mat4 | string,
+  specs: readonly AnimateSpec[],
+  scope?: Scope,
+): TogetherCheck {
+  const steps = checkTogetherSteps(assembly, frameOf, specs, scope);
+  for (;;) {
+    const r = steps.next();
+    if (r.done) return r.value;
+  }
+}
+
+/** checkTogether a trial at a time: it yields after each mate is tried, so a
+ *  caller can let the page breathe between them, and returns the result. */
+export function* checkTogetherSteps(
+  assembly: AssemblyDoc,
+  frameOf: (c: MateConnector) => Mat4 | string,
+  specs: readonly AnimateSpec[],
+  scope?: Scope,
+): Generator<void, TogetherCheck, void> {
+  const cache = new Map<string, Mat4 | string>();
+  const cached = (c: MateConnector) => {
+    const k = JSON.stringify(c);
+    let f = cache.get(k);
+    if (f === undefined) cache.set(k, (f = frameOf(c)));
+    return f;
+  };
+  const atRest = new Set(solve(assembly, cached, scope).problems.keys());
+  const kept: AnimateSpec[] = [];
+  const dropped: TogetherCheck["dropped"] = [];
+  for (const spec of specs) {
+    const trial = [...kept, spec];
+    const span = Math.max(...trial.map(cycleSeconds));
+    const run = groupAnimator(assembly, cached, trial, scope);
+    let bad: string[] = [];
+    for (let i = 0; i <= TOGETHER_SAMPLES && !bad.length; i++) {
+      bad = [...run.at((span * i) / TOGETHER_SAMPLES).solution.problems.keys()].filter((id) => !atRest.has(id));
+    }
+    // Driven to where it is now, a mate that can't move still holds: try it
+    // a nudge away too, so one held still is found even if its sweep starts
+    // where it stands and the samples miss the step off it.
+    if (!bad.length) {
+      const nudged = trial.map((s) => (s === spec ? { ...s, from: s.from + (isRotation(s.dof) ? 1 : 0.2) } : s));
+      bad = [...groupAnimator(assembly, cached, nudged, scope).at(0).solution.problems.keys()].filter(
+        (id) => !atRest.has(id),
+      );
+    }
+    if (bad.length) dropped.push({ mateId: spec.mateId, with: bad.find((id) => id !== spec.mateId) });
+    else kept.push(spec);
+    yield;
+  }
+  return { kept, dropped };
+}

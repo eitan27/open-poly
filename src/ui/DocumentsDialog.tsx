@@ -38,6 +38,7 @@ import { uploadsFromDrop, uploadsFromFiles } from "./collectUploads";
 import { bundleFilename, type UploadFile } from "../storage/bundle";
 import type { ImportResult } from "../hooks/usePersistedDocuments";
 import { DeleteDialog } from "./DeleteDialog";
+import { coarsePointer } from "./phone";
 import { cloudDeleteCopy, docDeleteCopy, folderDeleteCopy } from "./deleteCopy";
 
 /** Google Drive's view of the list, present only while Drive is connected. */
@@ -1048,6 +1049,10 @@ export function DocumentsDialog({
         </div>
         <input
           ref={searchRef}
+          // Open… is mostly for finding a document: typing goes straight in.
+          // Not on a touch screen, a tablet included (keepKeyboardDown covers
+          // only phones): there it would bring up the on-screen keyboard.
+          autoFocus={!coarsePointer()}
           className="docs-search"
           type="search"
           placeholder="Search all folders  ( / )"

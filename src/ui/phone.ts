@@ -12,6 +12,16 @@ export function isPhone(): boolean {
   }
 }
 
+/** Whether the main pointer is a finger (a phone or a tablet): there focusing
+ *  a field brings up an on-screen keyboard. False where matchMedia is missing. */
+export function coarsePointer(): boolean {
+  try {
+    return window.matchMedia?.("(pointer: coarse)").matches ?? false;
+  } catch {
+    return false;
+  }
+}
+
 /** Whether focusing `el` brings up a phone's on-screen keyboard: a text-like
  *  field, a textarea, or editable content. (A select opens its picker only when
  *  tapped, a checkbox never — those can keep focus.) */

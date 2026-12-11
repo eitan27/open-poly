@@ -96,6 +96,11 @@ export function useShortcutHandler(config: ShortcutHandlerConfig): void {
     const onKey = (e: KeyboardEvent) => {
       const c = ref.current;
 
+      // A centered modal (Documents, Settings, Report…) has the keyboard: the
+      // app's keys behind it stand down, wherever the focus is in it. Escape
+      // too: the modal closes itself, and nothing behind it should go with it.
+      if (document.querySelector(".modal-overlay")) return;
+
       // 1. Escape, before the typing guard.
       if (isShortcut(e, "app.cancel")) {
         c.onCancel();

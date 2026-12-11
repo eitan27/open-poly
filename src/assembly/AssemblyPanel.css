@@ -420,9 +420,163 @@
 .feature-dialog.asm-animate {
   width: 230px;
 }
+/* Its title, the drag handle, with the fold toggle beside it. */
+.asm-animate-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.asm-animate-head .ed-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.asm-animate-head .asm-animate-fold {
+  flex: none;
+  width: 22px;
+  height: 22px;
+  color: var(--text-5);
+}
+/* Folded: just the title and the buttons, so a phone sees the model; but a
+   warning (why it can't play, where it stopped, what was left out) and an
+   export under way still show. */
+.asm-animate.collapsed > :not(.asm-animate-head):not(.ed-actions):not(.ed-warning):not(.asm-export-progress) {
+  display: none;
+}
 .asm-animate .ed-actions button {
   /* Sized by their labels, so the longest (▶ Resume) isn't squeezed. */
   flex: 1 1 auto;
   padding: 6px 8px;
   white-space: nowrap;
+}
+
+/* ▶ Animate (AnimateLauncher.tsx): top left of the view, under the toolbar's
+   ＋ Insert (its top is measured from the toolbar, or the view's top in a
+   viewer, which has none), where the assembly's dialogs open: it hides while
+   one is. */
+.asm-launcher {
+  position: absolute;
+  left: 12px;
+  z-index: 20;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+}
+.asm-launcher-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 7px 12px 7px 10px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--accent-palest);
+  background: var(--accent-surface);
+  border: 1px solid var(--accent);
+  border-radius: 999px;
+  cursor: pointer;
+  box-shadow: 0 4px 16px var(--shadow-panel);
+}
+.asm-launcher-btn:hover,
+.asm-launcher-btn.open {
+  background: var(--accent);
+  color: var(--text-on-accent);
+}
+.asm-launcher-play {
+  font-size: 11px;
+}
+.asm-launcher-count {
+  min-width: 18px;
+  padding: 0 5px;
+  font-size: 11px;
+  line-height: 18px;
+  text-align: center;
+  border-radius: 999px;
+  background: var(--accent);
+  color: var(--text-on-accent);
+}
+/* On the button's own accent fill (hovered, or its list open), inverted. */
+.asm-launcher-btn:hover .asm-launcher-count,
+.asm-launcher-btn.open .asm-launcher-count {
+  background: var(--accent-surface);
+  color: var(--accent-palest);
+}
+.asm-launcher-list {
+  list-style: none;
+  margin: 0;
+  padding: 4px;
+  min-width: 200px;
+  max-width: 280px;
+  max-height: 50vh;
+  overflow-y: auto;
+  background: rgba(var(--hud-rgb), 0.96);
+  border: 1px solid var(--border-strong);
+  border-radius: 9px;
+  box-shadow: 0 4px 16px var(--shadow-panel);
+  backdrop-filter: blur(5px);
+}
+.asm-launcher-list button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 6px 8px;
+  text-align: left;
+  background: transparent;
+  border: 0;
+  border-radius: 6px;
+  color: var(--text-3);
+  cursor: pointer;
+}
+.asm-launcher-list button:hover {
+  background: var(--accent-surface);
+  color: var(--text-2);
+}
+.asm-launcher-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.asm-launcher-name {
+  font-size: 13px;
+}
+.asm-launcher-between {
+  font-size: 11px;
+  color: var(--text-6);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+/* All together: the list's first row, set off from the single mates below. */
+.asm-launcher-all {
+  margin-bottom: 4px;
+  padding-bottom: 4px;
+  border-bottom: 1px solid var(--border-strong);
+}
+.asm-launcher-all .asm-launcher-name {
+  font-weight: 600;
+  color: var(--accent-palest);
+}
+.asm-launcher-all-icon {
+  font-size: 11px;
+  color: var(--accent);
+}
+
+/* The All together dialog's list of the mates moving. */
+.asm-animate-all-list {
+  list-style: none;
+  margin: 0 0 6px;
+  padding: 0;
+  max-height: 160px;
+  overflow-y: auto;
+}
+.asm-animate-all-list li {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 0;
+  font-size: 12px;
+  color: var(--text-3);
 }
