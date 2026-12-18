@@ -11,6 +11,7 @@
 // stores in ONE transaction so they can't drift.
 import type { Document } from "../document/types";
 import type { ShapeMeshPayload } from "../kernel/types";
+import type { DatumVisibility } from "../document/datumVisibility";
 import type { SectionViewState } from "../document/sectionView";
 import type { AssemblyDoc } from "../assembly/types";
 import { deletePlacement, getPlacement, listPlacements, putPlacement } from "./folders";
@@ -52,6 +53,8 @@ export interface StoredDoc {
    *  so reopening a document restores it. Absent on records written before this
    *  field existed, and on any freshly-created document. */
   sectionView?: SectionViewState;
+  /** Which standard planes are shown: view state, as above. */
+  datumVisibility?: DatumVisibility;
 }
 
 /** The list-view projection of a document — everything a picker needs, nothing

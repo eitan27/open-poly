@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { addFeature, createDocument } from "../document/document";
+import { newPlaneImage, setDatumImage } from "../document/planeImage";
 import type { Document, Feature } from "../document/types";
 import type { AssemblyDoc, Instance } from "../assembly/types";
 import { changesBetween, freshName, groupConflicts, groupOf, mergeVersions, type Version } from "./merge";
@@ -226,6 +227,41 @@ describe("mergeVersions, lists one side doesn't have", () => {
     };
     [b, o, t].forEach(freeze);
     expect(() => [mergeVersions(b, o, t), mergeVersions(b, b, t), mergeVersions(b, o, b)]).not.toThrow();
+  });
+});
+
+describe("planes' background images", () => {
+  const image = (name: string, width = "100") => ({
+    ...newPlaneImage({ name, source: "data:image/png;base64,AAAA", aspect: 1 }),
+    params: { width, u: "0", v: "0", rotation: "0" },
+  });
+  const on = (v: Version, id: "plane-top" | "plane-front", img: ReturnType<typeof image> | null): Version => ({
+    ...v,
+    doc: setDatumImage(v.doc, id, img),
+  });
+  const base = on(part(["Box 1"]), "plane-front", image("a.png"));
+
+  it("takes both sides' images on different planes", () => {
+    const m = mergeVersions(base, on(base, "plane-top", image("mine.png")), on(base, "plane-front", image("new.png")));
+    expect(m.conflicts).toEqual([]);
+    expect(m.doc.datumImages?.["plane-top"]?.name).toBe("mine.png");
+    expect(m.doc.datumImages?.["plane-front"]?.name).toBe("new.png");
+  });
+
+  it("never mixes one side's picture with the other's size", () => {
+    const ours = on(base, "plane-front", image("a.png", "250"));
+    const theirs = on(base, "plane-front", image("b.png"));
+    const m = mergeVersions(base, ours, theirs);
+    expect(m.doc.datumImages?.["plane-front"]).toEqual(image("a.png", "250"));
+    expect(groupConflicts(m.conflicts, ours, theirs).map((g) => g.label)).toEqual(["Front plane image"]);
+  });
+
+  it("lists them among the changes", () => {
+    const theirs = on(on(base, "plane-front", null), "plane-top", image("t.png"));
+    expect(changesBetween(base, theirs).map((c) => `${c.kind} ${c.label}`)).toEqual([
+      "added Top plane image",
+      "removed Front plane image",
+    ]);
   });
 });
 

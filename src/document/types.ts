@@ -4,7 +4,7 @@
 // into.
 import type { ThreadProfile } from "../geom/thread";
 import type { BooleanOp, PrimitiveKind } from "../kernel/types";
-import type { SketchPlaneRef } from "./planes";
+import type { SketchPlaneId, SketchPlaneRef } from "./planes";
 
 export type FeatureKind = PrimitiveKind;
 
@@ -432,6 +432,35 @@ export interface ShellFeature extends FeatureBase {
  *  have no `method`, so a missing method is treated as "offset". */
 export type PlaneMethod = "offset" | "midplane" | "angle" | "through";
 
+/** Where a plane's background image sits, as expression strings. Under `params`
+ *  so a variable rename reaches them (see `renameInFeatures`). */
+export interface PlaneImageParams {
+  /** mm. The height follows from the picture's shape. */
+  width: string;
+  /** The picture's centre in the plane's (u, v), mm. */
+  u: string;
+  v: string;
+  /** Degrees, counter-clockwise. */
+  rotation: string;
+}
+
+/** A background image on a plane (see document/planeImage.ts). */
+export interface PlaneImage {
+  /** The picked file's name. */
+  name: string;
+  /** The picture itself, as a `data:image/…;base64,` URL. */
+  source: string;
+  /** Width / height of the picture. */
+  aspect: number;
+  params: PlaneImageParams;
+  /** 0–1. */
+  opacity: number;
+  /** Flipped left to right. */
+  mirror?: boolean;
+  /** Shown through the model rather than hidden behind it. */
+  onTop?: boolean;
+}
+
 /** A user-created reference / construction plane. Placement methods:
  *  - offset: parallel to `base`, by signed `offset` distance along its normal;
  *  - midplane: halfway between `base` and `refB`;
@@ -457,6 +486,7 @@ export interface PlaneFeature extends FeatureBase {
   /** Hidden (not rendered/pickable) — a view toggle. Unlike suppress it leaves
    *  the plane in the model, so sketches and features built on it still resolve. */
   hidden?: boolean;
+  image?: PlaneImage;
 }
 
 /** What a transform's rotation turns about. One of:
@@ -934,6 +964,9 @@ export interface Document {
   /** Appearance overrides keyed by PART id (`<featureId>#<n>`). Absent on every
    *  document written before a feature could produce more than one part. */
   parts?: Record<string, PartOverride>;
+  /** Background images on the standard planes, which aren't features and so
+   *  have nowhere of their own to keep one. Absent when there are none. */
+  datumImages?: Partial<Record<SketchPlaneId, PlaneImage>>;
   /** Number of features evaluated, 0..features.length. Features at index >=
    *  rollbackIndex are "rolled back" (not regenerated). */
   rollbackIndex: number;

@@ -1,10 +1,20 @@
 import { describe, it, expect } from "vitest";
-import { PLANES, offsetFrame, planeIntersectionLine } from "./planes";
+import { PLANES, facingDir, offsetFrame, planeIntersectionLine } from "./planes";
 
 const unit = (v: [number, number, number]): [number, number, number] => {
   const l = Math.hypot(v[0], v[1], v[2]) || 1;
   return [v[0] / l, v[1] / l, v[2] / l];
 };
+
+describe("facingDir", () => {
+  it("is the side a sketch reads the right way round from", () => {
+    expect(facingDir(PLANES["plane-top"])).toEqual([0, 0, 1]);
+    expect(facingDir(PLANES["plane-right"])).toEqual([1, 0, 0]);
+    // Front is seen from the front (−Y), though its normal points back.
+    expect(facingDir(PLANES["plane-front"]).map((x) => x + 0)).toEqual([0, -1, 0]);
+    expect(facingDir(offsetFrame(PLANES["plane-front"], 10)).map((x) => x + 0)).toEqual([0, -1, 0]);
+  });
+});
 
 describe("planeIntersectionLine (revolve plane axis)", () => {
   it("top ∩ front is the world X axis through the origin", () => {

@@ -28,6 +28,7 @@ import type { SketchEntity, Vec2 } from "../document/types";
 import { buildGuides, snapToGuides, type Guide } from "../sketch/inference";
 import {
   deriveFaceFrame,
+  facingDir,
   frameOf,
   uvToWorld,
   type PlaneFrameData,
@@ -49,12 +50,14 @@ import {
 import { getSketchFont, loadSketchFont, textToContours } from "../document/text";
 import { hiddenDashColor } from "./ghostContrast";
 import { meshBounds } from "./meshBounds";
+import { PlaneImageLayer, type RenderPlaneImage } from "./planeImageLayer";
 import { sameSelection, type DatumId, type Selection, type SelectionFilter } from "../selection/types";
 import type {
   ExtrudeGizmo,
   FeatureMesh,
   GhostMesh,
   PlacementPick,
+  PlaneCalibration,
   PlacementSource,
   RenderPlane,
   RenderSketch,
@@ -170,6 +173,9 @@ interface SceneState {
   sketchGroup: THREE.Group;
   /** User-created reference planes (translucent quads), rebuilt from the prop. */
   planeGroup: THREE.Group;
+  planeImageLayer: PlaneImageLayer;
+  /** The spots and line of an image being calibrated. */
+  calibrationGroup: THREE.Group;
   /** The reference-plane dialog's live ghost quad (rebuilt from `ghostPlane`).
    *  Its own group, kept OUT of `planeGroup`, so the plane-pick raycasts never
    *  see it: the ghost is a preview of a plane that doesn't exist yet, and it
@@ -430,6 +436,9 @@ export function Viewport({
   onSketchEntityDouble,
   datumVisibility,
   userPlanes,
+  planeImages,
+  calibration,
+  onCalibrationPick,
   ghostPlane,
   transformEdit,
   transformMode,
@@ -506,6 +515,12 @@ export function Viewport({
   datumVisibility: Record<DatumId, boolean>;
   /** User reference planes to render + make pickable (for sketch / plane base). */
   userPlanes: RenderPlane[];
+  /** Background images on the shown planes. */
+  planeImages: RenderPlaneImage[];
+  /** Non-null while a background image is being sized: every click reports the
+   *  spot under it on that plane, and picks nothing else. */
+  calibration: PlaneCalibration | null;
+  onCalibrationPick: (uv: Vec2) => void;
   /** Where the reference-plane dialog's current inputs would put the new plane —
    *  drawn as a translucent ghost quad. Null when nothing is previewable yet
    *  (no base picked, or an in-place edit, which moves the real plane instead). */
@@ -646,6 +661,10 @@ export function Viewport({
   onSelectRef.current = onSelect;
   const onSketchEntityDoubleRef = useRef(onSketchEntityDouble);
   onSketchEntityDoubleRef.current = onSketchEntityDouble;
+  const calibrationRef = useRef(calibration);
+  calibrationRef.current = calibration;
+  const onCalibrationPickRef = useRef(onCalibrationPick);
+  onCalibrationPickRef.current = onCalibrationPick;
   const userPlanesRef = useRef(userPlanes);
   userPlanesRef.current = userPlanes;
   const transformEditRef = useRef(transformEdit);
@@ -951,7 +970,9 @@ export function Viewport({
     const planeGroup = new THREE.Group();
     const ghostPlaneGroup = new THREE.Group();
     const ghostGroup = new THREE.Group();
-    scene.add(group, sketchGroup, planeGroup, ghostPlaneGroup, ghostGroup);
+    const planeImageLayer = new PlaneImageLayer();
+    const calibrationGroup = new THREE.Group();
+    scene.add(group, sketchGroup, planeGroup, ghostPlaneGroup, ghostGroup, planeImageLayer.group, calibrationGroup);
 
     // Ghost-preview materials. ONE definition, three accents: a preview always
     // reads as "not committed yet" in a fixed accent rather than the body's own
@@ -1494,6 +1515,8 @@ export function Viewport({
       datums,
       sketchGroup,
       planeGroup,
+      planeImageLayer,
+      calibrationGroup,
       ghostPlaneGroup,
       transformControls,
       gizmoProxy,
@@ -1858,7 +1881,10 @@ export function Viewport({
         const selP = sels.some((s) => s.kind === "feature" && s.id === pid);
         const hovP = hoverUserPlaneRef.current === pid || (hovered?.kind === "feature" && hovered.id === pid);
         if (c instanceof THREE.Mesh) {
-          (c.material as THREE.MeshBasicMaterial).opacity = selP ? 0.34 : hovP ? 0.3 : 0.1;
+          const base = c.userData.baseOpacity as number;
+          // Over an image (base 0) the outline says it: a tint would discolour it.
+          const lit = base ? (selP ? 0.34 : 0.3) : 0;
+          (c.material as THREE.MeshBasicMaterial).opacity = selP || hovP ? lit : base;
         } else if (c instanceof THREE.LineSegments) {
           (c.material as THREE.LineBasicMaterial).opacity = selP || hovP ? 0.9 : 0.5;
         }
@@ -2110,6 +2136,11 @@ export function Viewport({
             any = true;
           }
         }
+        // Only images to look at so far: those, then.
+        if (!any && planeImageLayer.group.children.length) {
+          box.setFromObject(planeImageLayer.group);
+          any = true;
+        }
         if (!any || box.isEmpty()) {
           // Nothing modelled yet: the plain default iso about the world origin.
           startTween(dir.clone().multiplyScalar(VIEW_DISTANCE), up, new THREE.Vector3(0, 0, 0));
@@ -2232,19 +2263,19 @@ export function Viewport({
         // so a projection swap needs no work here.
       },
       lookAtFrame(frame, aim) {
-        const normal = new THREE.Vector3(...frame.normal).normalize();
+        const facing = new THREE.Vector3(...facingDir(frame));
         // Aim at the clicked point (the user's actual action) when we have it,
         // else the frame origin. Keep the current camera→target distance so the
         // view re-orients face-on without jumping to a fixed far standoff.
         const target = aim ? new THREE.Vector3(...aim) : new THREE.Vector3(...frame.origin);
         const dist = camera.position.distanceTo(controls.target) || VIEW_DISTANCE;
-        startTween(target.clone().add(normal.multiplyScalar(dist)), new THREE.Vector3(...frame.vAxis), target);
+        startTween(target.clone().add(facing.multiplyScalar(dist)), new THREE.Vector3(...frame.vAxis), target);
       },
       frameSketchBounds(frame, min, max) {
         const O = new THREE.Vector3(...frame.origin);
         const U = new THREE.Vector3(...frame.uAxis);
         const V = new THREE.Vector3(...frame.vAxis);
-        const N = new THREE.Vector3(...frame.normal).normalize();
+        const N = new THREE.Vector3(...facingDir(frame));
         // Bounds centre mapped from (u,v) into world space — the point we aim at.
         const cu = (min[0] + max[0]) / 2,
           cv = (min[1] + max[1]) / 2;
@@ -2384,8 +2415,7 @@ export function Viewport({
       return (raycaster.intersectObjects(scaleGrips, false)[0]?.object as THREE.Mesh) ?? null;
     };
 
-    const planeHitUv = (clientX: number, clientY: number): Vec2 | null => {
-      const frame = activeFrameRef.current;
+    const planeHitUv = (clientX: number, clientY: number, frame = activeFrameRef.current): Vec2 | null => {
       if (!frame) return null;
       const rect = renderer.domElement.getBoundingClientRect();
       pointer.x = ((clientX - rect.left) / rect.width) * 2 - 1;
@@ -3131,6 +3161,15 @@ export function Viewport({
       // listeners registered first); skip hover picking underneath so
       // highlights don't churn behind the gizmo.
       if (transformControls.dragging || sectionControls.dragging || extrudeControls.dragging) return;
+      if (calibrationRef.current) {
+        clearHover();
+        if (hoverSelRef.current) {
+          hoverSelRef.current = null;
+          applyHighlights();
+        }
+        renderer.domElement.style.cursor = "crosshair";
+        return;
+      }
       // Light up the grip under the pointer, so it reads as grabbable.
       if (scaleGizmoActive()) {
         const hit = pickScaleGrip(e.clientX, e.clientY);
@@ -3418,7 +3457,12 @@ export function Viewport({
       // Inside a sketch with the Select tool, a press on grabbable geometry arms a
       // drag. Suspend orbiting and capture the pointer until release; whether it
       // actually moves (drag) or not (click) is decided in onUp.
-      if (!pickingRef.current && activeFrameRef.current && sketchToolRef.current === "select") {
+      if (
+        !calibrationRef.current &&
+        !pickingRef.current &&
+        activeFrameRef.current &&
+        sketchToolRef.current === "select"
+      ) {
         const grabbed = pickSketchDrag(e.clientX, e.clientY);
         if (grabbed) {
           sketchDrag = { startClient: { x: e.clientX, y: e.clientY }, ...grabbed, moved: false };
@@ -3501,6 +3545,11 @@ export function Viewport({
       const moved = Math.hypot(e.clientX - down.x, e.clientY - down.y);
       down = null;
       if (moved > 5) return;
+      if (calibrationRef.current) {
+        const uv = planeHitUv(e.clientX, e.clientY, calibrationRef.current.frame);
+        if (uv) onCalibrationPickRef.current(uv);
+        return;
+      }
       if (pickingRef.current) {
         // Revolve "Select axis" arming: one click stream accepts a sketch line or
         // a body face (both via the normal selection raycaster) or, falling back,
@@ -3663,7 +3712,7 @@ export function Viewport({
     // connected chain in one gesture. The two constituent single clicks still
     // toggle the entity via onUp; the chain-select that follows replaces it.
     const onDblClick = (e: MouseEvent) => {
-      if (!activeFrameRef.current || sketchToolRef.current !== "select") return;
+      if (calibrationRef.current || !activeFrameRef.current || sketchToolRef.current !== "select") return;
       const sel = pickSelection(e.clientX, e.clientY);
       if (sel?.kind === "sketchEntity") onSketchEntityDoubleRef.current?.(sel.sketchId, sel.entityId);
     };
@@ -3742,6 +3791,7 @@ export function Viewport({
         clipBox.getBoundingSphere(partSphere);
         partBox.copy(clipBox);
       }
+      clipBox.expandByObject(planeImageLayer.group);
       clipBox.expandByPoint(REF_MIN);
       clipBox.expandByPoint(REF_MAX);
       clipBox.getBoundingSphere(clipSphere);
@@ -4023,6 +4073,7 @@ export function Viewport({
           (c.material as THREE.Material).dispose();
         }
       }
+      planeImageLayer.dispose();
       for (const c of ghostGroup.children) {
         if (c instanceof THREE.Mesh || c instanceof THREE.LineSegments) c.geometry.dispose();
       }
@@ -4299,19 +4350,50 @@ export function Viewport({
       base.opacity = active ? 0.16 : ownOpacity;
       base.needsUpdate = true;
     }
+    const imaged = new Set(planeImages.map((i) => i.planeId));
     for (const d of state.datums) {
+      // No tint over an image, which would discolour it; the outline stays.
+      if (d.kind === "plane") d.baseOpacity = imaged.has(d.id) ? 0 : DATUM_PLANE_OPACITY;
       const userVisible = datumVisibility[d.id] ?? true;
       if (d.kind === "plane") {
         const visible = userVisible && (!active || d.id === activeSketch?.datumId);
         d.object.visible = visible;
         if (d.outline) d.outline.visible = visible;
-        if (active && d.id === activeSketch?.datumId) d.material.opacity = 0.1;
+        if (active && d.id === activeSketch?.datumId) d.material.opacity = d.baseOpacity && 0.1;
       } else {
         d.object.visible = userVisible; // origin point
       }
     }
     if (!active) applyDatumAppearance(state, null);
-  }, [activeSketch, datumVisibility]);
+  }, [activeSketch, datumVisibility, planeImages]);
+
+  useEffect(() => {
+    stateRef.current?.planeImageLayer.sync(planeImages);
+  }, [planeImages]);
+
+  // The spots picked to size a background image by, and the line between them.
+  useEffect(() => {
+    const state = stateRef.current;
+    if (!state || !calibration) return;
+    const { calibrationGroup, renderer } = state;
+    const at = calibration.points.map(([u, v]) => new THREE.Vector3(...uvToWorld(calibration.frame, u, v)));
+    const geo = new THREE.BufferGeometry().setFromPoints(at);
+    const look = { color: SELECT_COLOR, depthTest: false, transparent: true };
+    const dots = new THREE.Points(geo, new THREE.PointsMaterial({ ...look, size: 9, sizeAttenuation: false }));
+    const line = new THREE.Line(geo, new THREE.LineBasicMaterial(look));
+    for (const o of [dots, line]) {
+      o.renderOrder = 12;
+      o.frustumCulled = false;
+    }
+    if (at.length) calibrationGroup.add(dots, line);
+    return () => {
+      calibrationGroup.clear();
+      geo.dispose();
+      dots.material.dispose();
+      line.material.dispose();
+      renderer.domElement.style.cursor = "";
+    };
+  }, [calibration]);
 
   // Render user reference planes (translucent amber quads, distinct from the
   // grey base datums) and rebuild on change. The face mesh carries userData
@@ -4327,6 +4409,7 @@ export function Viewport({
     }
     state.planeGroup.clear();
     const SIZE = 60;
+    const imaged = new Set(planeImages.map((i) => i.planeId));
     for (const rp of userPlanes) {
       const geo = new THREE.PlaneGeometry(SIZE, SIZE);
       // Orient by aligning the quad's own normal (+Z) to the frame normal. A
@@ -4337,12 +4420,13 @@ export function Viewport({
         new THREE.Vector3(...rp.frame.normal).normalize(),
       );
       const pos = new THREE.Vector3(...rp.frame.origin);
+      const baseOpacity = imaged.has(rp.id) ? 0 : 0.1; // as for the datums above
       const mesh = new THREE.Mesh(
         geo,
         new THREE.MeshBasicMaterial({
           color: rp.color,
           transparent: true,
-          opacity: 0.1,
+          opacity: baseOpacity,
           side: THREE.DoubleSide,
           depthWrite: false,
         }),
@@ -4350,6 +4434,7 @@ export function Viewport({
       mesh.quaternion.copy(quat);
       mesh.position.copy(pos);
       mesh.userData.planeId = rp.id;
+      mesh.userData.baseOpacity = baseOpacity;
       const outline = new THREE.LineSegments(
         new THREE.EdgesGeometry(geo),
         new THREE.LineBasicMaterial({ color: rp.color, transparent: true, opacity: 0.5 }),
@@ -4359,7 +4444,8 @@ export function Viewport({
       outline.userData.planeId = rp.id;
       state.planeGroup.add(mesh, outline);
     }
-  }, [userPlanes]);
+    applyHighlightsRef.current();
+  }, [userPlanes, planeImages]);
 
   // The reference-plane dialog's ghost: where the plane WOULD land given the
   // inputs picked so far, in the ghost accent (cyan, dashed outline) rather than
@@ -5215,6 +5301,7 @@ function paintGroundGrid(grid: THREE.LineSegments, major: number, minor: number)
 // --- Datum geometry -------------------------------------------------------
 
 const PLANE_SIZE = 72;
+const DATUM_PLANE_OPACITY = 0.06;
 // On-screen radius (in device pixels) the origin dot holds at any zoom level.
 const ORIGIN_PIXEL_RADIUS = 10;
 // On-screen radius of the snap/hover marker (the ring shown over the origin or a
@@ -5278,7 +5365,7 @@ function createDatums(scene: THREE.Scene): DatumEntry[] {
     const mat = new THREE.MeshBasicMaterial({
       color: tint,
       transparent: true,
-      opacity: 0.06,
+      opacity: DATUM_PLANE_OPACITY,
       side: THREE.DoubleSide,
       depthWrite: false,
     });
@@ -5290,7 +5377,7 @@ function createDatums(scene: THREE.Scene): DatumEntry[] {
     );
     outline.rotation.set(...rot);
     scene.add(mesh, outline);
-    entries.push({ id, object: mesh, kind: "plane", material: mat, outline, baseOpacity: 0.06 });
+    entries.push({ id, object: mesh, kind: "plane", material: mat, outline, baseOpacity: DATUM_PLANE_OPACITY });
   }
   return entries;
 }

@@ -109,6 +109,7 @@ import type {
   DistanceRef,
   PatternDirRef,
   PlaneFeature,
+  PlaneImage,
   PlaneMethod,
   PointRef,
   HolePointRef,
@@ -132,6 +133,7 @@ import { solveSketch } from "./sketch/solver";
 import { isVariableExpression, relinkDimensions, sketchesNeedingRelink } from "./document/dimensionExpr";
 import { measureSelection } from "./selection/measure";
 import {
+  PLANES,
   angledFrame,
   frameOf,
   midplaneFrame,
@@ -147,7 +149,18 @@ import {
 } from "./document/planes";
 import { DEFAULT_SECTION_VIEW, type SectionViewState } from "./document/sectionView";
 import { evaluateExpression } from "./document/expression";
-import { parseNumericField } from "./document/numericField";
+import { parseNumericField, validatePositiveField } from "./document/numericField";
+import { DEFAULT_DATUM_VISIBILITY, type DatumVisibility } from "./document/datumVisibility";
+import {
+  calibrateImage,
+  imageCorners,
+  placeImage,
+  planeImageError,
+  sameModel,
+  setDatumImage,
+  withoutPictures,
+} from "./document/planeImage";
+import type { RenderPlaneImage } from "./viewport/planeImageLayer";
 import { validateDressUpDialog } from "./document/dressUpValidation";
 import { dressUpTargetsFromPicks } from "./document/dressUpTarget";
 import { validateShellThickness } from "./document/shellValidation";
@@ -279,6 +292,7 @@ import {
 } from "./ui/dialogShortcutGuard";
 import { DressUpDialog } from "./ui/DressUpDialog";
 import { buildDressUpGroups, dressUpCountLabel, groupPickRows, type PickRowSpec } from "./ui/pickRows";
+import { DatumPlaneDialog } from "./ui/DatumPlaneDialog";
 import { PlaneDialog } from "./ui/PlaneDialog";
 import { TransformArmingDialog, TransformDialog } from "./ui/TransformDialog";
 import { RevolveDialog } from "./ui/RevolveDialog";
@@ -921,7 +935,12 @@ export default function App() {
 
   // Resolution (variables + params -> numbers) is synchronous and pure; memoize
   // it so the UI can read evaluated values without re-running the kernel.
-  const resolved = useMemo(() => resolveDocument(doc), [doc]);
+  // The document as far as the model goes: the same object while only planes'
+  // background images change, so moving one doesn't rebuild every body.
+  const modelDocRef = useRef(doc);
+  if (!sameModel(modelDocRef.current, doc)) modelDocRef.current = doc;
+  const modelDoc = modelDocRef.current;
+  const resolved = useMemo(() => resolveDocument(modelDoc), [modelDoc]);
   // Inline title editing in the topbar: null when idle, else the draft text.
   const [titleDraft, setTitleDraft] = useState<string | null>(null);
   const titleRef = useRef<HTMLInputElement>(null);
@@ -1420,8 +1439,15 @@ export default function App() {
     angleAxis: "u" | "v";
     angle: string;
     points: [number, number, number][];
+    image: PlaneImage | null;
     editId?: string;
   } | null>(null);
+  // The dialog of a standard plane, which only sets its background image. The
+  // image is edited in the document itself; `before` is what Cancel puts back.
+  const [datumDialog, setDatumDialog] = useState<{ id: SketchPlaneId; before: PlaneImage | null } | null>(null);
+  // Sizing the open plane dialog's image: the spots picked on it, then the real
+  // distance between them.
+  const [imageCal, setImageCal] = useState<{ points: Vec2[]; distance: string; error: string | null } | null>(null);
   // What the next viewport pick fills in the plane dialog (null = not arming a
   // plane pick). "base"/"refB" use plane/face pick mode; "point" reads a vertex /
   // sketch point from a normal click.
@@ -1992,12 +2018,7 @@ export default function App() {
   dimPendingRef.current = dimPending;
   const dimInputRef = useRef(dimInput);
   dimInputRef.current = dimInput;
-  const [datumVisibility, setDatumVisibility] = useState<Record<DatumId, boolean>>({
-    origin: true,
-    "plane-top": true,
-    "plane-front": true,
-    "plane-right": true,
-  });
+  const [datumVisibility, setDatumVisibility] = useState<DatumVisibility>(DEFAULT_DATUM_VISIBILITY);
   const viewApiRef = useRef<ViewportApi | null>(null);
   // Section view: pure viewport state — no undo, no timeline.
   // Same bucket as datumVisibility/selFilter above: it changes nothing about the
@@ -2166,6 +2187,8 @@ export default function App() {
     regenSettledSeq: paintSeq,
     sectionView,
     setSectionView,
+    datumVisibility,
+    setDatumVisibility,
     setSelection,
     viewApiRef,
     // The Variables panel defaults open/collapsed by the incoming document's
@@ -2629,6 +2652,7 @@ export default function App() {
           frame: resolved.planeFrames.get(f.id)!,
           color: f.color,
           hidden: !!f.hidden,
+          image: f.image,
         })),
     [doc, resolved.planeFrames],
   );
@@ -2658,6 +2682,55 @@ export default function App() {
       return null; // an unresolved reference or a bad expression — no ghost
     }
   }, [planeDialog, resolved.planeFrames, resolved.scope]);
+
+  /** The plane whose dialog is open, as its image is drawn on it. */
+  const dialogPlaneFrame = datumDialog
+    ? PLANES[datumDialog.id]
+    : planeDialog?.editId
+      ? (resolved.planeFrames.get(planeDialog.editId) ?? null)
+      : ghostPlaneFrame;
+  // Background images: each is shown while its plane is, and always while its
+  // plane's dialog is open.
+  const sketchDatum = useMemo(() => {
+    const s = editingSketchId ? doc.features.find((f) => f.id === editingSketchId) : undefined;
+    return s?.type === "sketch" ? (s.plane.kind === "datum" ? s.plane.id : "other") : null;
+  }, [doc.features, editingSketchId]);
+  const planeImages = useMemo<RenderPlaneImage[]>(() => {
+    const out: RenderPlaneImage[] = [];
+    const add = (planeId: string, frame: PlaneFrameData, image: PlaneImage | null | undefined) => {
+      const at = image && placeImage(image, resolved.scope);
+      if (!at) return;
+      out.push({
+        planeId,
+        source: image.source,
+        corners: imageCorners(frame, at),
+        opacity: image.opacity,
+        mirror: !!image.mirror,
+        onTop: !!image.onTop,
+      });
+    };
+    for (const id of Object.keys(PLANES) as SketchPlaneId[]) {
+      // A sketch hides the standard planes it isn't on.
+      const shown = datumVisibility[id] && (!sketchDatum || sketchDatum === id);
+      if (shown || datumDialog?.id === id) add(id, PLANES[id], doc.datumImages?.[id]);
+    }
+    for (const p of userPlanes) if (!p.hidden || planeDialog?.editId === p.id) add(p.id, p.frame, p.image);
+    if (planeDialog && !planeDialog.editId && ghostPlaneFrame) add("new", ghostPlaneFrame, planeDialog.image);
+    return out;
+  }, [
+    doc.datumImages,
+    userPlanes,
+    resolved.scope,
+    datumVisibility,
+    sketchDatum,
+    datumDialog?.id,
+    planeDialog,
+    ghostPlaneFrame,
+  ]);
+  const calibration = useMemo(
+    () => (imageCal && dialogPlaneFrame ? { frame: dialogPlaneFrame, points: imageCal.points } : null),
+    [imageCal, dialogPlaneFrame],
+  );
 
   // Regenerate whenever the resolved document changes — the kernel runs off-thread.
   // A short trailing debounce coalesces bursts (slider drags, multi-step edits)
@@ -2903,6 +2976,7 @@ export default function App() {
   const screwPlacing = !!screw.dialog?.locating;
   const anyDialogOpen =
     !!planeDialog ||
+    !!datumDialog ||
     !!extrudeDialog ||
     !!revolve.dialog ||
     !!gear.dialog ||
@@ -2948,6 +3022,15 @@ export default function App() {
         label: "Plane",
         editing: !!planeDialog?.editId,
         close: () => closePlaneDialog(),
+      },
+      {
+        key: "datum",
+        // The image is live in the document, so it's what "touched" compares.
+        state: datumDialog && { id: datumDialog.id, image: doc.datumImages?.[datumDialog.id] ?? null },
+        shortcut: "model.plane",
+        label: datumDialog ? `${PLANES[datumDialog.id].label} plane` : "Plane",
+        editing: true,
+        close: () => closeDatumDialog(),
       },
       {
         key: "revolve",
@@ -4539,7 +4622,9 @@ export default function App() {
         }
         return;
       }
-      if (offsetSessionRef.current) {
+      if (imageCal) setImageCal(null);
+      else if (datumDialog) closeDatumDialog();
+      else if (offsetSessionRef.current) {
         setOffsetSession(null);
         setSketchToolState("select");
       } else if (mirrorSessionRef.current) {
@@ -5151,13 +5236,23 @@ export default function App() {
   // Open the reference-plane dialog and arm the base pick (offset is the default
   // method; the dropdown switches to midplane / at-angle / through 3 points).
   const openPlaneDialog = () => {
-    setPlaneDialog({ method: "offset", base: null, offset: "20", refB: null, angleAxis: "u", angle: "30", points: [] });
+    setPlaneDialog({
+      method: "offset",
+      base: null,
+      offset: "20",
+      refB: null,
+      angleAxis: "u",
+      angle: "30",
+      points: [],
+      image: null,
+    });
     armPlanePick("base");
   };
   /** Arm one of the plane dialog's pick slots. "base"/"refB" ride the shared
    *  plane/face pick stream; "point" reads a vertex or sketch point off an
    *  ordinary click, so it leaves the normal selection flow running. */
   const armPlanePick = (slot: "base" | "refB" | "point") => {
+    setImageCal(null); // one thing listening for clicks at a time
     setPlanePick(slot);
     if (slot === "point") {
       setPicking(false);
@@ -5168,9 +5263,76 @@ export default function App() {
   };
   const closePlaneDialog = () => {
     setPlaneDialog(null);
+    setImageCal(null);
     setPlanePick(null);
     setPicking(false);
     cancelEdit();
+  };
+
+  const openDatumDialog = (id: SketchPlaneId) => {
+    if (datumDialog?.id === id) return;
+    if (openFeatureDialog) return flashMsg(dialogBusyHint(openFeatureDialog));
+    setDatumDialog({ id, before: doc.datumImages?.[id] ?? null });
+  };
+  /** Done: what's in the document stays. */
+  const confirmDatumDialog = () => {
+    setDatumDialog(null);
+    setImageCal(null);
+  };
+  /** Cancel: the image goes back to what it was. */
+  const closeDatumDialog = () => {
+    const d = datumDialog;
+    confirmDatumDialog();
+    if (d && (doc.datumImages?.[d.id] ?? null) !== d.before) setDoc((prev) => setDatumImage(prev, d.id, d.before));
+  };
+
+  const dialogImage = datumDialog ? (doc.datumImages?.[datumDialog.id] ?? null) : (planeDialog?.image ?? null);
+  const setDialogImage = (image: PlaneImage | null) => {
+    if (datumDialog) setDoc((prev) => setDatumImage(prev, datumDialog.id, image), `edit:${datumDialog.id}`);
+    else setPlaneDialog((d) => (d ? { ...d, image } : d));
+  };
+  const startCalibration = (on: boolean) => {
+    setImageCal(on ? { points: [], distance: "", error: null } : null);
+    if (!on || !dialogPlaneFrame) return;
+    setPlanePick(null);
+    setPicking(false);
+    // Square on, the spots can be picked precisely.
+    const at = dialogImage && placeImage(dialogImage, resolved.scope);
+    viewApiRef.current?.lookAtFrame(dialogPlaneFrame, at ? uvToWorld(dialogPlaneFrame, at.u, at.v) : undefined);
+  };
+  const handleCalibrationPick = (uv: Vec2) => {
+    setImageCal((c) => {
+      if (!c) return c;
+      if (c.points.length !== 1) return { points: [uv], distance: "", error: null }; // a third starts over
+      const length = Math.hypot(uv[0] - c.points[0][0], uv[1] - c.points[0][1]);
+      // The same spot twice (a double-click) measures nothing: keep waiting.
+      return length > 1e-6 ? { points: [c.points[0], uv], distance: formatRounded3(length), error: null } : c;
+    });
+  };
+  const applyCalibration = () => {
+    if (!imageCal || imageCal.points.length !== 2 || !dialogImage) return;
+    const { value, error } = validatePositiveField(imageCal.distance, resolved.scope, "Distance");
+    const next =
+      value === null
+        ? null
+        : calibrateImage(dialogImage, resolved.scope, [imageCal.points[0], imageCal.points[1]], value);
+    if (!next) {
+      setImageCal({ ...imageCal, error: error ?? "Type the distance between the two points." });
+      return;
+    }
+    setDialogImage(next);
+    setImageCal(null);
+  };
+  /** The Background section of whichever plane dialog is open. */
+  const planeImageSection = {
+    image: dialogImage,
+    error: dialogImage && planeImageError(dialogImage, resolved.scope),
+    onChange: setDialogImage,
+    calibration: imageCal && { picked: imageCal.points.length, distance: imageCal.distance, error: imageCal.error },
+    canCalibrate: !!dialogPlaneFrame && !!dialogImage && !!placeImage(dialogImage, resolved.scope),
+    onCalibrate: startCalibration,
+    onCalibrateDistance: (distance: string) => setImageCal((c) => (c ? { ...c, distance, error: null } : c)),
+    onCalibrateApply: applyCalibration,
   };
 
   // Live-preview a plane edit (pure geometry — no kernel; the plane frame just
@@ -5188,6 +5350,7 @@ export default function App() {
       angleAxis: d.angleAxis,
       angle: d.angle,
       points: d.method === "through" ? d.points : undefined,
+      image: d.image,
     };
     if (!shouldLiveApply(JSON.stringify({ e: d.editId, spec }))) return;
     setDoc((prev) => updatePlane(prev, d.editId!, spec), `edit:${d.editId}`);
@@ -5201,6 +5364,7 @@ export default function App() {
     planeDialog?.angleAxis,
     planeDialog?.angle,
     planeDialog?.points,
+    planeDialog?.image,
   ]);
 
   // The plane/face pick resolved: start a sketch on it, or fill the plane
@@ -5411,7 +5575,7 @@ export default function App() {
 
   const createPlane = () => {
     if (!planeDialog) return;
-    const { method, base, offset, refB, angleAxis, angle, points } = planeDialog;
+    const { method, base, offset, refB, angleAxis, angle, points, image } = planeDialog;
     // Each method needs its own inputs filled before it can build a frame.
     if (method === "through") {
       if (points.length !== 3) return;
@@ -5428,6 +5592,7 @@ export default function App() {
       angleAxis,
       angle,
       points: method === "through" ? points : undefined,
+      image,
     };
     if (planeDialog.editId) {
       setDoc(updatePlane(doc, planeDialog.editId, spec));
@@ -5458,6 +5623,7 @@ export default function App() {
       angleAxis: f.angleAxis ?? "u",
       angle: f.angle ?? "30",
       points: f.points ?? [],
+      image: f.image ?? null,
       editId: id,
     });
     setPickPurpose("plane");
@@ -7066,6 +7232,8 @@ export default function App() {
     // restore it, so closing doesn't write into the new document.
     editSnapshotRef.current = null;
     if (planeDialog) closePlaneDialog();
+    // Like the snapshot above: just closed, never restored into the new document.
+    if (datumDialog) confirmDatumDialog();
     if (revolve.dialog) revolve.close();
     if (gear.dialog) gear.close();
     if (hole.dialog) hole.close();
@@ -8537,7 +8705,7 @@ export default function App() {
               version={__BUILD_ID__}
               getDocJson={() => {
                 try {
-                  return JSON.stringify(doc);
+                  return JSON.stringify(withoutPictures(doc));
                 } catch {
                   return null;
                 }
@@ -8687,6 +8855,7 @@ export default function App() {
                         datums={DATUM_ROWS}
                         datumVisibility={datumVisibility}
                         onToggleDatum={(id) => setDatumVisibility((v) => ({ ...v, [id]: !v[id] }))}
+                        onEditDatum={openDatumDialog}
                         selectedIds={selectedFeatureIds}
                         errors={errors}
                         warnings={warnings}
@@ -8820,6 +8989,9 @@ export default function App() {
                 onSketchEntityDouble={handleSketchEntityDouble}
                 datumVisibility={datumVisibility}
                 userPlanes={visibleUserPlanes}
+                planeImages={planeImages}
+                calibration={calibration}
+                onCalibrationPick={handleCalibrationPick}
                 ghostPlane={ghostPlaneFrame}
                 // No move gizmo in a viewer: nothing it did would be kept.
                 transformEdit={READ_ONLY ? null : isAssembly ? asmTransformEdit : transformEdit}
@@ -10270,6 +10442,15 @@ export default function App() {
                   onCancel={() => setDxfDialog(null)}
                 />
               )}
+              {datumDialog && (
+                <DatumPlaneDialog
+                  key={datumDialog.id}
+                  label={PLANES[datumDialog.id].label}
+                  image={planeImageSection}
+                  onConfirm={confirmDatumDialog}
+                  onCancel={closeDatumDialog}
+                />
+              )}
               {planeDialog && (
                 <PlaneDialog
                   editing={!!planeDialog.editId}
@@ -10283,6 +10464,7 @@ export default function App() {
                   angle={planeDialog.angle}
                   pointCount={planeDialog.points.length}
                   pointsArmed={planePick === "point"}
+                  image={planeImageSection}
                   onMethodChange={(method) => {
                     setPlaneDialog((d) => (d ? { ...d, method } : d));
                     // Arm the first pick the method needs: a plane/face for all but

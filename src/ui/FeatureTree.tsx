@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import { featureTypeLabel } from "../document/featureDefs";
 import type { Document } from "../document/types";
+import type { SketchPlaneId } from "../document/planes";
 import type { DatumId } from "../selection/types";
 import { EyeIcon, SuppressIcon } from "./icons";
 
@@ -12,6 +13,8 @@ interface Props {
   datums: { id: DatumId; kind: string; label: string }[];
   datumVisibility: Record<DatumId, boolean>;
   onToggleDatum: (id: DatumId) => void;
+  /** Double-click on a standard plane: its dialog (the background image). */
+  onEditDatum: (id: SketchPlaneId) => void;
   selectedIds: Set<string>;
   errors: Record<string, string>;
   /** Non-fatal kernel notices (a topological reference re-matched after an
@@ -47,6 +50,7 @@ export function FeatureTree({
   datums,
   datumVisibility,
   onToggleDatum,
+  onEditDatum,
   selectedIds,
   errors,
   warnings,
@@ -218,9 +222,14 @@ export function FeatureTree({
             never rolled back, and with no move/delete/suppress affordances. */}
         {datums.map((d) => {
           const visible = datumVisibility[d.id];
+          const planeId = d.id === "origin" ? null : d.id;
           return (
             <li key={d.id}>
-              <div className={"tree-row datum-row" + (visible ? "" : " dim")}>
+              <div
+                className={"tree-row datum-row" + (visible ? "" : " dim")}
+                title={planeId && !readOnly ? "Double-click to add a background image" : undefined}
+                onDoubleClick={planeId ? () => onEditDatum(planeId) : undefined}
+              >
                 <span className="row-kind">{d.kind}</span>
                 <span className="row-name">{d.label}</span>
                 <button
@@ -228,6 +237,7 @@ export function FeatureTree({
                   title={visible ? "Hide" : "Show"}
                   style={{ opacity: visible ? 1 : 0.35 }}
                   onClick={() => onToggleDatum(d.id)}
+                  onDoubleClick={(e) => e.stopPropagation()}
                 >
                   <EyeIcon />
                 </button>

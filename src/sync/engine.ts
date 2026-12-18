@@ -839,6 +839,7 @@ export class SyncEngine {
       createdAt: existing?.createdAt ?? now,
       updatedAt: now,
       ...(existing?.sectionView ? { sectionView: existing.sectionView } : {}),
+      ...(existing?.datumVisibility ? { datumVisibility: existing.datumVisibility } : {}),
     };
     await putDoc(record);
     await keepOrigin(docId, pulled);
@@ -936,6 +937,7 @@ export class SyncEngine {
       createdAt: existing?.createdAt ?? now,
       updatedAt: now,
       ...(existing?.sectionView ? { sectionView: existing.sectionView } : {}),
+      ...(existing?.datumVisibility ? { datumVisibility: existing.datumVisibility } : {}),
     };
     await putDoc(record);
     await keepOrigin(docId, pulled);

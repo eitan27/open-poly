@@ -2,6 +2,7 @@ import type { PlaneMethod } from "../document/types";
 import { DraggableDialog } from "./DraggableDialog";
 import { PickSlot } from "./PickSlot";
 import { ExprInput } from "./ExprInput";
+import { PlaneImageSection, type PlaneImageSectionProps } from "./PlaneImageSection";
 
 const METHOD_LABELS: Record<PlaneMethod, string> = {
   offset: "Offset",
@@ -31,6 +32,8 @@ interface Props {
   /** How many of the three points have been clicked so far. */
   pointCount: number;
   pointsArmed: boolean;
+  /** The Background section below the plane's own fields. */
+  image: Omit<PlaneImageSectionProps, "onKeyDown">;
   onMethodChange: (method: PlaneMethod) => void;
   onArmBase: () => void;
   onClearBase: () => void;
@@ -57,6 +60,7 @@ export function PlaneDialog({
   angle,
   pointCount,
   pointsArmed,
+  image,
   onMethodChange,
   onArmBase,
   onClearBase,
@@ -83,7 +87,12 @@ export function PlaneDialog({
         : !!baseLabel;
 
   return (
-    <DraggableDialog className="feature-dialog" style={{ left: "50%", top: 64 }} baseTransform="translateX(-50%)">
+    <DraggableDialog
+      className="feature-dialog plane-dialog-divided"
+      // Aside while spots are picked on the image, which is then mid-view.
+      style={{ left: image.calibration ? 16 : "50%", top: 64 }}
+      baseTransform={image.calibration ? undefined : "translateX(-50%)"}
+    >
       <div className="ed-title" data-drag-handle>
         {editing ? "Edit plane" : "Reference plane"}
       </div>
@@ -177,6 +186,8 @@ export function PlaneDialog({
           </PickSlot>
         </div>
       )}
+
+      <PlaneImageSection {...image} onKeyDown={keys} />
 
       <div className="ed-actions">
         <button className="ed-primary" disabled={!canConfirm} onClick={onConfirm}>

@@ -15,6 +15,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { IDBFactory } from "fake-indexeddb";
 import { __resetDBForTests, listMeta, loadDoc, putDoc, setActiveDocId, type StoredDoc } from "../storage/db";
 import { createDocument } from "../document/document";
+import { DEFAULT_DATUM_VISIBILITY } from "../document/datumVisibility";
 import { serializeDocFile } from "../storage/docFile";
 import { __resetFoldersForTests, deleteFolder, folderPath, listFolders } from "../storage/folders";
 import { createFolder } from "../storage/folderOps";
@@ -54,6 +55,8 @@ function params(over: Partial<UsePersistedDocumentsParams> = {}) {
     regenSettledSeq: 0,
     sectionView: { enabled: false } as UsePersistedDocumentsParams["sectionView"],
     setSectionView: vi.fn(),
+    datumVisibility: DEFAULT_DATUM_VISIBILITY,
+    setDatumVisibility: vi.fn(),
     setSelection: vi.fn(),
     viewApiRef,
     onDocumentAdopted: vi.fn(),

@@ -21,6 +21,7 @@
 
 import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
 import type { Document } from "../document/types";
+import { DEFAULT_DATUM_VISIBILITY, type DatumVisibility } from "../document/datumVisibility";
 import { DEFAULT_SECTION_VIEW, type SectionViewState } from "../document/sectionView";
 import { createDocument, genId, migrateDocument } from "../document/document";
 import type { AssemblyDoc } from "../assembly/types";
@@ -71,6 +72,8 @@ export interface UsePersistedDocumentsParams {
   regenSettledSeq: number;
   sectionView: SectionViewState;
   setSectionView: (view: SectionViewState) => void;
+  datumVisibility: DatumVisibility;
+  setDatumVisibility: (visible: DatumVisibility) => void;
   setSelection: (selection: Selection[]) => void;
   viewApiRef: RefObject<ViewportApi | null>;
   /** Called whenever a document is loaded or adopted (boot restore, open, new,
@@ -127,6 +130,8 @@ export function usePersistedDocuments({
   regenSettledSeq,
   sectionView,
   setSectionView,
+  datumVisibility,
+  setDatumVisibility,
   setSelection,
   viewApiRef,
   onDocumentAdopted,
@@ -147,6 +152,8 @@ export function usePersistedDocuments({
   setRawMeshesRef.current = setRawMeshes;
   const setSectionViewRef = useRef(setSectionView);
   setSectionViewRef.current = setSectionView;
+  const setDatumVisibilityRef = useRef(setDatumVisibility);
+  setDatumVisibilityRef.current = setDatumVisibility;
   const setSelectionRef = useRef(setSelection);
   setSelectionRef.current = setSelection;
   const viewApiRefRef = useRef(viewApiRef);
@@ -231,6 +238,7 @@ export function usePersistedDocuments({
             resetDoc(migrated);
             resetAssemblyRef.current(migratedAssembly);
             setSectionViewRef.current(record.sectionView ?? DEFAULT_SECTION_VIEW);
+            setDatumVisibilityRef.current({ ...DEFAULT_DATUM_VISIBILITY, ...record.datumVisibility });
             // Default the Variables section open/collapsed by the restored count.
             onDocumentAdoptedRef.current(migrated, { drawn: !!record.meshes?.length });
           } catch (err) {
@@ -264,11 +272,14 @@ export function usePersistedDocuments({
     if (!persistLoaded) return;
     const t = setTimeout(() => {
       putDoc(
-        workingRecord(docIdRef.current!, docName, doc, assembly, docCreatedAtRef.current, rawMeshes, sectionView),
+        workingRecord(docIdRef.current!, docName, doc, assembly, docCreatedAtRef.current, rawMeshes, {
+          sectionView,
+          datumVisibility,
+        }),
       ).catch((err) => console.warn("autosave failed:", err));
     }, 600);
     return () => clearTimeout(t);
-  }, [doc, assembly, rawMeshes, docName, persistLoaded, sectionView]);
+  }, [doc, assembly, rawMeshes, docName, persistLoaded, sectionView, datumVisibility]);
 
   // Mirror the document name to the browser tab — but only once there is a name
   // worth mirroring. A first visit (and every crawl, which starts with an empty
@@ -288,9 +299,12 @@ export function usePersistedDocuments({
     if (!persistLoaded) return Promise.resolve();
     lastFlushedRef.current = { doc, assembly, name: docName };
     return putDoc(
-      workingRecord(docIdRef.current!, docName, doc, assembly, docCreatedAtRef.current, rawMeshes, sectionView),
+      workingRecord(docIdRef.current!, docName, doc, assembly, docCreatedAtRef.current, rawMeshes, {
+        sectionView,
+        datumVisibility,
+      }),
     ).catch((err) => console.warn("flush save failed:", err));
-  }, [doc, assembly, docName, rawMeshes, persistLoaded, sectionView]);
+  }, [doc, assembly, docName, rawMeshes, persistLoaded, sectionView, datumVisibility]);
 
   /** Snapshot the CURRENT viewport into `meta.thumb` for `docId`, downscaled
    *  to ~256 px (offscreen canvas — capturePNG is Retina-sized, and a 2×/4×
@@ -420,6 +434,7 @@ export function usePersistedDocuments({
       resetAssemblyRef.current(migratedAssembly);
       fitOnSettleRef.current = true;
       setSectionViewRef.current(record.sectionView ?? DEFAULT_SECTION_VIEW);
+      setDatumVisibilityRef.current({ ...DEFAULT_DATUM_VISIBILITY, ...record.datumVisibility });
       onDocumentAdoptedRef.current(migrated, { drawn: !!record.meshes?.length || !!opts.replacesOpen });
     },
     [resetDoc],
@@ -787,7 +802,7 @@ function workingRecord(
   assembly: AssemblyDoc | null,
   createdAt: number,
   meshes: RawMesh[],
-  sectionView: SectionViewState,
+  view: { sectionView: SectionViewState; datumVisibility: DatumVisibility },
 ): StoredDoc {
   return {
     id,
@@ -796,7 +811,7 @@ function workingRecord(
     ...(assembly ? { assembly } : { meshes }),
     updatedAt: Date.now(),
     createdAt,
-    sectionView,
+    ...view,
   };
 }
 

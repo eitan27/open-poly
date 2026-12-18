@@ -93,6 +93,13 @@ manifest file was rejected: every device would conflict on it). Left:
   (a folder-level "Remove from this device" was built and dropped for this,
   2026-11-30; the per-document one stays, for large imported STEP files).
 
+**Plane background images** — a picture on Top / Front / Right or a reference
+plane, set in that plane's dialog and sized by calibrating against a known
+length (design: the header of `src/document/planeImage.ts`). Left:
+
+- Drag the image to move it; drop or paste a file onto the viewport.
+- An agent tool to place one (the agent's document read omits the picture).
+
 **Sketching**
 
 - Cancel a sketch edit — edits apply live, no discard-on-Esc (needs

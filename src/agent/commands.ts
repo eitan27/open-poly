@@ -70,6 +70,7 @@ import { applyDerived, applyDerivedToSketch } from "../document/derived";
 import { evaluateExpression } from "../document/expression";
 import { solveSketch } from "../sketch/solver";
 import { isVariableExpression } from "../document/dimensionExpr";
+import { withoutPictures } from "../document/planeImage";
 import { deriveFaceFrame, planeRefLabel, type SketchPlaneId, type SketchPlaneRef } from "../document/planes";
 import type {
   DistanceRef,
@@ -1714,7 +1715,7 @@ export async function applyOperation(ctx: AgentContext, op: Operation): Promise<
 /** The open document's ground truth: a part's Document, or an assembly's
  *  AssemblyDoc (instances, mates, relations, variables). */
 export function getDocument(ctx: AgentContext): Document | AssemblyDoc {
-  return ctx.getAssembly()?.assembly ?? ctx.getDoc();
+  return ctx.getAssembly()?.assembly ?? withoutPictures(ctx.getDoc());
 }
 
 export function getSelection(ctx: AgentContext): Selection[] {

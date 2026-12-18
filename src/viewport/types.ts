@@ -60,6 +60,14 @@ export interface RenderPlane {
   color: number;
 }
 
+/** Picking spots on a plane to size its background image by: clicks anywhere
+ *  report their (u, v) on `frame` until this is cleared. */
+export interface PlaneCalibration {
+  frame: PlaneFrameData;
+  /** The spots picked so far (0–2), marked on the plane. */
+  points: [number, number][];
+}
+
 export type TransformMode = "translate" | "rotate" | "scale";
 
 /** The live state of the Transform gizmo: which body it sits on, its rotation /
@@ -153,7 +161,7 @@ export interface ViewportApi {
   /** Switch the camera between perspective and orthographic projection,
    *  preserving the current view (position/target and apparent scale). */
   setProjection(mode: "perspective" | "orthographic"): void;
-  /** Orient the camera face-on to `frame` (looking down its normal, up = vAxis).
+  /** Orient the camera face-on to `frame` (its sketch as drawn: uAxis right, vAxis up).
    *  Aims at `aim` when given — the point the user actually clicked to start the
    *  sketch — else the frame origin, and keeps the current viewing distance so
    *  entering a sketch doesn't yank the camera to a fixed far standoff. */

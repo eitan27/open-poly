@@ -47,6 +47,7 @@ import type {
   PatternDirRef,
   PatternFeature,
   PlaneFeature,
+  PlaneImage,
   PlaneMethod,
   RevolveAxis,
   RevolveFeature,
@@ -411,6 +412,7 @@ export function addPlane(
     angleAxis?: "u" | "v";
     angle?: string;
     points?: [number, number, number][];
+    image?: PlaneImage | null;
   },
 ): { doc: Document; id: string } {
   const ordinal = doc.features.filter((f) => f.type === "plane").length + 1;
@@ -426,6 +428,7 @@ export function addPlane(
     angleAxis: spec.angleAxis,
     angle: spec.angle,
     points: spec.points,
+    ...(spec.image ? { image: spec.image } : {}),
     // Random even when the user has pinned a new-body colour: this tints the
     // translucent plane WIDGET, and planes all sharing one colour would make
     // them hard to tell apart in the viewport.
@@ -913,6 +916,8 @@ export function updatePlane(
     angleAxis?: "u" | "v";
     angle?: string;
     points?: [number, number, number][];
+    /** null removes it; left out, it stays as it is. */
+    image?: PlaneImage | null;
   },
 ): Document {
   return mapFeature(doc, id, (f) =>
@@ -926,6 +931,7 @@ export function updatePlane(
           angleAxis: spec.angleAxis,
           angle: spec.angle,
           points: spec.points,
+          image: spec.image === undefined ? f.image : (spec.image ?? undefined),
         }
       : f,
   );
@@ -1445,7 +1451,11 @@ export function renameInFeatures(doc: Document, rename: (expr: string) => string
     }
     return value;
   };
-  return { ...doc, features: walk(doc.features) as Document["features"] };
+  return {
+    ...doc,
+    features: walk(doc.features) as Document["features"],
+    ...(doc.datumImages ? { datumImages: walk(doc.datumImages) as Document["datumImages"] } : {}),
+  };
 }
 
 export function removeVariable<T extends WithVariables>(doc: T, id: string): T {

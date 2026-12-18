@@ -1,0 +1,88 @@
+/* A plane dialog's Background section (PlaneImageSection.tsx). */
+.plane-image {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+/* Under a reference plane's own fields: set apart from them. */
+.plane-dialog-divided .plane-image {
+  padding-top: 8px;
+  border-top: 1px solid var(--border-control);
+}
+
+.plane-image input[type="range"] {
+  width: 90px;
+  accent-color: var(--accent);
+}
+
+.plane-image-menu {
+  position: relative;
+}
+
+/* Sized and coloured as the dialogs' <select>s. */
+.plane-image-select {
+  display: flex;
+  justify-content: space-between;
+  gap: 6px;
+  width: 98px;
+  padding: 4px 6px;
+  font-size: 13px;
+  color: var(--text-2);
+  background: var(--bg-sunken);
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  cursor: pointer;
+}
+
+.plane-image-select:disabled {
+  cursor: default;
+}
+
+.plane-image-select > span:first-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.plane-image-options {
+  position: absolute;
+  top: calc(100% + 3px);
+  right: 0;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  min-width: 100%;
+  padding: 4px;
+  background: var(--bg-control);
+  border: 1px solid var(--border-control);
+  border-radius: 6px;
+}
+
+.plane-image-options button {
+  padding: 5px 8px;
+  font-size: 12px;
+  text-align: left;
+  white-space: nowrap;
+  color: var(--text-2);
+  background: transparent;
+  border: 0;
+  border-radius: 4px;
+  cursor: pointer;
+}
+
+.plane-image-options button:hover,
+.plane-image-options button:focus-visible {
+  background: var(--accent-surface);
+  color: var(--accent-palest);
+}
+
+.plane-image-distance {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.plane-image .plane-image-distance input:not([type]) {
+  width: 58px;
+}

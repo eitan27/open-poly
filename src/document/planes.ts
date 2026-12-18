@@ -152,6 +152,11 @@ export function frameFromPointNormal(origin: Vec3, normal: Vec3): PlaneFrameData
   return { origin, uAxis: u, vAxis: v, normal: n };
 }
 
+/** The side to look at a plane from to see its sketch as drawn: u to the right,
+ *  v up. That's the normal, except on a left-handed frame — Front's, and any
+ *  plane based on it — where the normal's side shows everything mirrored. */
+export const facingDir = (frame: PlaneFrameData): Vec3 => norm(cross(frame.uAxis, frame.vAxis));
+
 const dot3 = (a: Vec3, b: Vec3) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 const add3 = (a: Vec3, b: Vec3): Vec3 => [a[0] + b[0], a[1] + b[1], a[2] + b[2]];
 const sub3 = (a: Vec3, b: Vec3): Vec3 => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];

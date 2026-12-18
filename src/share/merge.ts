@@ -18,6 +18,7 @@
 // name, become a conflict: only one of two variables named `width` can stay.
 //
 // Pure code, Node-tested.
+import { PLANES, type SketchPlaneId } from "../document/planes";
 import type { Document } from "../document/types";
 import type { AssemblyDoc } from "../assembly/types";
 
@@ -220,9 +221,13 @@ const ATOMIC_FEATURES = new Set(["sketch"]);
 
 const atomic = (path: Path, values: unknown[]) =>
   // A sketch (a timeline step of type sketch) merges as a whole.
-  path.length === 3 &&
-  path[1] === "features" &&
-  values.some((v) => isObj(v) && typeof v.type === "string" && ATOMIC_FEATURES.has(v.type));
+  (path.length === 3 &&
+    path[1] === "features" &&
+    values.some((v) => isObj(v) && typeof v.type === "string" && ATOMIC_FEATURES.has(v.type))) ||
+  // So does a plane's background image: one side's picture at the size the
+  // other calibrated for a different one would be wrong.
+  (path.length === 3 && path[1] === "datumImages") ||
+  (path.length === 4 && path[1] === "features" && path[3] === "image");
 
 /** An instance's placement is re-solved from its mates on load: two different
  *  solved placements aren't worth asking about. */
@@ -319,6 +324,7 @@ function labelOf(group: string, ...versions: (Version | undefined)[]): string {
   if (group === "name") return "Document name";
   const [where, list, key] = group.split("/");
   if (list === "parts") return "Part appearance";
+  if (list === "datumImages") return key ? `${PLANES[key as SketchPlaneId]?.label ?? key} plane image` : "Plane images";
   if (key?.startsWith("name:")) return `Variable “${key.slice(5)}”`;
   const id = key?.slice(1);
   for (const v of versions) {
@@ -365,6 +371,12 @@ export function changesBetween(from: Version, to: Version): Change[] {
   }
   if (!same(from.doc.parts ?? {}, to.doc.parts ?? {})) {
     out.push({ group: "doc/parts", label: "Part appearance", kind: "changed" });
+  }
+  for (const id of Object.keys(PLANES) as SketchPlaneId[]) {
+    const [was, is] = [from.doc.datumImages?.[id], to.doc.datumImages?.[id]];
+    if (same(was, is)) continue;
+    const group = `doc/datumImages/${id}`;
+    out.push({ group, label: labelOf(group), kind: !was ? "added" : !is ? "removed" : "changed" });
   }
   return out;
 }
