@@ -8,9 +8,11 @@ import { kernelWasmModule } from "./wasmModule";
 
 // A build worker silent for this long has died without saying so (a browser
 // can kill one for its memory with no `error` event): its part fails, and the
-// queue moves on. Generous, since one big boolean on a phone can run a while
-// with nothing to report.
-const SILENT_WORKER_MS = 3 * 60_000;
+// queue moves on. A healthy worker says nothing while it's inside one feature
+// (OCCT runs synchronously, so it can't post a heartbeat), and one big boolean
+// or loft on a slow phone can take minutes: so this is long, and a dead
+// worker is rare enough that waiting it out is the cheaper mistake.
+const SILENT_WORKER_MS = 10 * 60_000;
 
 export const runIsolated = isolatedRunner(
   () => new KernelClient({ module: kernelWasmModule(), idleTimeoutMs: SILENT_WORKER_MS }),

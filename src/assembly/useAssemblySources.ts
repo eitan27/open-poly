@@ -85,7 +85,7 @@ export async function readSource(
   // A part that stopped the page last time isn't built into the same crash
   // again: it fails alone, and the rest of the assembly still opens.
   const key = buildKey(docId, rec.updatedAt);
-  if (partBuildGuard.crashedBefore(key))
+  if (await partBuildGuard.crashedBefore(key))
     return { status: "error", name: rec.name, message: CRASHED_BEFORE, updatedAt: rec.updatedAt };
   let meshes: { id: string; mesh: ShapeMeshPayload }[];
   onBuilding?.(rec.name);

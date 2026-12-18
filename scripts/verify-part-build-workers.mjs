@@ -387,7 +387,12 @@ const afterHeaps = [];
 after.on("console", (m) => {
   if (/built a part in its own worker/.test(m.text())) afterHeaps.push(m.text());
 });
-await after.addInitScript((key) => localStorage.setItem("openpoly.partBuild.running", key), `${lastId}@${lastUpdated}`);
+// Each page writes its own note; one from a page that's gone (it holds no
+// Web Lock) is a crash.
+await after.addInitScript(
+  (key) => localStorage.setItem("openpoly.partBuild.running.gone-page", key),
+  `${lastId}@${lastUpdated}`,
+);
 await page.goto("about:blank");
 await after.goto(URL, { waitUntil: "domcontentloaded" });
 await after.waitForFunction(() => window.__openpoly);

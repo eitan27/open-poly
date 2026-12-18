@@ -107,17 +107,29 @@ function ensureOC(): Promise<void> {
     // instantiation (a fresh heap) happens here.
     const init = opencascade as unknown as EmscriptenInit;
     const module = precompiled;
-    ocReady = init({
-      locateFile: () => opencascadeWasm,
-      ...(module
-        ? {
-            instantiateWasm: (imports, receive) => {
-              void WebAssembly.instantiate(module, imports).then((instance) => receive(instance, module));
-              return {};
-            },
-          }
-        : {}),
-    }).then((OC) => {
+    // emscripten's factory never settles if a custom instantiation fails (a
+    // phone that can't spare a new heap: "Out of memory: Cannot allocate Wasm
+    // memory"), so that failure rejects the load itself, and every request
+    // gets an error answer instead of waiting forever.
+    let failInstantiate: (reason: unknown) => void = () => {};
+    const instantiateFailed = new Promise<never>((_, reject) => (failInstantiate = reject));
+    ocReady = Promise.race([
+      init({
+        locateFile: () => opencascadeWasm,
+        ...(module
+          ? {
+              instantiateWasm: (imports, receive) => {
+                WebAssembly.instantiate(module, imports).then(
+                  (instance) => receive(instance, module),
+                  (err) => failInstantiate(err),
+                );
+                return {};
+              },
+            }
+          : {}),
+      }),
+      instantiateFailed,
+    ]).then((OC) => {
       setOC(OC as Parameters<typeof setOC>[0]);
     });
   }
