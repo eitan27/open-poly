@@ -10,6 +10,10 @@ import type {
 } from "./types";
 
 export type KernelRequest =
+  // Sent first, before any other request, by a client given a precompiled
+  // module (wasmModule.ts): the worker instantiates it instead of fetching and
+  // compiling the .wasm itself. No reply.
+  | { id: number; op: "init"; module: WebAssembly.Module }
   | { id: number; op: "regenerate"; features: ResolvedFeature[] }
   | { id: number; op: "export"; features: ResolvedFeature[]; bodyId: string; format: ExportFormat }
   | { id: number; op: "interfere"; docs: InterferenceDoc[]; frames: InterferencePair[][]; withMesh: boolean };
@@ -17,7 +21,16 @@ export type KernelRequest =
 export type KernelResponse =
   // `warnings` are non-fatal, keyed by FEATURE id: references that had to be
   // re-matched geometrically (name churn from an upstream edit) or were lost.
-  | { id: number; ok: true; op: "regenerate"; results: RegenFeatureResult[]; warnings: Record<string, string> }
+  // `heapBytes`: the size of the worker's WASM heap when the regen finished.
+  // A WASM heap only grows, so this is also its peak so far.
+  | {
+      id: number;
+      ok: true;
+      op: "regenerate";
+      results: RegenFeatureResult[];
+      warnings: Record<string, string>;
+      heapBytes?: number;
+    }
   // Streamed ahead of the final "regenerate": one body's result the moment it's
   // meshed, so the viewport can paint the model progressively instead of waiting
   // for the whole fold. The final "regenerate" message is still authoritative

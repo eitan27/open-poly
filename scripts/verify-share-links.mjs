@@ -276,6 +276,11 @@ await owner.page.keyboard.press("Escape");
 const third = await person("third", asmLink);
 await third.page.locator(".view-only-badge").waitFor({ timeout: 20000 });
 await ready(third.page);
+// Each part builds in a worker of its own (kernel/partBuilds.ts), which can
+// land just after the status chip settles: give the card time to clear.
+await third.page
+  .waitForFunction(() => !document.querySelector(".build-progress"), null, { timeout: 20000 })
+  .catch(() => {});
 await shot(third.page, "viewer-assembly");
 const asmProgress = await third.page.evaluate(() => window.__progressSeen);
 console.log("  assembly progress:", JSON.stringify(asmProgress));

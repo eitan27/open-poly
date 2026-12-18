@@ -4,7 +4,7 @@
 // meshes every part record caches), so showing one needs no kernel work at all
 // — except for a document that has never been built on this device (it came
 // down from Drive and was never opened). That one is built here, through the
-// same kernel worker, and the meshes are written back to its record so the next
+// a worker of its own, and the meshes are written back to its record so the next
 // open is instant. The worker's caches are content-keyed, so building another
 // document's features beside the open (empty) part model is safe.
 //
@@ -18,6 +18,7 @@ import { DEFAULT_SOLID_COLOR } from "../document/colors";
 import type { Document } from "../document/types";
 import type { ShapeMeshPayload } from "../kernel/types";
 import { listMeta, loadDoc, putMeshesIfUnchanged } from "../storage/db";
+import { buildKey, CRASHED_BEFORE, partBuildGuard } from "../kernel/buildGuard";
 
 export interface SourcePart {
   partId: string;
@@ -38,8 +39,10 @@ export type SourceState =
   | { status: "error"; name: string; message: string }
   | { status: "ready"; name: string; updatedAt: number; parts: SourcePart[] };
 
-/** Builds a part document's bodies; null until the kernel is up. */
-export type BuildDocument = (doc: Document) => Promise<{ id: string; mesh: ShapeMeshPayload }[]>;
+/** Builds a part document's bodies; null until the kernel is up. `guardKey`
+ *  (kernel/buildGuard.ts) names the build, so one that stops the page is
+ *  skipped the next time instead of crashing it again. */
+export type BuildDocument = (doc: Document, guardKey?: string) => Promise<{ id: string; mesh: ShapeMeshPayload }[]>;
 
 /** One document's parts, named and coloured as its own Parts list shows them. */
 export function sourceParts(doc: Document, meshes: { id: string; mesh: ShapeMeshPayload }[]): SourcePart[] {
@@ -78,10 +81,14 @@ export async function readSource(
   if (rec.meshes)
     return { status: "ready", name: rec.name, updatedAt: rec.updatedAt, parts: sourceParts(doc, rec.meshes) };
   if (!build) return { status: "building", name: rec.name };
+  // A part that stopped the page last time isn't built into the same crash
+  // again: it fails alone, and the rest of the assembly still opens.
+  const key = buildKey(docId, rec.updatedAt);
+  if (partBuildGuard.crashedBefore(key)) return { status: "error", name: rec.name, message: CRASHED_BEFORE };
   let meshes: { id: string; mesh: ShapeMeshPayload }[];
   onBuilding?.(rec.name);
   try {
-    meshes = await build(doc);
+    meshes = await build(doc, key);
   } catch (e) {
     return { status: "error", name: rec.name, message: String((e as Error)?.message ?? e) };
   }

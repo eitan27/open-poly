@@ -11,6 +11,9 @@ import {
   type ReactNode,
 } from "react";
 import { KernelClient } from "./kernel/KernelClient";
+import { formatMB, MEMORY_DEBUG, runIsolated } from "./kernel/partBuilds";
+import { isOutOfMemory, partBuildGuard, TOO_BIG } from "./kernel/buildGuard";
+import { kernelWasmModule } from "./kernel/wasmModule";
 import { assertNever } from "./lib/assertNever";
 import { clamp } from "./lib/clamp";
 import { formatRounded3 } from "./lib/format";
@@ -2287,32 +2290,55 @@ export default function App() {
   }, [activeId, docsDialogOpen, syncRevision, foldersRevision]);
 
   // --- The assembly workspace (src/assembly/, docs/ASSEMBLY-PLAN.md) ---------
-  // Builds a part document that has never been built on this device, through
-  // the same worker (its caches are content-keyed, so this can't disturb the
-  // open document's).
+  // Builds a part document that has never been built on this device (an
+  // assembly's sources, an inserted part), each in a worker of its own that is
+  // ended as soon as it's done, one at a time (kernel/isolatedBuild.ts): a
+  // WASM heap never shrinks, so building them all in one worker made its
+  // memory the SUM of every part, which a phone can't hold.
   const buildDocument = useMemo<BuildDocument | null>(() => {
-    const kernel = kernelRef.current;
-    if (!ready || !kernel) return null;
-    return async (d) => {
-      const { results } = await kernel.regenerate(resolveDocument(d).features, undefined, undefined, (step) => {
-        if (loadWatchRef.current)
-          setRegenStep({ ...step, name: d.features.find((f) => f.id === step.featureId)?.name });
+    if (!ready) return null;
+    // A part that fails here, however it fails (runs out of memory, its
+    // worker dies or stops answering), rejects: only its instances show the
+    // problem, the rest of the assembly still opens, and nothing half-built
+    // is saved as its meshes. See kernel/buildGuard.ts for a page crash.
+    return (d, guardKey) =>
+      runIsolated(async (kernel) => {
+        if (guardKey) partBuildGuard.begin(guardKey);
+        try {
+          const { results, heapBytes } = await kernel.regenerate(
+            resolveDocument(d).features,
+            undefined,
+            undefined,
+            (step) => {
+              if (loadWatchRef.current)
+                setRegenStep({ ...step, name: d.features.find((f) => f.id === step.featureId)?.name });
+            },
+          );
+          if (heapBytes !== undefined) console.info(`[kernel] built a part in its own worker: ${formatMB(heapBytes)}`);
+          if (results.some((r) => !r.ok && isOutOfMemory(r.error))) throw new Error(TOO_BIG);
+          return results.flatMap((r) => (r.ok ? [{ id: r.id, mesh: r.mesh }] : []));
+        } catch (e) {
+          const message = String((e as Error)?.message ?? e);
+          console.warn(`[kernel] a part failed to build in its own worker: ${message}`);
+          throw isOutOfMemory(message) ? new Error(TOO_BIG) : e;
+        } finally {
+          if (guardKey) partBuildGuard.end(guardKey);
+          if (loadWatchRef.current) setRegenStep(null);
+        }
       });
-      if (loadWatchRef.current) setRegenStep(null);
-      return results.flatMap((r) => (r.ok ? [{ id: r.id, mesh: r.mesh }] : []));
-    };
   }, [ready]);
-  /** Build a part model as an update would leave it (share/buildCheck.ts). */
+  /** Build a part model as an update would leave it (share/buildCheck.ts),
+   *  in a worker of its own like buildDocument. */
   const checkBuild = useMemo<BuildCheck | null>(() => {
-    const kernel = kernelRef.current;
-    if (!ready || !kernel) return null;
-    return async (d) => {
-      const { results } = await kernel.regenerate(resolveDocument(d).features);
-      return {
-        built: new Set(results.flatMap((r) => (r.ok ? [r.id] : []))),
-        failed: results.flatMap((r) => (r.ok ? [] : [{ id: r.id, error: r.error }])),
-      };
-    };
+    if (!ready) return null;
+    return (d) =>
+      runIsolated(async (kernel) => {
+        const { results } = await kernel.regenerate(resolveDocument(d).features);
+        return {
+          built: new Set(results.flatMap((r) => (r.ok ? [r.id] : []))),
+          failed: results.flatMap((r) => (r.ok ? [] : [{ id: r.id, error: r.error }])),
+        };
+      });
   }, [ready]);
   // Its state and behaviour live in useAssemblyWorkspace; App reads what to
   // show in the shared Viewport, panel and toolbar from it.
@@ -2565,7 +2591,9 @@ export default function App() {
   // Own the worker's lifecycle here so each mount cycle (incl. StrictMode's
   // mount/unmount/remount) gets a fresh, live kernel rather than a disposed one.
   useEffect(() => {
-    const kernel = new KernelClient();
+    // The OCCT module is compiled once (kernel/wasmModule.ts) and shared with
+    // every short-lived build worker (kernel/partBuilds.ts).
+    const kernel = new KernelClient({ module: kernelWasmModule() });
     kernelRef.current = kernel;
     setReady(true);
     return () => {
@@ -2705,7 +2733,8 @@ export default function App() {
             setRegenStep({ ...step, name: docRef.current.features.find((f) => f.id === step.featureId)?.name });
           },
         )
-        .then(({ results, warnings: regenWarnings }) => {
+        .then(({ results, warnings: regenWarnings, heapBytes }) => {
+          if (MEMORY_DEBUG && heapBytes !== undefined) console.info(`[kernel] main worker: ${formatMB(heapBytes)}`);
           if (cancelled) return;
           const nextMeshes: { id: string; mesh: FeatureMesh["mesh"] }[] = [];
           const regenErrors: Record<string, string> = { ...resolved.errors };
@@ -6988,6 +7017,16 @@ export default function App() {
           meshProgress,
         )
       : partProgress(regenStep, meshProgress);
+  // ?memdebug: the engine's memory beside what it's building (kernel/partBuilds.ts).
+  const buildProgressShown =
+    buildProgressView && MEMORY_DEBUG && regenStep?.heapBytes !== undefined
+      ? {
+          ...buildProgressView,
+          detail: [buildProgressView.detail, `engine memory ${formatMB(regenStep.heapBytes)}`]
+            .filter(Boolean)
+            .join(" · "),
+        }
+      : buildProgressView;
 
   // How far a long rebuild has got, when the worker reports it. Kept beside the
   // spinner: the glyph says "working", this says "and how far".
@@ -8804,7 +8843,7 @@ export default function App() {
               )}
             </aside>
             <main className="viewport" ref={viewportElRef}>
-              {buildProgressView && <BuildProgress key={activeId ?? ""} view={buildProgressView} />}
+              {buildProgressShown && <BuildProgress key={activeId ?? ""} view={buildProgressShown} />}
               <Viewport
                 // An assembly's instances are whole-body picks: the selection is
                 // shown as the whole-body highlight, and the gizmo moves the one
