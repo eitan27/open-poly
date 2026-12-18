@@ -34,6 +34,8 @@ export interface BuildGuard {
   end(key: string): void;
   /** The page is going away on purpose: an unfinished build isn't a crash. */
   leaving(): void;
+  /** Give a build that crashed before another try (the user asked to). */
+  forget(key: string): void;
 }
 
 export function buildGuard(store: GuardStore | null): BuildGuard {
@@ -69,6 +71,11 @@ export function buildGuard(store: GuardStore | null): BuildGuard {
         if (store?.getItem(RUNNING) === key) store.removeItem(RUNNING);
       }),
     leaving: () => safe(() => store?.removeItem(RUNNING)),
+    forget: (key) =>
+      safe(() => {
+        const list = read();
+        if (list.includes(key)) store?.setItem(CRASHED, JSON.stringify(list.filter((k) => k !== key)));
+      }),
   };
 }
 

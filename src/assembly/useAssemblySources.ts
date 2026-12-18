@@ -36,7 +36,8 @@ export type SourceState =
   | { status: "loading" }
   | { status: "building"; name: string }
   | { status: "missing" }
-  | { status: "error"; name: string; message: string }
+  /** `updatedAt`: the saved version that failed. A newer one is tried again. */
+  | { status: "error"; name: string; message: string; updatedAt?: number }
   | { status: "ready"; name: string; updatedAt: number; parts: SourcePart[] };
 
 /** Builds a part document's bodies; null until the kernel is up. `guardKey`
@@ -76,7 +77,7 @@ export async function readSource(
   try {
     doc = migrateDocument(rec.doc);
   } catch {
-    return { status: "error", name: rec.name, message: "This document is corrupted." };
+    return { status: "error", name: rec.name, message: "This document is corrupted.", updatedAt: rec.updatedAt };
   }
   if (rec.meshes)
     return { status: "ready", name: rec.name, updatedAt: rec.updatedAt, parts: sourceParts(doc, rec.meshes) };
@@ -84,13 +85,19 @@ export async function readSource(
   // A part that stopped the page last time isn't built into the same crash
   // again: it fails alone, and the rest of the assembly still opens.
   const key = buildKey(docId, rec.updatedAt);
-  if (partBuildGuard.crashedBefore(key)) return { status: "error", name: rec.name, message: CRASHED_BEFORE };
+  if (partBuildGuard.crashedBefore(key))
+    return { status: "error", name: rec.name, message: CRASHED_BEFORE, updatedAt: rec.updatedAt };
   let meshes: { id: string; mesh: ShapeMeshPayload }[];
   onBuilding?.(rec.name);
   try {
     meshes = await build(doc, key);
   } catch (e) {
-    return { status: "error", name: rec.name, message: String((e as Error)?.message ?? e) };
+    return {
+      status: "error",
+      name: rec.name,
+      message: String((e as Error)?.message ?? e),
+      updatedAt: rec.updatedAt,
+    };
   }
   // Saved back only if nothing changed meanwhile; either way these meshes are
   // what the record held when it was read, so they're right to show now.
@@ -113,6 +120,9 @@ export function useAssemblySources({
   settled: boolean;
   /** Re-read every source whose saved version moved on. */
   refresh: () => void;
+  /** Try these failed sources again now, as saved, even one that stopped the
+   *  page before. */
+  retry: (docIds: string[]) => void;
 } {
   const [sources, setSources] = useState<ReadonlyMap<string, SourceState>>(new Map());
   // Which assembly `sources` was loaded for. Until the reset below lands, the
@@ -134,6 +144,8 @@ export function useAssemblySources({
   buildRef.current = build;
   const buildReady = !!build;
   const [refreshTick, setRefreshTick] = useState(0);
+  // Failed sources the user asked to try again: the next pass reads them.
+  const retrying = useRef(new Set<string>());
 
   // A different assembly (or none): forget everything. Declared before the
   // load pass, so it runs first in the same commit.
@@ -162,7 +174,12 @@ export function useAssemblySources({
           cur.status === "loading" ||
           (cur.status === "building" && buildReady) ||
           (cur.status === "ready" && (!meta || meta.updatedAt !== cur.updatedAt)) ||
-          (cur.status === "missing" && !!meta);
+          (cur.status === "missing" && !!meta) ||
+          // A failed one: asked to try again, or a newer version arrived
+          // (edited in another tab, synced from Drive).
+          (cur.status === "error" &&
+            (retrying.current.has(id) || (!!meta && cur.updatedAt !== undefined && meta.updatedAt !== cur.updatedAt)));
+        retrying.current.delete(id);
         if (!stale) continue;
         inFlight.current.add(id);
         if (!cur) update((m) => m.set(id, { status: "loading" }));
@@ -188,6 +205,15 @@ export function useAssemblySources({
 
   // Live references: catch up with edits made elsewhere when the tab regains focus.
   const refresh = useCallback(() => setRefreshTick((t) => t + 1), []);
+  const retry = useCallback((ids: string[]) => {
+    for (const id of ids) {
+      const cur = sourcesRef.current.get(id);
+      if (cur?.status !== "error") continue;
+      if (cur.updatedAt !== undefined) partBuildGuard.forget(buildKey(id, cur.updatedAt));
+      retrying.current.add(id);
+    }
+    setRefreshTick((t) => t + 1);
+  }, []);
   useEffect(() => {
     if (!assemblyId) return;
     const onVisible = () => {
@@ -207,5 +233,5 @@ export function useAssemblySources({
       const s = sources.get(id);
       return s && s.status !== "loading" && s.status !== "building";
     });
-  return { sources, settled, refresh };
+  return { sources, settled, refresh, retry };
 }

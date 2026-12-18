@@ -2359,6 +2359,7 @@ export default function App() {
     asmSources,
     asmSourcesSettled,
     refreshSources,
+    retrySources,
     asmTransformEdit,
     asmVariables,
     asmVariablesOpen,
@@ -8627,6 +8628,7 @@ export default function App() {
                     assembly={assembly}
                     showShortcuts={showShortcuts}
                     sources={asmSources}
+                    onRetrySources={retrySources}
                     selectedIds={asmSelectedSet}
                     onSelect={(id, additive) =>
                       setAsmSelected((cur) =>

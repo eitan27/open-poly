@@ -333,6 +333,36 @@ check(
   faultSaved.join(", "),
 );
 check("no build worker is left over", faulty.workers().length === 1, `${faulty.workers().length} alive`);
+// The summary line at the top of Instances: tap for the full reasons.
+const summary = faulty.locator(".asm-problems-toggle");
+check(
+  "a summary line names how many part documents failed",
+  (await summary.textContent())?.includes("2 part documents couldn't be built on this device"),
+  await summary.textContent(),
+);
+await summary.click();
+const reasons = await faulty.locator(".asm-problems li").evaluateAll((els) => els.map((e) => e.textContent));
+await faulty.screenshot({ path: `${SHOTS}/part-build-workers-summary.png` });
+check(
+  "…tapped, it lists each one's reason in full and its instance count",
+  reasons.length === 2 &&
+    reasons.some((r) => /simulated: worker killed/.test(r)) &&
+    reasons.some((r) => /Too big to build on this device: the geometry engine ran out of memory\./.test(r)) &&
+    reasons.every((r) => r.includes(`${LOOSE + 1} instances`)),
+  JSON.stringify(reasons),
+);
+// Try again: the wrapped Worker only breaks the 2nd and 3rd, so these build.
+faultHeaps.length = 0;
+await faulty.locator(".asm-problems-retry").click();
+for (let i = 0; i < 400 && faultHeaps.length < 2; i++) await faulty.waitForTimeout(300);
+await faulty.waitForTimeout(800);
+check(
+  "Try again builds them, and the summary goes",
+  faultHeaps.length === 2 &&
+    (await faulty.locator(".asm-problems").count()) === 0 &&
+    (await faulty.locator(".asm-source.bad").count()) === 0,
+  `${faultHeaps.length} builds, ${await faulty.locator(".asm-source.bad").count()} rows still bad`,
+);
 await faulty.close();
 
 // --- A page that died mid-build skips that part next time -----------------
@@ -380,6 +410,32 @@ check(
 check("…and the rest build", afterHeaps.length === PARTS - 1, `${afterHeaps.length} builds`);
 await after.waitForTimeout(500);
 check("only the main worker is left", after.workers().length === 1, `${after.workers().length} alive`);
+// A newer version of the skipped document (an edit in another tab, a Drive
+// sync) gets a fresh try when the tab regains focus.
+await after.evaluate(
+  (id) =>
+    new Promise((resolve) => {
+      const req = indexedDB.open("open-poly");
+      req.onsuccess = () => {
+        const t = req.result.transaction(["documents", "meta"], "readwrite");
+        const docs = t.objectStore("documents");
+        const meta = t.objectStore("meta");
+        docs.get(id).onsuccess = (e) => docs.put({ ...e.target.result, updatedAt: e.target.result.updatedAt + 1 });
+        meta.get(id).onsuccess = (e) => meta.put({ ...e.target.result, updatedAt: e.target.result.updatedAt + 1 });
+        t.oncomplete = () => resolve();
+      };
+    }),
+  lastId,
+);
+afterHeaps.length = 0;
+await after.evaluate(() => window.dispatchEvent(new Event("focus")));
+for (let i = 0; i < 200 && afterHeaps.length < 1; i++) await after.waitForTimeout(300);
+await after.waitForTimeout(800);
+check(
+  "a newer version of a failed part is tried again on focus",
+  afterHeaps.length === 1 && (await after.locator(".asm-source.bad").count()) === 0,
+  `${afterHeaps.length} builds, ${await after.locator(".asm-source.bad").count()} rows still bad`,
+);
 // Leave this browser profile as it was for the next run.
 await after.evaluate(() => localStorage.removeItem("openpoly.partBuild.crashed"));
 

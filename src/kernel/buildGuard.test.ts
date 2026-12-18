@@ -56,6 +56,15 @@ describe("buildGuard", () => {
     expect(g.crashedBefore("d@0")).toBe(false);
   });
 
+  it("forget gives a crashed build another try", () => {
+    const store = memoryStore();
+    buildGuard(store).begin("a@1");
+    const g = buildGuard(store);
+    g.forget("a@1");
+    expect(g.crashedBefore("a@1")).toBe(false);
+    expect(buildGuard(store).crashedBefore("a@1")).toBe(false);
+  });
+
   it("works with no storage at all", () => {
     const g = buildGuard(null);
     g.begin("a@1");
