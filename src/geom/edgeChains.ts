@@ -1,7 +1,7 @@
 // Expanding a stored edge selection to the whole smooth curve it names.
 //
-// A faceted round wall's rim is not one circle to the kernel — it is N tiny
-// straight segments, like a dotted line. Clicking it selects the whole ring
+// The rim of a round wall made of flats (an import, a thread) is not one circle to
+// the kernel — it is N tiny straight segments, like a dotted line. Clicking it selects the whole ring
 // (that's what the chain grouping is for), but the feature is SAVED as the literal
 // list of segment names. So the saved list is a lossy encoding of "the rim": it
 // records the segments the rim happened to have when you clicked.

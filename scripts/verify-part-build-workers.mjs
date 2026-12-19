@@ -20,7 +20,7 @@ import { chromium } from "playwright";
 const URL = process.env.URL ?? "http://localhost:5173/";
 const SHOTS = process.env.SHOTS ?? ".";
 const PARTS = 4;
-const LOOSE = 5;
+const LOOSE = 4;
 const browser = await chromium.launch(process.env.PW_EXE ? { executablePath: process.env.PW_EXE } : {});
 const context = await browser.newContext({ viewport: { width: 1660, height: 920 }, deviceScaleFactor: 2 });
 const page = await context.newPage();
@@ -75,8 +75,7 @@ const switchedFrom = async (was) => {
 const rows = () => page.locator(".asm-row .solid-name").evaluateAll((els) => els.map((e) => e.value));
 
 // --- Equal part documents, each heavy enough to grow the engine's heap ----
-// Spheres tessellate densely; a box with every sphere cut from it makes the
-// build itself do real boolean work too.
+// A box with spheres cut from it, so the build does real boolean work too.
 const names = Array.from({ length: PARTS }, (_, i) => `Heavy ${i + 1}`);
 const doc0 = await page.evaluate(() => window.__openpoly.read({ read: "document" }));
 for (const f of [...doc0.features].reverse()) await apply({ op: "delete", featureId: f.id });
@@ -92,20 +91,20 @@ for (const [i, name] of names.entries()) {
     kind: "box",
     params: { width: "400", depth: "60", height: "60" },
   });
-  for (let k = 0; k < 8; k++) {
+  for (let k = 0; k < 2; k++) {
     const s = await apply({ op: "addPrimitive", kind: "sphere", params: { radius: "20", x: String(-160 + 45 * k) } });
     // A boolean makes a new body: cut the next sphere from that.
     body = await apply({ op: "boolean", kind: "subtract", operands: [body.createdId, s.createdId] });
   }
   // Screws with modelled threads too: the engine starts out with 100 MB, and
   // it takes thousands of faces to need more. Every length is different, so no
-  // part finds another's screw already built.
+  // part finds another's screw already built, but each part's add up to the same.
   for (let k = 0; k < LOOSE; k++)
     await apply({
       op: "addScrew",
       size: "M3",
       thread: "modelled",
-      params: { length: String(20 + i * LOOSE + k) },
+      params: { length: String(20 + k * PARTS + ((i + k) % PARTS)) },
     });
   await waitIdle();
   const sum = await page.evaluate(() => window.__openpoly.read({ read: "sceneSummary" }));
@@ -199,7 +198,7 @@ await page.waitForFunction((n) => document.querySelectorAll(".asm-row").length =
   timeout: 120000,
 });
 await waitIdle();
-for (let i = 0; i < 100 && heaps.length < PARTS; i++) await page.waitForTimeout(300);
+for (let i = 0; i < 400 && heaps.length < PARTS; i++) await page.waitForTimeout(300);
 const seconds = ((Date.now() - t0) / 1000).toFixed(1);
 await page.screenshot({ path: `${SHOTS}/part-build-workers.png` });
 

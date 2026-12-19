@@ -9,8 +9,8 @@
 // enumerated are the most granular subregions: a box with interior edge-to-edge
 // lines yields each cell as its own selectable region. Outlines are in 2D (uv);
 // used both for the clickable fill and for area display. Curved boundaries are
-// emitted as fine polylines (the kernel builds faceted faces, same as it
-// already does for circles).
+// emitted as fine polylines, each edge tagged with the curve it came from so the
+// kernel can build the true one (geom/exactLoops).
 import type { SketchEntity, Vec2 } from "./types";
 import type { ProfileSegment } from "../kernel/types";
 import { sampleArc, sampleCircle, sampleSpline } from "./sketchTools";

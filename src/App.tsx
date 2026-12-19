@@ -498,8 +498,8 @@ const constraintSelections = (sketchId: string, entities: SketchEntity[], c: Ske
 };
 
 /** True when this face is one facet of a FACETED round wall rather than a plain
- *  flat face. Round walls here are polygonal prisms (the kernel's
- *  facetedCylinderShape, and extruded circles), so what looks and picks like a
+ *  flat face. Some round walls are polygonal prisms (threads, imports, meshes
+ *  saved before round walls were true), so what looks and picks like a
  *  cylindrical face is a strip whose tessellation is perfectly planar. The mesh
  *  already groups the whole wall — `clusterId` is what makes one click select
  *  the surface instead of a slice — so the test is that the cluster has several

@@ -18,8 +18,9 @@ tools. A human is watching the same browser. Model deliberately and verifiably.
   produce no body — they're inputs.
 - **Topological naming** is real: faces/edges have **persistent names** that
   survive edits, so reference them by name, not by guessing geometry.
-- **Folded names.** Round walls are faceted (one face per facet) and gears have
-  many faces a tooth, so the scene summary folds runs of numbered names:
+- **Round walls** are one face each (`side0`), their rims one edge. A name from
+  when they were 96 strips (`side37`) still works: it means the whole wall.
+- **Folded names.** Gears and threads have many faces a tooth or turn, so the scene summary folds runs of numbered names:
   `<id>/side{n} (n = 0–339)` stands for `<id>/side0` … `<id>/side339`, and
   `<id>/side{n}∩<id>/side{n+1}` is the edge between neighbours. Always write a
   full name (`<id>/side12`) in a tool call, never the folded pattern. A gear's
@@ -153,13 +154,13 @@ Each side of `add_mate` names ONE entity of that instance's part — `{face}`,
 named edge) — with the names from that part's entry in `parts`. The entity
 gives the connector a frame:
 
-| Entity                                      | Origin                                                      | Z axis                                                                               |
-| ------------------------------------------- | ----------------------------------------------------------- | ------------------------------------------------------------------------------------ |
-| Flat face                                   | its centre                                                  | the **outward** normal                                                               |
-| Round wall (cylinder, hole, faceted 96-gon) | on its axis, mid-length (`anchor` `start`/`end` = its ends) | along the axis, pointing the part's **positive** way (+Z for an upright pin or bore) |
-| Circular edge (a rim)                       | its centre                                                  | the outward normal of the flat face it bounds                                        |
-| Straight edge                               | its midpoint                                                | along it, the part's positive way                                                    |
-| Vertex                                      | the corner                                                  | the part's own Z (and X)                                                             |
+| Entity                      | Origin                                                      | Z axis                                                                               |
+| --------------------------- | ----------------------------------------------------------- | ------------------------------------------------------------------------------------ |
+| Flat face                   | its centre                                                  | the **outward** normal                                                               |
+| Round wall (cylinder, hole) | on its axis, mid-length (`anchor` `start`/`end` = its ends) | along the axis, pointing the part's **positive** way (+Z for an upright pin or bore) |
+| Circular edge (a rim)       | its centre                                                  | the outward normal of the flat face it bounds                                        |
+| Straight edge               | its midpoint                                                | along it, the part's positive way                                                    |
+| Vertex                      | the corner                                                  | the part's own Z (and X)                                                             |
 
 An edge is named after the two faces it joins, sorted and joined with `∩`: on
 a box primitive whose faces are `<id>/+z` (top), `<id>/+y` (back) and so on,
@@ -382,7 +383,7 @@ a rack). The user sees the same in the Interference panel (toolbar).
   lead screws. Model the plain part first, then thread it: a rod (extrude a
   circle) at the thread's major diameter gets its grooves cut in; a hole at the
   minor diameter gets them cut outward. `face` is `{bodyId, faceName}` of the
-  rod's side or the hole's wall — any strip of a faceted round wall will do.
+  rod's side or the hole's wall.
   Leave `params.diameter` out and it's sized from the face. For the other
   half of a pair, pass `match: <the first thread's id>` (a tapped Hole or a
   Screw works too): size, pitch, profile, starts and hand are copied, and

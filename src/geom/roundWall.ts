@@ -3,8 +3,8 @@
 // tessellation) and the kernel (which sees the B-rep), so all three agree on
 // what a picked face is.
 //
-// Round walls here are mostly polygonal prisms (extruded circles, the kernel's
-// faceted cylinders), so the fit can't assume a smooth surface: the axis is the
+// Some round walls are polygonal prisms (threads, imports, meshes saved before
+// round walls were true), so the fit can't assume a smooth surface: the axis is the
 // direction every facet normal is perpendicular to, and the radius is the
 // CIRCUMRADIUS — the corners' distance from the axis — since that's the most
 // material there is to cut a thread from (or, in a hole, the widest the bore

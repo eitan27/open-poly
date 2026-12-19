@@ -133,10 +133,9 @@ function circleRadiusOfRegion(region: SketchRegion, entities: SketchEntity[], sc
   return e?.type === "circle" ? circleRadius(e, scope) : null;
 }
 
-/** The true radius of a faceted circular face, traced from the extrude that made
- *  it back to its source sketch circle. An extruded circle is a POLYGONAL prism
- *  (the kernel can't boolean a real cylinder), so the radius is nowhere in the
- *  mesh — but a face named "{extrudeId}/start|end|side{n}" belongs to that
+/** The radius of a circular face with no surface of its own to say (a cap, or a
+ *  mesh saved when an extruded circle was a polygon), traced from the extrude
+ *  that made it back to its source sketch circle: a face named "{extrudeId}/start|end|side{n}" belongs to that
  *  extrude, and if its profile was a lone circle, every one of its faces (caps +
  *  wall facets) shares that circle's radius. Re-derived from the live document on
  *  every regen, so it tracks edits to the circle, its driving variable, or any
@@ -145,8 +144,7 @@ function circleRadiusOfRegion(region: SketchRegion, entities: SketchEntity[], sc
 function extrudedCircleRadius(doc: Document, faceName: string | undefined, scope: Scope): number | null {
   if (!faceName) return null;
   const feat = doc.features.find((f) => f.id === faceName.split("/")[0]);
-  // A primitive cylinder is now a faceted prism too (so it can boolean), so its
-  // faces carry no analytic radius — read it straight off the feature's param.
+  // A primitive cylinder's caps carry no radius of their own — read it straight off the feature's param.
   if (feat?.type === "primitive" && feat.kind === "cylinder") {
     const r = evaluateExpression(feat.params.radius ?? "", scope);
     return Number.isFinite(r) && r > 0 ? r : null;

@@ -1,9 +1,9 @@
 // How circles and arcs are turned into polylines — in ONE place, for everybody.
 //
-// The kernel approximates round walls with polygons rather than analytic
-// surfaces (this OCCT build can't boolean an analytic cylinder against a plane —
-// see facetedCylinderShape). That is fine on its own. What is not fine is
-// approximating the SAME circle twice, by two code paths, and getting two
+// The kernel builds round walls as true cylinders (geom/exactLoops puts the
+// curves back), but regions, previews and modelled threads still work on these
+// points, and names saved before that count them (kernel/legacyNames). What is
+// not fine is approximating the SAME circle twice, by two code paths, and getting two
 // different polygons — a primitive cylinder as a 96-gon anchored at angle 0,
 // say, while a sketch arc is cut into 48 equal pieces starting wherever the user
 // happened to draw it. Sketch a semicircle on a cylinder's top face, extrude it,
@@ -26,9 +26,8 @@
 // on stations, so a partial facet remains at each end. Two slivers instead of a
 // hundred and forty-five, and no way around it — the arc really does end there.
 
-/** Facets per full circle. Higher = smoother wall at more faces; 96 reads as
- *  round while staying polygonal (and so booleanable). Changing this changes the
- *  facet count of every round wall in every document. */
+/** Chords per full circle. Names saved when round walls were polygons count
+ *  these, so changing it breaks reading them (kernel/legacyNames). */
 export const CIRCLE_FACETS = 96;
 
 /** Angle between adjacent stations. */

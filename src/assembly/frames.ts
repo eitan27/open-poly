@@ -3,7 +3,7 @@
 // Every mate joins two frames (Onshape's model): a point plus a Z direction,
 // with X fixed deterministically so the result doesn't flip between rebuilds.
 // They come from the tessellation, not OCCT, for two reasons. Nearly every round
-// wall here is a faceted prism (a 96-gon cylinder, an extruded circle), so the
+// wall in an older saved mesh is a faceted prism, and threads still are, so the
 // kernel has no analytic cylinder to report for the surfaces people actually
 // mate — the axis has to be fitted to the facets anyway. And a part's cached
 // build is all an assembly ever loads, so frames work on meshes saved before

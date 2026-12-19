@@ -2339,7 +2339,7 @@ function wedgeEndsOf(shape: Shape3D, adj: Map<number, Face[]>): WedgeEnds {
  *  test, the fit checks and the concave bounding are shared.
  *
  *  Why this exists. BRepFilletAPI must propagate the run-out onto whatever
- *  adjoins the edge's ends. Our round walls are polygons, so the run-out reaches a
+ *  adjoins the edge's ends. On a round wall made of flats the run-out reaches a
  *  facet boundary as soon as the chamfer is wider than one facet chord, and OCCT
  *  fails. Measured on a 96-gon at r = 18 (chord 1.178mm): builds at 1.17, fails at
  *  1.18; halving the facet count to 48 (chord 2.356) moves the cutoff to between 2
@@ -5343,7 +5343,10 @@ function insideSolid(shape: Shape3D, p: V3): boolean | null {
   const oc = getOC() as any;
   const exp = new oc.TopExp_Explorer(shape.wrapped, oc.TopAbs_ShapeEnum.TopAbs_SOLID, oc.TopAbs_ShapeEnum.TopAbs_SHAPE);
   let said: boolean | null = false;
-  for (; exp.More() && said !== true; exp.Next()) said = insideOneSolid(exp.Current(), p) ?? (said || null);
+  for (; exp.More() && said !== true; exp.Next()) {
+    const one = insideOneSolid(exp.Current(), p);
+    if (one !== false) said = one;
+  }
   exp.delete();
   return said;
 }
