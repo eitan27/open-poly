@@ -5,9 +5,9 @@
 //   /?copyShare=<id>    — "Copy to my workspace": import the bundle into the
 //                         user's own documents under fresh ids, and open it.
 import { genId, migrateDocument } from "../document/document";
-import { listMeta, putDoc, setActiveDocId, type StoredDoc } from "../storage/db";
+import { listMeta, loadDoc, putDoc, setActiveDocId, type StoredDoc } from "../storage/db";
 import { dedupeName } from "../storage/docNames";
-import { remapBundle, type ParsedBundle } from "./bundle";
+import { keptMeshes, remapBundle, type ParsedBundle } from "./bundle";
 import { listOrigins, putOrigins, type Origin } from "./origins";
 import { fetchShared } from "./shareClient";
 import { VIEW_DB_PREFIX } from "./viewMode";
@@ -33,7 +33,10 @@ export async function loadShareIntoViewer(id: string): Promise<{ name: string }>
       createdAt: at,
       updatedAt: at,
     };
-    await putDoc(record);
+    // A reload of the link: a part already built here keeps its build, so
+    // only parts that are new or changed since then are built again.
+    const meshes = keptMeshes(await loadDoc(docId).catch(() => undefined), record);
+    await putDoc(meshes ? { ...record, meshes } : record);
   }
   setActiveDocId(parsed.root);
   void forgetOtherViewers(id);

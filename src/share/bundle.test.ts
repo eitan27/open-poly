@@ -3,7 +3,7 @@ import { createDocument } from "../document/document";
 import { createAssembly } from "../assembly/assembly";
 import type { StoredDoc } from "../storage/db";
 import type { AssemblyDoc } from "../assembly/types";
-import { buildBundle, parseBundle, remapBundle, serializeBundle, latestMemberEdit } from "./bundle";
+import { buildBundle, keptMeshes, parseBundle, remapBundle, serializeBundle, latestMemberEdit } from "./bundle";
 
 const IDENTITY = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
 
@@ -77,5 +77,22 @@ describe("share bundles", () => {
     const asm = copy.docs.find((d) => d.id === copy.root)!.doc.assembly!;
     const p1New = copy.docs.find((d) => !d.doc.assembly)!.id;
     expect(asm.instances.map((i) => i.source.docId)).toEqual([p1New, "gone"]);
+  });
+});
+
+describe("keptMeshes", () => {
+  const meshes = [{ id: "ext1", mesh: { name: "m" } as never }];
+  it("keeps a part's saved build when the link serves the same model", () => {
+    expect(keptMeshes({ ...part("a"), meshes }, part("a", 9))).toBe(meshes);
+  });
+  it("drops it when the model changed, or there's nothing saved", () => {
+    const changed = part("a");
+    changed.doc = { ...changed.doc, features: [{ id: "f", type: "sketch" } as never] };
+    expect(keptMeshes({ ...part("a"), meshes }, changed)).toBeUndefined();
+    expect(keptMeshes(part("a"), part("a"))).toBeUndefined();
+    expect(keptMeshes(undefined, part("a"))).toBeUndefined();
+  });
+  it("never applies to an assembly", () => {
+    expect(keptMeshes({ ...assemblyOf("x", ["a"]), meshes }, assemblyOf("x", ["a"]))).toBeUndefined();
   });
 });

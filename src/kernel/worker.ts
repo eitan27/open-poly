@@ -90,15 +90,62 @@ import { insetOutline, padOutline, ringEscapes } from "../geom/loftInset";
 const ctx = self as unknown as DedicatedWorkerGlobalScope;
 
 let ocReady: Promise<void> | null = null;
+/** A module compiled on the main thread (wasmModule.ts), if the client sent
+ *  one in its "init" message before anything else. */
+let precompiled: WebAssembly.Module | null = null;
+type EmscriptenInit = (opts: {
+  locateFile: () => string;
+  instantiateWasm?: (
+    imports: WebAssembly.Imports,
+    receive: (instance: WebAssembly.Instance, module: WebAssembly.Module) => void,
+  ) => object;
+}) => Promise<unknown>;
 function ensureOC(): Promise<void> {
   if (!ocReady) {
-    // The emscripten factory accepts a `locateFile` override (not in its .d.ts).
-    const init = opencascade as unknown as (opts: { locateFile: () => string }) => Promise<unknown>;
-    ocReady = init({ locateFile: () => opencascadeWasm }).then((OC) => {
+    // The emscripten factory accepts `locateFile` and `instantiateWasm`
+    // overrides (not in its .d.ts). With a precompiled module only the
+    // instantiation (a fresh heap) happens here.
+    const init = opencascade as unknown as EmscriptenInit;
+    const module = precompiled;
+    // emscripten's factory never settles if a custom instantiation fails (a
+    // phone that can't spare a new heap: "Out of memory: Cannot allocate Wasm
+    // memory"), so that failure rejects the load itself, and every request
+    // gets an error answer instead of waiting forever.
+    let failInstantiate: (reason: unknown) => void = () => {};
+    const instantiateFailed = new Promise<never>((_, reject) => (failInstantiate = reject));
+    ocReady = Promise.race([
+      init({
+        locateFile: () => opencascadeWasm,
+        ...(module
+          ? {
+              instantiateWasm: (imports, receive) => {
+                WebAssembly.instantiate(module, imports).then(
+                  (instance) => receive(instance, module),
+                  (err) => failInstantiate(err),
+                );
+                return {};
+              },
+            }
+          : {}),
+      }),
+      instantiateFailed,
+    ]).then((OC) => {
       setOC(OC as Parameters<typeof setOC>[0]);
     });
   }
   return ocReady;
+}
+
+/** The WASM heap's size in bytes. It only ever grows (memory.grow has no
+ *  inverse), so this is the high-water mark of everything built here so far. */
+function heapBytes(): number | undefined {
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const heap: Uint8Array | undefined = (getOC() as any)?.HEAPU8;
+    return heap?.byteLength;
+  } catch {
+    return undefined;
+  }
 }
 
 /** Turn a thrown value into a readable message. OCCT raises C++ exceptions that
@@ -7174,6 +7221,18 @@ function interfere(docs: InterferenceDoc[], frames: InterferencePair[][], withMe
 
 ctx.onmessage = async (event: MessageEvent<KernelRequest>) => {
   const req = event.data;
+  if (req.op === "init") {
+    // Must arrive before the first real request (KernelClient sends it from
+    // its constructor), so it's set before ensureOC first runs.
+    if (!ocReady) precompiled = req.module;
+    // Start instantiating now, so it overlaps the first request's journey,
+    // and say how big a fresh engine is once it's up (memoryReadout.ts).
+    void ensureOC().then(
+      () => ctx.postMessage({ id: req.id, ok: true, op: "ready", heapBytes: heapBytes() } as KernelResponse),
+      () => undefined,
+    );
+    return;
+  }
   try {
     await ensureOC();
     // Load the text font only when a feature actually bakes text (keeps the
@@ -7192,13 +7251,19 @@ ctx.onmessage = async (event: MessageEvent<KernelRequest>) => {
           (result) => ctx.postMessage({ id: req.id, ok: true, op: "regenerate-progress", result }),
           (featureId, done, total) =>
             ctx.postMessage({ id: req.id, ok: true, op: "mesh-progress", featureId, done, total }),
-          (step) => ctx.postMessage({ id: req.id, ok: true, op: "regen-step", ...step }),
+          (step) => ctx.postMessage({ id: req.id, ok: true, op: "regen-step", ...step, heapBytes: heapBytes() }),
         );
-        res = { id: req.id, ok: true, op: "regenerate", results, warnings };
+        res = { id: req.id, ok: true, op: "regenerate", results, warnings, heapBytes: heapBytes() };
         break;
       }
       case "export":
-        res = { id: req.id, ok: true, op: "export", blob: exportBody(req.features, req.bodyId, req.format) };
+        res = {
+          id: req.id,
+          ok: true,
+          op: "export",
+          blob: exportBody(req.features, req.bodyId, req.format),
+          heapBytes: heapBytes(),
+        };
         break;
       case "interfere":
         if (
@@ -7207,7 +7272,13 @@ ctx.onmessage = async (event: MessageEvent<KernelRequest>) => {
           )
         )
           await ensureFont();
-        res = { id: req.id, ok: true, op: "interfere", results: interfere(req.docs, req.frames, req.withMesh) };
+        res = {
+          id: req.id,
+          ok: true,
+          op: "interfere",
+          results: interfere(req.docs, req.frames, req.withMesh),
+          heapBytes: heapBytes(),
+        };
         break;
       default:
         throw new Error(`Unknown kernel op: ${(req as { op: string }).op}`);

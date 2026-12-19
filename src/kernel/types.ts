@@ -447,6 +447,9 @@ export type RegenFeatureResult =
 export interface RegenOutcome {
   results: RegenFeatureResult[];
   warnings: Record<string, string>;
+  /** The worker's WASM heap size when the regen finished (it only grows, so
+   *  this is its peak so far), when the worker reports it. */
+  heapBytes?: number;
 }
 
 export type ExportFormat = "step" | "stl";
@@ -486,6 +489,8 @@ export interface RegenStep {
   index: number;
   total: number;
   featureId: string;
+  /** The worker's WASM heap size as this step starts, in bytes. */
+  heapBytes?: number;
 }
 
 export interface Kernel {
