@@ -5,6 +5,7 @@ import type {
   InterferencePair,
   InterferenceResult,
   RegenFeatureResult,
+  RegenProfile,
   RegenStep,
   ResolvedFeature,
 } from "./types";
@@ -30,6 +31,7 @@ export type KernelResponse =
       results: RegenFeatureResult[];
       warnings: Record<string, string>;
       heapBytes?: number;
+      profile?: RegenProfile;
     }
   // Streamed ahead of the final "regenerate": one body's result the moment it's
   // meshed, so the viewport can paint the model progressively instead of waiting

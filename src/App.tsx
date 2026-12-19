@@ -2307,6 +2307,7 @@ export default function App() {
       runIsolated(async (kernel) => {
         if (guardKey) partBuildGuard.begin(guardKey);
         try {
+          const t0 = performance.now();
           const { results, heapBytes } = await kernel.regenerate(
             resolveDocument(d).features,
             undefined,
@@ -2316,7 +2317,10 @@ export default function App() {
                 setRegenStep({ ...step, name: d.features.find((f) => f.id === step.featureId)?.name });
             },
           );
-          if (heapBytes !== undefined) console.info(`[kernel] built a part in its own worker: ${formatMB(heapBytes)}`);
+          if (heapBytes !== undefined)
+            console.info(
+              `[kernel] built a part in its own worker: ${formatMB(heapBytes)} in ${((performance.now() - t0) / 1000).toFixed(1)} s`,
+            );
           if (results.some((r) => !r.ok && isOutOfMemory(r.error))) throw new Error(TOO_BIG);
           return results.flatMap((r) => (r.ok ? [{ id: r.id, mesh: r.mesh }] : []));
         } catch (e) {

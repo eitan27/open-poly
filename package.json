@@ -29,7 +29,8 @@
     "format:check": "prettier --check .",
     "test": "vitest run",
     "test:watch": "vitest",
-    "verify": "node scripts/verify-all.mjs"
+    "verify": "node scripts/verify-all.mjs",
+    "bench": "node scripts/bench-kernel.mjs"
   },
   "dependencies": {
     "@salusoft89/planegcs": "^1.1.7",

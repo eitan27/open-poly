@@ -450,6 +450,18 @@ export interface RegenOutcome {
   /** The worker's WASM heap size when the regen finished (it only grows, so
    *  this is its peak so far), when the worker reports it. */
   heapBytes?: number;
+  /** Where the worker's time went: the fold, then meshing each body. */
+  profile?: RegenProfile;
+}
+
+/** A regenerate's timings, measured in the worker. `features` is the fold's
+ *  cost per feature (cache reuse shows as near zero); `meshes` per body, with
+ *  `hit` when its mesh came from the cache. */
+export interface RegenProfile {
+  buildMs: number;
+  meshMs: number;
+  features: { id: string; type: string; ms: number }[];
+  meshes: { id: string; ms: number; hit: boolean }[];
 }
 
 export type ExportFormat = "step" | "stl";

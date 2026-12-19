@@ -41,6 +41,7 @@ import type {
   MeshedEdges,
   MeshedFaces,
   RegenFeatureResult,
+  RegenProfile,
   RegenStep,
   ProfileSegment,
   ResolvedEdgeRef,
@@ -6994,7 +6995,7 @@ function regenerate(
   emit?: (result: RegenFeatureResult) => void,
   onMeshProgress?: (featureId: string, done: number, total: number) => void,
   onStep?: (step: RegenStep) => void,
-): { results: RegenFeatureResult[]; warnings: Record<string, string> } {
+): { results: RegenFeatureResult[]; warnings: Record<string, string>; profile: RegenProfile } {
   const buildT0 = performance.now();
   const usedBuilders = new Set<string>();
   const usedDressUps = new Set<string>();
@@ -7063,8 +7064,8 @@ function regenerate(
   }
   for (const k of meshCache.keys()) if (!usedMeshes.has(k)) meshCache.delete(k);
 
+  const meshMs = meshTimings.reduce((s, m) => s + m.ms, 0);
   if (REGEN_PROFILE) {
-    const meshMs = meshTimings.reduce((s, m) => s + m.ms, 0);
     const short = (s: string) => s.slice(0, 8);
     const topBuild = timings
       .filter((t) => t.ms >= 1)
@@ -7081,7 +7082,11 @@ function regenerate(
     );
   }
 
-  return { results: [...meshes, ...failures], warnings };
+  return {
+    results: [...meshes, ...failures],
+    warnings,
+    profile: { buildMs, meshMs, features: timings, meshes: meshTimings },
+  };
 }
 
 // Export one result body: run the same fold, pick the body whose id matches,
@@ -7246,14 +7251,14 @@ ctx.onmessage = async (event: MessageEvent<KernelRequest>) => {
     let res: KernelResponse;
     switch (req.op) {
       case "regenerate": {
-        const { results, warnings } = regenerate(
+        const { results, warnings, profile } = regenerate(
           req.features,
           (result) => ctx.postMessage({ id: req.id, ok: true, op: "regenerate-progress", result }),
           (featureId, done, total) =>
             ctx.postMessage({ id: req.id, ok: true, op: "mesh-progress", featureId, done, total }),
           (step) => ctx.postMessage({ id: req.id, ok: true, op: "regen-step", ...step, heapBytes: heapBytes() }),
         );
-        res = { id: req.id, ok: true, op: "regenerate", results, warnings, heapBytes: heapBytes() };
+        res = { id: req.id, ok: true, op: "regenerate", results, warnings, heapBytes: heapBytes(), profile };
         break;
       }
       case "export":
