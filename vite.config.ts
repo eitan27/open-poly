@@ -43,7 +43,7 @@ const API_PROXY = {
 // src/pwa.ts. injectManifest, not a generated worker: pages are network-first
 // with a fallback that must not be cached, which the generated one can't express.
 // The precache list covers everything the app needs to boot and model with no
-// connection — the OCCT wasm alone is ~11 MB, past workbox's 2 MB default, hence
+// connection — the OCCT wasm alone is ~23 MB, past workbox's 2 MB default, hence
 // the raised cap. version.json is never precached: it's how a new deploy is noticed.
 const pwa = VitePWA({
   strategies: "injectManifest",

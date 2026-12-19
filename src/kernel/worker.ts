@@ -2,8 +2,8 @@
 // UI thread never blocks on geometry regeneration. It builds each feature in a
 // document and returns tessellated meshes (or a per-feature error).
 
-import opencascade from "replicad-opencascadejs/src/replicad_single.js";
-import opencascadeWasm from "replicad-opencascadejs/src/replicad_single.wasm?url";
+import opencascade from "replicad-opencascadejs";
+import opencascadeWasm from "replicad-opencascadejs/wasm?url";
 import {
   setOC,
   makeBaseBox,
@@ -13,7 +13,7 @@ import {
   draw,
   drawPointsInterpolation,
   Plane,
-  cast,
+  castAndDelete,
   getOC,
   localGC,
   Vector,
@@ -56,6 +56,7 @@ import type {
 } from "./types";
 import { DRESSUP_DELTA_IDS, dressUpDeltaBase } from "./types";
 import { builderKey, contentKey } from "./cache";
+import { installFastTopology } from "./fastTopology";
 import { CIRCLE_FACETS, circleStations } from "../geom/circleFacets";
 import { segmentsStep, threadDepth, threadMesh, threadSegments } from "../geom/thread";
 import { newell, type PolyMesh } from "../geom/polyMesh";
@@ -132,6 +133,7 @@ function ensureOC(): Promise<void> {
       instantiateFailed,
     ]).then((OC) => {
       setOC(OC as Parameters<typeof setOC>[0]);
+      installFastTopology();
     });
   }
   return ocReady;
@@ -142,45 +144,31 @@ function ensureOC(): Promise<void> {
 function heapBytes(): number | undefined {
   try {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const heap: Uint8Array | undefined = (getOC() as any)?.HEAPU8;
-    return heap?.byteLength;
+    const memory: WebAssembly.Memory | undefined = (getOC() as any)?.wasmMemory;
+    return memory?.buffer.byteLength;
   } catch {
     return undefined;
   }
 }
 
-/** Turn a thrown value into a readable message. OCCT raises C++ exceptions that
- *  emscripten surfaces to JS as a raw *pointer number*, so `String(err)` yields
- *  a meaningless heap address (e.g. "241558136") and the real message is lost.
- *  `Standard_Failure` isn't exposed as an embind class in this build, so we can't
- *  call `Caught()`/`GetMessageString()`. Instead we recover the exception's C++
- *  *type name* straight from the Itanium ABI layout that emscripten's own
- *  `ExceptionInfo` walks: the thrown pointer's `__cxa_exception` header (24 bytes
- *  before it) holds the `std::type_info*` at +4, whose +4 is the length-prefixed
- *  mangled name (e.g. "20Standard_OutOfMemory"). That class alone tells OOM apart
- *  from a geometry/construction failure. This path must never throw — out-of-range
- *  typed-array reads yield `undefined` (falsy), and everything is guarded. */
+/** Turn a thrown value into a readable message. OCCT's C++ exceptions reach JS
+ *  as a `WebAssembly.Exception`, which says nothing by itself: the engine's
+ *  `getExceptionMessage` gives the C++ type ("Standard_OutOfMemory") and the
+ *  message, if any. The type alone tells running out of memory apart from a
+ *  geometry failure (buildGuard's isOutOfMemory). This must never throw. */
 function errorMessage(err: unknown): string {
-  if (typeof err !== "number") return err instanceof Error ? err.message : String(err);
+  // `WebAssembly.Exception` isn't in TypeScript's DOM types.
+  const WasmException = (WebAssembly as unknown as { Exception?: new (...args: never[]) => object }).Exception;
+  if (!WasmException || !(err instanceof WasmException)) return err instanceof Error ? err.message : String(err);
   try {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const oc = getOC() as any;
-    const HEAPU32: Uint32Array | undefined = oc?.HEAPU32;
-    const HEAPU8: Uint8Array | undefined = oc?.HEAPU8;
-    if (HEAPU32 && HEAPU8) {
-      const typeInfo = HEAPU32[(err - 24 + 4) >> 2]; // std::type_info* from the exception header
-      const namePtr = typeInfo ? HEAPU32[(typeInfo + 4) >> 2] : 0; // type_info::__type_name
-      if (namePtr) {
-        let raw = "";
-        for (let p = namePtr; HEAPU8[p] && raw.length < 128; p++) raw += String.fromCharCode(HEAPU8[p]);
-        const name = raw.replace(/^\d+/, ""); // drop the Itanium length prefix
-        if (name) return `OCCT ${name} (exception ${err})`;
-      }
-    }
+    const [type, message] = oc.getExceptionMessage(err) as [string, string | undefined];
+    oc.decrementExceptionRefcount(err); // frees the C++ exception object
+    return message ? `OCCT ${type}: ${message}` : `OCCT ${type}`;
   } catch {
-    /* fall through to the raw pointer so we still return *something* */
+    return "OCCT exception (undecoded)";
   }
-  return `OCCT exception (undecoded pointer ${err})`;
 }
 
 // The bundled sketch font, loaded into replicad's text system once (lazily, only
@@ -224,6 +212,13 @@ const BOOL_FUZZY = 0.01;
 // fuzzy value larger than the thinnest wall collapses the cut, so raising it
 // would trade one silent failure for another.
 const BOOL_FUZZY_FALLBACKS = [BOOL_FUZZY, 1e-3, 1e-4, 0] as const;
+
+// The exception to "only step down", for unions. OCCT 8 returns an empty union
+// of a round wall and a faceted one of the same radius (a revolved taper meeting
+// a faceted bend) at 0.01 and at everything below it, where OCCT 7 managed at
+// 0.01; at 0.02 it comes out right. A union can't lose a wall the way a cut can,
+// and the result is kept only if its volume is one a union could have.
+const UNION_FUZZY_WIDE = 0.02;
 
 // --- Topological naming (N2: OCCT construction history) ---
 // A body carries a name map (face hashCode -> persistent name) built at creation
@@ -271,13 +266,16 @@ type TemplateMesh = { faces: MeshedFaces; edges: MeshedEdges; faceIds: number[];
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Topo = any; // a raw OCCT TopoDS_Shape (opencascade.js binding)
-const hashOf = (t: Topo): number => t.HashCode(HASH_CODE_MAX);
+// OCCT 8 dropped TopoDS_Shape.HashCode; this is the hash replicad's own `hashCode`
+// and its mesh groups use, so the two always agree.
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+const hashOf = (t: Topo): number => (getOC() as any).ReplicadShapeHasher.HashCode(t, HASH_CODE_MAX);
 
 /** Drain a TopTools_ListOfShape into an array (destructive; safe to consume). */
 function drainList(list: Topo): Topo[] {
   const out: Topo[] = [];
   while (list.Size() > 0) {
-    out.push(list.First_1());
+    out.push(list.First());
     list.RemoveFirst();
   }
   return out;
@@ -366,14 +364,15 @@ function importStepNamed(source: string, id: string): NamedShape {
   const oc = getOC() as any;
   const fileName = `${id}.step`;
   oc.FS.writeFile(`/${fileName}`, new TextEncoder().encode(source));
-  const reader = new oc.STEPControl_Reader_1();
+  const reader = new oc.STEPControl_Reader();
   let shape: Shape3D;
   try {
-    if (!reader.ReadFile(fileName)) throw new Error("Could not read STEP file");
-    const progress = new oc.Message_ProgressRange_1();
+    if (reader.ReadFile(fileName) !== oc.IFSelect_ReturnStatus.IFSelect_RetDone)
+      throw new Error("Could not read STEP file");
+    const progress = new oc.Message_ProgressRange();
     reader.TransferRoots(progress);
     progress.delete();
-    shape = cast(reader.OneShape()) as Shape3D;
+    shape = castAndDelete(reader.OneShape()) as Shape3D;
   } finally {
     oc.FS.unlink("/" + fileName);
     reader.delete();
@@ -404,7 +403,7 @@ function compoundOf(pieces: NamedShape[]): NamedShape {
     builder.Add(comp, p.shape.wrapped);
     for (const [h, n] of p.names) names.set(h, n);
   }
-  return { shape: cast(comp) as Shape3D, names };
+  return { shape: castAndDelete(comp) as Shape3D, names };
 }
 
 /** The solid content of a shape that carries more than `minVolume` of material,
@@ -422,15 +421,15 @@ function solidsOnly(named: NamedShape, minVolume: number): NamedShape | null {
   const comp = new oc.TopoDS_Compound();
   const builder = new oc.TopoDS_Builder();
   builder.MakeCompound(comp);
-  const ex = new oc.TopExp_Explorer_2(
+  const ex = new oc.TopExp_Explorer(
     named.shape.wrapped,
     oc.TopAbs_ShapeEnum.TopAbs_SOLID,
     oc.TopAbs_ShapeEnum.TopAbs_SHAPE,
   );
   let n = 0;
   for (; ex.More(); ex.Next()) {
-    const props = new oc.GProp_GProps_1();
-    oc.BRepGProp.VolumeProperties_1(ex.Current(), props, false, false, false);
+    const props = new oc.GProp_GProps();
+    oc.BRepGProp.VolumeProperties(ex.Current(), props, false, false, false);
     const volume = Math.abs(props.Mass());
     props.delete();
     if (volume <= minVolume) continue;
@@ -441,7 +440,7 @@ function solidsOnly(named: NamedShape, minVolume: number): NamedShape | null {
   if (n === 0) return null;
   // The compound holds references INTO `named`; copy so it owns its geometry and
   // the caller's cleanup can't pull the ground out from under it.
-  const shared: NamedShape = { shape: cast(comp) as Shape3D, names: new Map() };
+  const shared: NamedShape = { shape: castAndDelete(comp) as Shape3D, names: new Map() };
   const owned = copyNamed(shared);
   shared.shape.delete();
   return owned;
@@ -462,13 +461,13 @@ function splitLumps(named: NamedShape): NamedShape[] | null {
   const out: NamedShape[] = [];
   // Each lump is copied inside the loop: TopExp_Explorer.Current() is a
   // reference into the explorer, invalid the moment Next() is called.
-  const ex = new oc.TopExp_Explorer_2(
+  const ex = new oc.TopExp_Explorer(
     named.shape.wrapped,
     oc.TopAbs_ShapeEnum.TopAbs_SOLID,
     oc.TopAbs_ShapeEnum.TopAbs_SHAPE,
   );
   for (; ex.More(); ex.Next()) {
-    const shape = cast(ex.Current()) as Shape3D;
+    const shape = castAndDelete(ex.Current()) as Shape3D;
     const names = new Map<number, string>();
     for (const f of shape.faces) {
       const nm = named.names.get(f.hashCode);
@@ -493,8 +492,8 @@ function splitLumps(named: NamedShape): NamedShape[] | null {
 function sampleEdgePoints(edge: Edge, tol = 0.05, angTol = 0.15): V3[] {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const oc = getOC() as any;
-  const adaptor = new oc.BRepAdaptor_Curve_2(edge.wrapped);
-  const d = new oc.GCPnts_TangentialDeflection_2(adaptor, tol, angTol, 2, 1e-9, 1e-7);
+  const adaptor = new oc.BRepAdaptor_Curve(edge.wrapped);
+  const d = new oc.GCPnts_TangentialDeflection(adaptor, tol, angTol);
   const pts: V3[] = [];
   for (let i = 1; i <= d.NbPoints(); i++) {
     const p = d.Value(i);
@@ -595,12 +594,12 @@ function prismFromFace(
 ): NamedShape {
   const oc = getOC();
   const vec = dir.normalized().multiply(signedDist);
-  const builder = new oc.BRepPrimAPI_MakePrism_1(profileFace.wrapped, vec.wrapped, false, true);
-  const shape = cast(builder.Shape()) as Shape3D;
+  const builder = new oc.BRepPrimAPI_MakePrism(profileFace.wrapped, vec.wrapped, false, true);
+  const shape = castAndDelete(builder.Shape()) as Shape3D;
 
   const capHashes = new Map<number, string>();
-  capHashes.set(hashOf(builder.FirstShape_1()), `${id}/start`);
-  capHashes.set(hashOf(builder.LastShape_1()), `${id}/end`);
+  capHashes.set(hashOf(builder.FirstShape()), `${id}/start`);
+  capHashes.set(hashOf(builder.LastShape()), `${id}/end`);
   const sideByHash = new Map<number, string>();
   profileFace.edges.forEach((e, i) => {
     const name = `${id}/${sideName?.(e) ?? `side${i}`}`;
@@ -656,9 +655,9 @@ function facetedRevolveFromFace(
   const full = angleRad >= 2 * Math.PI - 1e-6;
   const start = symmetric ? -angleRad / 2 : 0;
   const steps = Math.max(3, Math.round((CIRCLE_FACETS * Math.min(angleRad, 2 * Math.PI)) / (2 * Math.PI)));
-  const pnt = new oc.gp_Pnt_3(ox, oy, oz);
-  const dir = new oc.gp_Dir_4(ad[0], ad[1], ad[2]);
-  const ax1 = new oc.gp_Ax1_2(pnt, dir);
+  const pnt = new oc.gp_Pnt(ox, oy, oz);
+  const dir = new oc.gp_Dir(ad[0], ad[1], ad[2]);
+  const ax1 = new oc.gp_Ax1(pnt, dir);
   // A FULL revolve closes the loop (section at 2π coincides with 0), so the loft
   // must NOT cap its ends — isSolid=true would cap first AND last at the seam
   // plane, leaving a double-walled membrane there. Build a ruled SHELL and weld
@@ -667,10 +666,10 @@ function facetedRevolveFromFace(
   const builder = new oc.BRepOffsetAPI_ThruSections(!full, true, 1e-6);
   for (let k = 0; k <= steps; k++) {
     const a = start + (angleRad * k) / steps;
-    const trsf = new oc.gp_Trsf_1();
-    trsf.SetRotation_1(ax1, a);
-    const xf = new oc.BRepBuilderAPI_Transform_2(outer.wrapped, trsf, true);
-    const w = cast(xf.Shape());
+    const trsf = new oc.gp_Trsf();
+    trsf.SetRotation(ax1, a);
+    const xf = new oc.BRepBuilderAPI_Transform(outer.wrapped, trsf, true);
+    const w = castAndDelete(xf.Shape());
     builder.AddWire(w.wrapped);
     // NB: do NOT delete the section wire `w` — the built loft references it (as
     // loftBody's wires are likewise never deleted). Only the transient transform
@@ -680,11 +679,11 @@ function facetedRevolveFromFace(
   }
   let result: NamedShape | null = null;
   try {
-    const progress = new oc.Message_ProgressRange_1();
+    const progress = new oc.Message_ProgressRange();
     builder.Build(progress);
     progress.delete();
     if (builder.IsDone()) {
-      const lofted = cast(builder.Shape()) as Shape3D;
+      const lofted = castAndDelete(builder.Shape()) as Shape3D;
       // Full: the ruled result is a closed shell → weld to a solid; partial: it's
       // already a solid. Bail to the analytic path if it comes out empty.
       let shape = full ? (makeSolid([lofted]) as unknown as Shape3D) : lofted;
@@ -692,9 +691,9 @@ function facetedRevolveFromFace(
       // into single annulus faces and unifies the duplicate seam edges the weld
       // leaves behind, so the seam reads as a smooth (hideable) edge, not a crack.
       try {
-        const unifier = new oc.ShapeUpgrade_UnifySameDomain_2(shape.wrapped, true, true, false);
+        const unifier = new oc.ShapeUpgrade_UnifySameDomain(shape.wrapped, true, true, false);
         unifier.Build();
-        shape = cast(unifier.Shape()) as Shape3D;
+        shape = castAndDelete(unifier.Shape()) as Shape3D;
         unifier.delete();
       } catch {
         /* keep the un-unified shape if the pass isn't available */
@@ -742,9 +741,9 @@ function revolveFromFace(
   if (faceted) return faceted;
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const oc = getOC() as any;
-  const pnt = new oc.gp_Pnt_3(axisOrigin[0], axisOrigin[1], axisOrigin[2]);
-  const dir = new oc.gp_Dir_4(axisDir[0], axisDir[1], axisDir[2]);
-  const ax1 = new oc.gp_Ax1_2(pnt, dir);
+  const pnt = new oc.gp_Pnt(axisOrigin[0], axisOrigin[1], axisOrigin[2]);
+  const dir = new oc.gp_Dir(axisDir[0], axisDir[1], axisDir[2]);
+  const ax1 = new oc.gp_Ax1(pnt, dir);
 
   // For a symmetric revolve, pre-rotate the profile by −angle/2 about the axis,
   // then sweep +angle, so the solid straddles the profile plane (it spans
@@ -756,26 +755,26 @@ function revolveFromFace(
   let face = profileFace;
   let rotated: Face | null = null;
   if (symmetric) {
-    const trsf = new oc.gp_Trsf_1();
-    trsf.SetRotation_1(ax1, -angleRad / 2);
-    const xf = new oc.BRepBuilderAPI_Transform_2(profileFace.wrapped, trsf, true);
-    rotated = cast(xf.Shape()) as Face;
+    const trsf = new oc.gp_Trsf();
+    trsf.SetRotation(ax1, -angleRad / 2);
+    const xf = new oc.BRepBuilderAPI_Transform(profileFace.wrapped, trsf, true);
+    rotated = castAndDelete(xf.Shape()) as Face;
     face = rotated;
     xf.delete();
     trsf.delete();
   }
 
-  const builder = new oc.BRepPrimAPI_MakeRevol_1(face.wrapped, ax1, angleRad, false);
-  const shape = cast(builder.Shape()) as Shape3D;
+  const builder = new oc.BRepPrimAPI_MakeRevol(face.wrapped, ax1, angleRad, false);
+  const shape = castAndDelete(builder.Shape()) as Shape3D;
 
   const capHashes = new Map<number, string>();
   try {
-    capHashes.set(hashOf(builder.FirstShape_1()), `${id}/start`);
+    capHashes.set(hashOf(builder.FirstShape()), `${id}/start`);
   } catch {
     /* full revolve: no caps */
   }
   try {
-    capHashes.set(hashOf(builder.LastShape_1()), `${id}/end`);
+    capHashes.set(hashOf(builder.LastShape()), `${id}/end`);
   } catch {
     /* full revolve: no caps */
   }
@@ -932,11 +931,11 @@ function sweepBody(
   const profileWire = (profileDrawing(profile).sketchOnPlane(planeOf(profile.frame)) as unknown as Sketch).wire;
 
   const builder = new oc.BRepOffsetAPI_MakePipeShell(spineWire.wrapped);
-  builder.Add_1(profileWire.wrapped, false, true);
-  const progress = new oc.Message_ProgressRange_1();
+  builder.Add(profileWire.wrapped, false, true);
+  const progress = new oc.Message_ProgressRange();
   builder.Build(progress);
   builder.MakeSolid();
-  const shape = cast(builder.Shape()) as Shape3D;
+  const shape = castAndDelete(builder.Shape()) as Shape3D;
 
   const sides = new Map<number, string>();
   profileWire.edges.forEach((e, i) => {
@@ -969,9 +968,9 @@ function loftBody(profiles: RegionProfile[], id: string, ruled = false): NamedSh
   const wires = profiles.map((p) => (profileDrawing(p).sketchOnPlane(planeOf(p.frame)) as unknown as Sketch).wire);
   const builder = new oc.BRepOffsetAPI_ThruSections(true, ruled, 1e-6); // solid
   for (const w of wires) builder.AddWire(w.wrapped);
-  const progress = new oc.Message_ProgressRange_1();
+  const progress = new oc.Message_ProgressRange();
   builder.Build(progress);
-  const shape = cast(builder.Shape()) as Shape3D;
+  const shape = castAndDelete(builder.Shape()) as Shape3D;
 
   // Lateral faces: each edge of the first section generates one side face strip.
   const sides = new Map<number, string>();
@@ -1214,7 +1213,7 @@ function faceRevolveAxis(
   if (gt === "CYLINDRE" || gt === "CONE") {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const oc = getOC() as any;
-    const ad = new oc.BRepAdaptor_Surface_2(face.wrapped, false);
+    const ad = new oc.BRepAdaptor_Surface(face.wrapped, false);
     const ax1 = gt === "CYLINDRE" ? ad.Cylinder().Axis() : ad.Cone().Axis();
     const loc = ax1.Location();
     const d = ax1.Direction();
@@ -1454,26 +1453,22 @@ function booleanNamed(
 ): NamedShape {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const oc = getOC() as any;
-  const progress = new oc.Message_ProgressRange_1();
+  const progress = new oc.Message_ProgressRange();
   // Low-level construction (empty ctor + SetArguments/SetTools) so we can set a
   // fuzzy value before Build — the (S1,S2,PR) ctor performs the op immediately,
   // leaving no window to configure it. args = base, tools = tool (for cut this
   // is base − tool).
   const builder =
-    op === "fuse"
-      ? new oc.BRepAlgoAPI_Fuse_1()
-      : op === "cut"
-        ? new oc.BRepAlgoAPI_Cut_1()
-        : new oc.BRepAlgoAPI_Common_1();
-  const args = new oc.TopTools_ListOfShape_1();
-  args.Append_1(base.shape.wrapped);
-  const tools = new oc.TopTools_ListOfShape_1();
-  tools.Append_1(tool.shape.wrapped);
+    op === "fuse" ? new oc.BRepAlgoAPI_Fuse() : op === "cut" ? new oc.BRepAlgoAPI_Cut() : new oc.BRepAlgoAPI_Common();
+  const args = new oc.NCollection_List_TopoDS_Shape();
+  args.Append(base.shape.wrapped);
+  const tools = new oc.NCollection_List_TopoDS_Shape();
+  tools.Append(tool.shape.wrapped);
   builder.SetArguments(args);
   builder.SetTools(tools);
   if (fuzzy > 0) builder.SetFuzzyValue(fuzzy);
   builder.Build(progress);
-  const shape = cast(builder.Shape()) as Shape3D;
+  const shape = castAndDelete(builder.Shape()) as Shape3D;
 
   const names = new Map<number, string>();
   const used = new Map<string, number>();
@@ -1500,6 +1495,13 @@ function booleanNamed(
   return { shape, names };
 }
 
+/** Whether `result` has a volume the union of `a` and `b` could have: at least
+ *  the larger of the two, at most their sum. */
+function isPossibleUnion(result: NamedShape, a: NamedShape, b: NamedShape): boolean {
+  const [v, va, vb] = [result, a, b].map((s) => measureVolume(s.shape));
+  return v >= Math.max(va, vb) * (1 - 1e-4) && v <= (va + vb) * (1 + 1e-4);
+}
+
 /** `booleanNamed`, retried down BOOL_FUZZY_FALLBACKS while OCCT hands back a
  *  DEGENERATE (solid-less) shape. BRepAlgoAPI is not robust on near-tangent
  *  B-spline pairs: the same cut can yield an empty shape at one fuzzy value and
@@ -1513,9 +1515,12 @@ function booleanRetrying(
   fuzzies: readonly number[] = BOOL_FUZZY_FALLBACKS,
 ): NamedShape {
   let last: NamedShape | null = null;
-  for (const fuzzy of fuzzies) {
+  // A union gets one wider try straight after the first (see UNION_FUZZY_WIDE).
+  const ladder =
+    op === "fuse" && fuzzies === BOOL_FUZZY_FALLBACKS ? [BOOL_FUZZY, UNION_FUZZY_WIDE, ...fuzzies.slice(1)] : fuzzies;
+  for (const fuzzy of ladder) {
     const next = booleanNamed(op, base, tool, fuzzy);
-    if (countSolids(next.shape) > 0) {
+    if (countSolids(next.shape) > 0 && (fuzzy !== UNION_FUZZY_WIDE || isPossibleUnion(next, base, tool))) {
       if (last) last.shape.delete();
       return next;
     }
@@ -1546,9 +1551,9 @@ function unifySameDomain(named: NamedShape): NamedShape | null {
   const oc = getOC() as any;
   let shape: Shape3D;
   try {
-    const unify = new oc.ShapeUpgrade_UnifySameDomain_2(named.shape.wrapped, true, true, false);
+    const unify = new oc.ShapeUpgrade_UnifySameDomain(named.shape.wrapped, true, true, false);
     unify.Build();
-    shape = cast(unify.Shape()) as Shape3D;
+    shape = castAndDelete(unify.Shape()) as Shape3D;
     unify.delete();
   } catch {
     return null;
@@ -1624,7 +1629,7 @@ function faceSurfacesFrom(shape: Shape3D): Map<number, FaceSurface> {
     for (const e of wire.edges) {
       if (e.geomType !== "CIRCLE") return null;
       const [reg, gc] = localGC();
-      const ad = reg(new oc.BRepAdaptor_Curve_2(e.wrapped));
+      const ad = reg(new oc.BRepAdaptor_Curve(e.wrapped));
       const er = ad.Circle().Radius() as number;
       gc();
       if (r !== null && Math.abs(er - r) > 1e-7) return null; // arcs of different circles
@@ -1636,7 +1641,7 @@ function faceSurfacesFrom(shape: Shape3D): Map<number, FaceSurface> {
   for (const f of shape.faces) {
     if (f.geomType === "CYLINDRE") {
       const [reg, gc] = localGC();
-      const ad = reg(new oc.BRepAdaptor_Surface_2(f.wrapped, true));
+      const ad = reg(new oc.BRepAdaptor_Surface(f.wrapped, true));
       out.set(f.hashCode, { kind: "cylinder", radius: ad.Cylinder().Radius() as number });
       gc();
       continue;
@@ -2201,7 +2206,7 @@ function nameBooleanDressUp(
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const oc = getOC() as any;
   const names = new Map(acc.names);
-  const bnd = new oc.Bnd_Box_1();
+  const bnd = new oc.Bnd_Box();
   let n = 0;
   for (const f of acc.shape.faces) {
     if (names.has(f.hashCode)) continue;
@@ -2369,11 +2374,11 @@ function revolvedRingTool(
     // Analytic MakeRevol, NOT the faceted loft revolveFromFace prefers. The
     // faceted tool carries 480 faces here and made the cut far worse: 1807ms for
     // a fillet and 1223ms for a chamfer, against 1276 and 148 analytically.
-    const pnt = new oc.gp_Pnt_3(ring.center[0], ring.center[1], ring.center[2]);
-    const dir = new oc.gp_Dir_4(ring.axis[0], ring.axis[1], ring.axis[2]);
-    const ax1 = new oc.gp_Ax1_2(pnt, dir);
-    const builder = new oc.BRepPrimAPI_MakeRevol_1(section.wrapped, ax1, 2 * Math.PI, false);
-    let shape = cast(builder.Shape()) as Shape3D;
+    const pnt = new oc.gp_Pnt(ring.center[0], ring.center[1], ring.center[2]);
+    const dir = new oc.gp_Dir(ring.axis[0], ring.axis[1], ring.axis[2]);
+    const ax1 = new oc.gp_Ax1(pnt, dir);
+    const builder = new oc.BRepPrimAPI_MakeRevol(section.wrapped, ax1, 2 * Math.PI, false);
+    let shape = castAndDelete(builder.Shape()) as Shape3D;
     builder.delete();
     if (op === "fillet") {
       // Subtract the round as an ANALYTIC torus. OCCT canonicalises a revolved
@@ -2402,15 +2407,15 @@ function revolvedRingTool(
         shape.delete();
         return null;
       } // torus would self-intersect
-      const tp = new oc.gp_Pnt_3(
+      const tp = new oc.gp_Pnt(
         ring.center[0] + ring.axis[0] * hC,
         ring.center[1] + ring.axis[1] * hC,
         ring.center[2] + ring.axis[2] * hC,
       );
-      const td = new oc.gp_Dir_4(ring.axis[0], ring.axis[1], ring.axis[2]);
-      const ax2 = new oc.gp_Ax2_3(tp, td);
-      const tb = new oc.BRepPrimAPI_MakeTorus_5(ax2, major, legs.ref);
-      const torus: NamedShape = { shape: cast(tb.Shape()) as Shape3D, names: new Map() };
+      const td = new oc.gp_Dir(ring.axis[0], ring.axis[1], ring.axis[2]);
+      const ax2 = new oc.gp_Ax2(tp, td);
+      const tb = new oc.BRepPrimAPI_MakeTorus(ax2, major, legs.ref);
+      const torus: NamedShape = { shape: castAndDelete(tb.Shape()) as Shape3D, names: new Map() };
       tb.delete();
       const carved = booleanNamed("cut", { shape, names: new Map() }, torus);
       torus.shape.delete();
@@ -2672,12 +2677,12 @@ function dressUpNamed(
   for (const e of hits) {
     const ref = angled ? chamferRefFace(adj, target.names, e, flip ?? false) : null;
     if (ref) builder.AddDA(size, (angle! * Math.PI) / 180, e.wrapped, ref.wrapped);
-    else builder.Add_2(size, e.wrapped);
+    else builder.Add(size, e.wrapped);
     dressed.push(e.wrapped);
   }
-  const progress = new oc.Message_ProgressRange_1();
+  const progress = new oc.Message_ProgressRange();
   builder.Build(progress);
-  const shape = cast(builder.Shape()) as Shape3D;
+  const shape = castAndDelete(builder.Shape()) as Shape3D;
 
   const names = new Map<number, string>();
   const used = new Map<string, number>();
@@ -2697,7 +2702,7 @@ function dressUpNamed(
   // plus the edges they replaced bound the whole change exactly: everything the
   // operation added or removed lies between an original edge and the face that
   // superseded it.
-  const bnd = new oc.Bnd_Box_1();
+  const bnd = new oc.Bnd_Box();
   for (const e of dressed) {
     oc.BRepBndLib.Add(e, bnd, false);
     for (const g of drainList(builder.Generated(e))) {
@@ -2824,11 +2829,11 @@ function shellByOffset(target: Body, hits: Face[], thickness: number): NamedShap
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const oc = getOC() as any;
   const removedHashes = new Set(hits.map((f) => f.hashCode));
-  const facesToRemove = new oc.TopTools_ListOfShape_1();
-  for (const f of hits) facesToRemove.Append_1(f.wrapped);
+  const facesToRemove = new oc.NCollection_List_TopoDS_Shape();
+  for (const f of hits) facesToRemove.Append(f.wrapped);
 
   const builder = new oc.BRepOffsetAPI_MakeThickSolid();
-  const progress = new oc.Message_ProgressRange_1();
+  const progress = new oc.Message_ProgressRange();
 
   // A SEALED shell (no openings) cannot go through MakeThickSolidByJoin: that
   // op exists to open a solid along its closing faces, and handed an empty list
@@ -2861,7 +2866,7 @@ function shellByOffset(target: Body, hits: Face[], thickness: number): NamedShap
         progress,
       );
       if (!off.IsDone()) throw new Error(SHELL_BUILD_FAILED);
-      cavity = cast(off.Shape()) as Shape3D;
+      cavity = castAndDelete(off.Shape()) as Shape3D;
       if (cavity.faces.length === 0) throw new Error(SHELL_BUILD_FAILED);
     } catch {
       off.delete();
@@ -2922,7 +2927,7 @@ function shellByOffset(target: Body, hits: Face[], thickness: number): NamedShap
     false,
     progress,
   );
-  const shape = cast(builder.Shape()) as Shape3D;
+  const shape = castAndDelete(builder.Shape()) as Shape3D;
   // MakeThickSolidByJoin can "succeed" and hand back a shape with no solid in it
   // (or the untouched input) on geometry it can't offset — freeform lofts with
   // many small spline patches are the usual case. Both look like success to the
@@ -3422,8 +3427,8 @@ function shellNamed(
 function applyTrsf(target: NamedShape, trsf: Topo): NamedShape {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const oc = getOC() as any;
-  const builder = new oc.BRepBuilderAPI_Transform_2(target.shape.wrapped, trsf, true);
-  const shape = cast(builder.ModifiedShape(target.shape.wrapped)) as Shape3D;
+  const builder = new oc.BRepBuilderAPI_Transform(target.shape.wrapped, trsf, true);
+  const shape = castAndDelete(builder.ModifiedShape(target.shape.wrapped)) as Shape3D;
   const names = new Map<number, string>();
   for (const f of target.shape.faces) {
     const nm = target.names.get(f.hashCode);
@@ -3459,8 +3464,8 @@ function transformNamed(
   // Scale first, so a scaled body still rotates about (and translates from) the
   // same pivot — matching the viewport gizmo's T · R · S composition.
   if (t.scale !== 1) {
-    const center = new oc.gp_Pnt_3(t.pivot[0], t.pivot[1], t.pivot[2]);
-    const sc = new oc.gp_Trsf_1();
+    const center = new oc.gp_Pnt(t.pivot[0], t.pivot[1], t.pivot[2]);
+    const sc = new oc.gp_Trsf();
     sc.SetScale(center, t.scale);
     step(sc);
     center.delete();
@@ -3468,11 +3473,11 @@ function transformNamed(
 
   if (t.angle !== 0) {
     const [dx, dy, dz] = axis.dir;
-    const origin = new oc.gp_Pnt_3(axis.origin[0], axis.origin[1], axis.origin[2]);
-    const dir = new oc.gp_Dir_4(dx, dy, dz);
-    const ax1 = new oc.gp_Ax1_2(origin, dir);
-    const rot = new oc.gp_Trsf_1();
-    rot.SetRotation_1(ax1, (t.angle * Math.PI) / 180);
+    const origin = new oc.gp_Pnt(axis.origin[0], axis.origin[1], axis.origin[2]);
+    const dir = new oc.gp_Dir(dx, dy, dz);
+    const ax1 = new oc.gp_Ax1(origin, dir);
+    const rot = new oc.gp_Trsf();
+    rot.SetRotation(ax1, (t.angle * Math.PI) / 180);
     step(rot);
     ax1.delete();
     dir.delete();
@@ -3481,9 +3486,9 @@ function transformNamed(
 
   // The translation step ALWAYS runs (even at zero) so the result is a fresh
   // shape the caller can swap in before deleting the original target.
-  const vec = new oc.gp_Vec_4(t.tx, t.ty, t.tz);
-  const tr = new oc.gp_Trsf_1();
-  tr.SetTranslation_1(vec);
+  const vec = new oc.gp_Vec(t.tx, t.ty, t.tz);
+  const tr = new oc.gp_Trsf();
+  tr.SetTranslation(vec);
   step(tr);
   vec.delete();
 
@@ -3511,21 +3516,21 @@ function patternNamed(
   });
   if (f.offsets && f.offsets.length > 0) {
     f.offsets.forEach((o, i) => {
-      const vec = new oc.gp_Vec_4(o[0], o[1], o[2]);
-      const trsf = new oc.gp_Trsf_1();
-      trsf.SetTranslation_1(vec);
+      const vec = new oc.gp_Vec(o[0], o[1], o[2]);
+      const trsf = new oc.gp_Trsf();
+      trsf.SetTranslation(vec);
       copies.push(suffixed(applyTrsf(target, trsf), i + 1));
       trsf.delete();
       vec.delete();
     });
   } else if (f.angles && f.angles.length > 0) {
     if (!axisOrigin || !axisDir) throw new Error("pattern: missing axis");
-    const pnt = new oc.gp_Pnt_3(axisOrigin[0], axisOrigin[1], axisOrigin[2]);
-    const dir = new oc.gp_Dir_4(axisDir[0], axisDir[1], axisDir[2]);
-    const ax1 = new oc.gp_Ax1_2(pnt, dir);
+    const pnt = new oc.gp_Pnt(axisOrigin[0], axisOrigin[1], axisOrigin[2]);
+    const dir = new oc.gp_Dir(axisDir[0], axisDir[1], axisDir[2]);
+    const ax1 = new oc.gp_Ax1(pnt, dir);
     f.angles.forEach((a, i) => {
-      const trsf = new oc.gp_Trsf_1();
-      trsf.SetRotation_1(ax1, a);
+      const trsf = new oc.gp_Trsf();
+      trsf.SetRotation(ax1, a);
       copies.push(suffixed(applyTrsf(target, trsf), i + 1));
       trsf.delete();
     });
@@ -3683,7 +3688,7 @@ function facePatternAxis(
   }
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const oc = getOC() as any;
-  const ad = new oc.BRepAdaptor_Surface_2(face.wrapped, false);
+  const ad = new oc.BRepAdaptor_Surface(face.wrapped, false);
   const ax1 = gt === "CYLINDRE" ? ad.Cylinder().Axis() : ad.Cone().Axis();
   const loc = ax1.Location();
   const d = ax1.Direction();
@@ -3698,11 +3703,11 @@ function facePatternAxis(
 function mirrorNamed(target: NamedShape, origin: number[], normal: number[], _id: string): NamedShape {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const oc = getOC() as any;
-  const pnt = new oc.gp_Pnt_3(origin[0], origin[1], origin[2]);
-  const dir = new oc.gp_Dir_4(normal[0], normal[1], normal[2]);
-  const ax2 = new oc.gp_Ax2_3(pnt, dir); // its XY-plane is the mirror plane
-  const trsf = new oc.gp_Trsf_1();
-  trsf.SetMirror_3(ax2);
+  const pnt = new oc.gp_Pnt(origin[0], origin[1], origin[2]);
+  const dir = new oc.gp_Dir(normal[0], normal[1], normal[2]);
+  const ax2 = new oc.gp_Ax2(pnt, dir); // its XY-plane is the mirror plane
+  const trsf = new oc.gp_Trsf();
+  trsf.SetMirror(ax2);
   const res = applyTrsf(target, trsf);
   trsf.delete();
   ax2.delete();
@@ -3729,11 +3734,7 @@ const BOOL_OCC: Record<BooleanOp, "fuse" | "cut" | "common"> = {
 function countSolids(shape: Shape3D): number {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const oc = getOC() as any;
-  const exp = new oc.TopExp_Explorer_2(
-    shape.wrapped,
-    oc.TopAbs_ShapeEnum.TopAbs_SOLID,
-    oc.TopAbs_ShapeEnum.TopAbs_SHAPE,
-  );
+  const exp = new oc.TopExp_Explorer(shape.wrapped, oc.TopAbs_ShapeEnum.TopAbs_SOLID, oc.TopAbs_ShapeEnum.TopAbs_SHAPE);
   let n = 0;
   while (exp.More()) {
     n++;
@@ -3768,7 +3769,7 @@ function offsetToolShape(tool: NamedShape, d: number): NamedShape {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const oc = getOC() as any;
   const off = new oc.BRepOffsetAPI_MakeOffsetShape();
-  const progress = new oc.Message_ProgressRange_1();
+  const progress = new oc.Message_ProgressRange();
   let shape: Shape3D;
   try {
     off.PerformByJoin(
@@ -3783,7 +3784,7 @@ function offsetToolShape(tool: NamedShape, d: number): NamedShape {
       progress,
     );
     if (!off.IsDone()) throw new Error(BOOLEAN_OFFSET_FAILED);
-    shape = cast(off.Shape()) as Shape3D;
+    shape = castAndDelete(off.Shape()) as Shape3D;
     if (shape.faces.length === 0) throw new Error(BOOLEAN_OFFSET_FAILED);
   } catch {
     off.delete();
@@ -3948,7 +3949,7 @@ type FeatureTiming = { id: string; type: string; ms: number };
 function copyNamed(src: NamedShape): NamedShape {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const oc = getOC() as any;
-  const trsf = new oc.gp_Trsf_1(); // identity
+  const trsf = new oc.gp_Trsf(); // identity
   const res = applyTrsf(src, trsf);
   trsf.delete();
   return res;
@@ -4475,7 +4476,7 @@ function meshSolid(mesh: PolyMesh, o: V3, down: V3, u: V3, prefix: string): Name
     o[2] + u[2] * x + e2[2] * y + down[2] * z,
   ]);
   const verts = world.map((p) => {
-    const pnt = new oc.gp_Pnt_3(p[0], p[1], p[2]);
+    const pnt = new oc.gp_Pnt(p[0], p[1], p[2]);
     const mv = new oc.BRepBuilderAPI_MakeVertex(pnt);
     const v = mv.Vertex();
     mv.delete();
@@ -4491,17 +4492,17 @@ function meshSolid(mesh: PolyMesh, o: V3, down: V3, u: V3, prefix: string): Name
     const k = a < b ? a * nv + b : b * nv + a;
     let e = edges.get(k);
     if (!e) {
-      const me = new oc.BRepBuilderAPI_MakeEdge_2(verts[Math.min(a, b)], verts[Math.max(a, b)]);
+      const me = new oc.BRepBuilderAPI_MakeEdge(verts[Math.min(a, b)], verts[Math.max(a, b)]);
       const fwd = me.Edge();
       me.delete();
-      e = { fwd, rev: oc.TopoDS.Edge_1(fwd.Reversed()) };
+      e = { fwd, rev: oc.TopoDS.Edge(fwd.Reversed()) };
       edges.set(k, e);
     }
     return a < b ? e.fwd : e.rev;
   };
   const wireOf = (loop: number[]) => {
-    const mw = new oc.BRepBuilderAPI_MakeWire_1();
-    for (let i = 0; i < loop.length; i++) mw.Add_1(edgeOf(loop[i], loop[(i + 1) % loop.length]));
+    const mw = new oc.BRepBuilderAPI_MakeWire();
+    for (let i = 0; i < loop.length; i++) mw.Add(edgeOf(loop[i], loop[(i + 1) % loop.length]));
     const wire = mw.Wire();
     mw.delete();
     return wire;
@@ -4512,10 +4513,10 @@ function meshSolid(mesh: PolyMesh, o: V3, down: V3, u: V3, prefix: string): Name
   for (const face of mesh.faces) {
     const [nx, ny, nz] = newell(world, face.loop);
     const p0 = world[face.loop[0]];
-    const pnt = new oc.gp_Pnt_3(p0[0], p0[1], p0[2]);
-    const dir = new oc.gp_Dir_4(nx, ny, nz);
-    const pln = new oc.gp_Pln_3(pnt, dir);
-    const mf = new oc.BRepBuilderAPI_MakeFace_16(pln, wireOf(face.loop), true);
+    const pnt = new oc.gp_Pnt(p0[0], p0[1], p0[2]);
+    const dir = new oc.gp_Dir(nx, ny, nz);
+    const pln = new oc.gp_Pln(pnt, dir);
+    const mf = new oc.BRepBuilderAPI_MakeFace(pln, wireOf(face.loop), true);
     for (const h of face.holes ?? []) mf.Add(wireOf(h));
     if (!mf.IsDone()) throw new Error(`${prefix}: a facet could not be built`);
     builder.Add(shell, mf.Face());
@@ -4524,8 +4525,8 @@ function meshSolid(mesh: PolyMesh, o: V3, down: V3, u: V3, prefix: string): Name
     dir.delete();
     pnt.delete();
   }
-  const ms = new oc.BRepBuilderAPI_MakeSolid_3(shell);
-  const solid = cast(ms.Solid()) as Shape3D;
+  const ms = new oc.BRepBuilderAPI_MakeSolid(shell);
+  const solid = castAndDelete(ms.Solid()) as Shape3D;
   ms.delete();
   builder.delete();
   for (const v of verts) v.delete();
@@ -4548,11 +4549,11 @@ function translatedNamed(src: NamedShape, d: V3, from: string, to: string): Name
   const byIndex = src.shape.faces.map((f) => src.names.get(f.hashCode));
   // Moved by a location, sharing the topology: a copy of a thousand-facet
   // screw costs nothing, where a geometric copy cost as much as building it.
-  const vec = new oc.gp_Vec_4(d[0], d[1], d[2]);
-  const trsf = new oc.gp_Trsf_1();
-  trsf.SetTranslation_1(vec);
-  const loc = new oc.TopLoc_Location_2(trsf);
-  const shape = cast(src.shape.wrapped.Moved(loc, false)) as Shape3D;
+  const vec = new oc.gp_Vec(d[0], d[1], d[2]);
+  const trsf = new oc.gp_Trsf();
+  trsf.SetTranslation(vec);
+  const loc = new oc.TopLoc_Location(trsf);
+  const shape = castAndDelete(src.shape.wrapped.Moved(loc, false)) as Shape3D;
   loc.delete();
   trsf.delete();
   vec.delete();
@@ -4585,39 +4586,36 @@ function meshEdgesOf(
     edgeGroups.push({ start, count: lines.length / 3 - start, edgeId: hash });
     recorded.add(hash);
   };
-  const faceLoc = new oc.TopLoc_Location_1();
+  const faceLoc = new oc.TopLoc_Location();
   try {
     for (const face of shape.faces) {
       const triangulation = oc.BRep_Tool.Triangulation(face.wrapped, faceLoc, 0);
-      if (triangulation.IsNull()) {
-        triangulation.delete();
+      if (!triangulation) {
         face.delete();
         continue;
       }
-      const tri = triangulation.get();
       for (const edge of face.edges) {
         const hash = edge.hashCode;
         if (recorded.has(hash)) {
           edge.delete();
           continue;
         }
-        const edgeLoc = new oc.TopLoc_Location_1();
-        const polygon = oc.BRep_Tool.PolygonOnTriangulation_1(edge.wrapped, triangulation, edgeLoc);
-        const nodes = polygon.IsNull() ? null : polygon.get().Nodes();
-        if (nodes) {
+        const edgeLoc = new oc.TopLoc_Location();
+        const polygon = oc.BRep_Tool.PolygonOnTriangulation(edge.wrapped, triangulation, edgeLoc);
+        if (polygon) {
           const tr = edgeLoc.Transformation();
           const pts: number[][] = [];
-          for (let i = nodes.Lower(); i <= nodes.Upper(); i++) {
-            const n = tri.Node(nodes.Value(i));
+          for (let i = 1; i <= polygon.NbNodes(); i++) {
+            const n = triangulation.Node(polygon.Node(i));
             const p = n.Transformed(tr);
             pts.push([p.X(), p.Y(), p.Z()]);
             p.delete();
             n.delete();
           }
-          nodes.delete();
+          tr.delete();
           record(hash, pts);
+          polygon.delete();
         }
-        polygon.delete();
         edgeLoc.delete();
         edge.delete();
       }
@@ -4631,8 +4629,8 @@ function meshEdgesOf(
     const hash = edge.hashCode;
     if (!recorded.has(hash)) {
       // The curve as the edge sees it: its location is already applied.
-      const curve = new oc.BRepAdaptor_Curve_2(edge.wrapped);
-      const tang = new oc.GCPnts_TangentialDeflection_2(curve, tolerance, angularTolerance, 2, 1e-9, 1e-7);
+      const curve = new oc.BRepAdaptor_Curve(edge.wrapped);
+      const tang = new oc.GCPnts_TangentialDeflection(curve, tolerance, angularTolerance);
       const pts: number[][] = [];
       for (let j = 1; j <= tang.NbPoints(); j++) {
         const p = tang.Value(j);
@@ -4778,8 +4776,8 @@ function grownScrew(
  *  the shared faces is the same mesh either way. The faces keep their hash
  *  codes, so the names carry straight over. */
 function sharedNamed(src: NamedShape): NamedShape {
-  const loc = src.shape.wrapped.Location_1();
-  const shape = cast(src.shape.wrapped.Located(loc, false)) as Shape3D;
+  const loc = src.shape.wrapped.Location();
+  const shape = castAndDelete(src.shape.wrapped.Located(loc, false)) as Shape3D;
   loc.delete();
   return { shape, names: new Map(src.names) };
 }
@@ -4844,10 +4842,10 @@ function placedNamed(src: NamedShape, o: V3, down: V3, u: V3, from: string, to: 
   const e2 = vcross(down, u);
   const row = (j: number): V3 => [u[j], -e2[j], -down[j]];
   const [r0, r1, r2] = [row(0), row(1), row(2)];
-  const trsf = new oc.gp_Trsf_1();
+  const trsf = new oc.gp_Trsf();
   trsf.SetValues(r0[0], r0[1], r0[2], o[0], r1[0], r1[1], r1[2], o[1], r2[0], r2[1], r2[2], o[2]);
-  const loc = new oc.TopLoc_Location_2(trsf);
-  const shape = cast(src.shape.wrapped.Moved(loc, false)) as Shape3D;
+  const loc = new oc.TopLoc_Location(trsf);
+  const shape = castAndDelete(src.shape.wrapped.Moved(loc, false)) as Shape3D;
   loc.delete();
   trsf.delete();
   const names = new Map<number, string>();
@@ -4909,14 +4907,14 @@ function threadWall(body: Body, face: Face): RoundWall {
 function insideSolid(shape: Shape3D, p: V3): boolean | null {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const oc = getOC() as any;
-  const pnt = new oc.gp_Pnt_3(p[0], p[1], p[2]);
+  const pnt = new oc.gp_Pnt(p[0], p[1], p[2]);
   const mv = new oc.BRepBuilderAPI_MakeVertex(pnt);
-  const range = new oc.Message_ProgressRange_1();
+  const range = new oc.Message_ProgressRange();
   let dist: { IsDone(): boolean; InnerSolution(): boolean; Value(): number; delete(): void } | null = null;
   try {
     // The no-argument constructor: the bindings carry no Extrema_ExtFlag enum
     // to pass the full one.
-    dist = new oc.BRepExtrema_DistShapeShape_1();
+    dist = new oc.BRepExtrema_DistShapeShape();
     const d = dist as unknown as { LoadS1(s: unknown): void; LoadS2(s: unknown): void; Perform(r: unknown): boolean };
     d.LoadS1(shape.wrapped);
     d.LoadS2(mv.Vertex());
@@ -5363,20 +5361,20 @@ function upToNextDepths(
   holes.forEach(({ o, down, u, v }, i) => {
     // A rotation taking this hole's `down` onto +z, so a piece's bounding box
     // in z is its extent along the hole (exact for any tilt, unlike a world box).
-    const trsf = new oc.gp_Trsf_1();
+    const trsf = new oc.gp_Trsf();
     const cz = clamp(down[2], -1, 1);
     if (cz < 1 - 1e-12) {
       let ax = vcross(down, [0, 0, 1]);
       if (Math.hypot(...ax) < 1e-9) ax = [1, 0, 0];
-      const pnt = new oc.gp_Pnt_3(0, 0, 0);
-      const dir = new oc.gp_Dir_4(...vunit(ax));
-      const ax1 = new oc.gp_Ax1_2(pnt, dir);
-      trsf.SetRotation_1(ax1, Math.acos(cz));
+      const pnt = new oc.gp_Pnt(0, 0, 0);
+      const dir = new oc.gp_Dir(...vunit(ax));
+      const ax1 = new oc.gp_Ax1(pnt, dir);
+      trsf.SetRotation(ax1, Math.acos(cz));
       ax1.delete();
       dir.delete();
       pnt.delete();
     }
-    const loc = new oc.TopLoc_Location_2(trsf);
+    const loc = new oc.TopLoc_Location(trsf);
     try {
       const o0 = vdot(o, down);
       const probe = revolvedPolyhedron(
@@ -5399,13 +5397,13 @@ function upToNextDepths(
           const [mn, mx] = b.shape.boundingBox.bounds;
           if (![0, 1, 2].every((k) => mn[k] <= pmx[k] + 1e-6 && mx[k] >= pmn[k] - 1e-6)) continue;
           const common = booleanNamed("common", b, probe);
-          const ex = new oc.TopExp_Explorer_2(
+          const ex = new oc.TopExp_Explorer(
             common.shape.wrapped,
             oc.TopAbs_ShapeEnum.TopAbs_SOLID,
             oc.TopAbs_ShapeEnum.TopAbs_SHAPE,
           );
           for (; ex.More(); ex.Next()) {
-            const moved = cast(ex.Current().Moved(loc, false)) as Shape3D;
+            const moved = castAndDelete(ex.Current().Moved(loc, false)) as Shape3D;
             const [lo, hi] = [moved.boundingBox.bounds[0][2], moved.boundingBox.bounds[1][2]];
             moved.delete();
             if (hi - lo > 1e-6) spans.push([lo - o0, hi - o0]);
@@ -6173,7 +6171,7 @@ function meshFaceByFace(
     // the main thread (idle during our synchronous mesh) can paint a status.
     if (onProgress && i % 2000 === 0) onProgress(i, total);
     try {
-      const im = new oc.BRepMesh_IncrementalMesh_2(face.wrapped, opts.tolerance, false, opts.angularTolerance, false);
+      const im = new oc.BRepMesh_IncrementalMesh(face.wrapped, opts.tolerance, false, opts.angularTolerance, false);
       im.delete();
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       const tri = (face as any).triangulation(nodeOffset) as {
@@ -6283,7 +6281,7 @@ function faceOutwardNormal(f: Face, stats?: FaceNormalStats): V3 | null {
     // REVERSED face points the other way.
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const oc = getOC() as any;
-    const flip = f.wrapped.Orientation_1() === oc.TopAbs_Orientation.TopAbs_REVERSED;
+    const flip = f.wrapped.Orientation() === oc.TopAbs_Orientation.TopAbs_REVERSED;
     const s = (flip ? -1 : 1) / len;
     return [nx * s, ny * s, nz * s];
   } catch {
@@ -6303,12 +6301,12 @@ function planeFaceNormal(f: Face): V3 | null {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   let ad: any = null;
   try {
-    ad = new oc.BRepAdaptor_Surface_2(f.wrapped, false);
+    ad = new oc.BRepAdaptor_Surface(f.wrapped, false);
     if (ad.GetType() !== oc.GeomAbs_SurfaceType.GeomAbs_Plane) return null;
     const pln = ad.Plane();
     const ax = pln.Axis();
     const d = ax.Direction();
-    const s = f.wrapped.Orientation_1() === oc.TopAbs_Orientation.TopAbs_REVERSED ? -1 : 1;
+    const s = f.wrapped.Orientation() === oc.TopAbs_Orientation.TopAbs_REVERSED ? -1 : 1;
     const n: V3 = [d.X() * s, d.Y() * s, d.Z() * s];
     d.delete();
     ax.delete();
@@ -6469,7 +6467,7 @@ function repairFace(face: Topo): Topo | null {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const oc = getOC() as any;
   try {
-    const fix = new oc.ShapeFix_Face_2(face);
+    const fix = new oc.ShapeFix_Face(face);
     fix.SetPrecision(1e-4);
     fix.FixAddPCurveMode = true;
     fix.FixOrientationMode = true;
@@ -6493,14 +6491,12 @@ function faceTriangulation(
 ): { vertices: number[]; trianglesIndexes: number[]; verticesNormals: number[] } | null {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const oc = getOC() as any;
-  const loc = new oc.TopLoc_Location_1();
-  const handle = oc.BRep_Tool.Triangulation(face, loc, 0);
-  if (handle.IsNull()) {
+  const loc = new oc.TopLoc_Location();
+  const tri = oc.BRep_Tool.Triangulation(face, loc, 0);
+  if (!tri) {
     loc.delete();
-    handle.delete?.();
     return null;
   }
-  const tri = handle.get();
   const trsf = loc.Transformation();
   const nbNodes = tri.NbNodes();
   const nbTris = tri.NbTriangles();
@@ -6526,28 +6522,22 @@ function faceTriangulation(
   }
   if (!haveNormals) {
     // Planar faces are the case that lands here; a constant normal is exact.
-    const surf = oc.BRep_Tool.Surface_2(face);
-    let nx = 0,
-      ny = 0,
-      nz = 1;
+    let n: V3 = [0, 0, 1];
     try {
-      const props = new oc.GeomLProp_SLProps_1(surf, 0.5, 0.5, 1, 1e-7);
-      if (props.IsNormalDefined()) {
-        const n = props.Normal();
-        nx = n.X();
-        ny = n.Y();
-        nz = n.Z();
-      }
+      const props = new oc.BRepGProp_Face(face, false);
+      const p = new oc.gp_Pnt();
+      const vn = new oc.gp_Vec();
+      props.Normal(0.5, 0.5, p, vn); // outward: already reversed with the face
+      if (vn.Magnitude() > 1e-12) n = vunit([vn.X(), vn.Y(), vn.Z()]);
+      vn.delete();
+      p.delete();
       props.delete();
     } catch {
       /* keep the +Z fallback */
     }
-    // TopAbs_REVERSED === 1: the face's outward direction is the surface's
-    // reversed, exactly as replicad's own mesh path treats it.
-    const flip = face.Orientation_1() === oc.TopAbs_Orientation.TopAbs_REVERSED;
-    for (let i = 0; i < nbNodes; i++) verticesNormals.push(flip ? -nx : nx, flip ? -ny : ny, flip ? -nz : nz);
+    for (let i = 0; i < nbNodes; i++) verticesNormals.push(n[0], n[1], n[2]);
   }
-  const reversed = face.Orientation_1() === oc.TopAbs_Orientation.TopAbs_REVERSED;
+  const reversed = face.Orientation() === oc.TopAbs_Orientation.TopAbs_REVERSED;
   const trianglesIndexes: number[] = [];
   for (let i = 1; i <= nbTris; i++) {
     const t = tri.Triangle(i);
@@ -6666,7 +6656,7 @@ function patchMissingFaces(shape: Shape3D, meshed: MeshedFaces): { recovered: nu
         // Drop whatever the failed whole-shape pass left on this face first, or
         // IncrementalMesh considers it already meshed and does nothing.
         oc.BRepTools.Clean(target, true);
-        const im = new oc.BRepMesh_IncrementalMesh_2(
+        const im = new oc.BRepMesh_IncrementalMesh(
           target,
           MESH_OPTS.tolerance * scale,
           false,
@@ -6730,12 +6720,12 @@ function faceNormalAtEdge(
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     vn: any = null;
   try {
-    c2d = new oc.BRepAdaptor_Curve2d_2(e.wrapped, f.wrapped);
+    c2d = new oc.BRepAdaptor_Curve2d(e.wrapped, f.wrapped);
     const t = 0.5 * (c2d.FirstParameter() + c2d.LastParameter());
     if (!Number.isFinite(t)) return null;
     uv = c2d.Value(t);
-    p = new oc.gp_Pnt_1();
-    vn = new oc.gp_Vec_1();
+    p = new oc.gp_Pnt();
+    vn = new oc.gp_Vec();
     props.Normal(uv.X(), uv.Y(), p, vn);
     const n: V3 = [vn.X(), vn.Y(), vn.Z()];
     return Math.hypot(n[0], n[1], n[2]) > 1e-12 ? vunit(n) : null;
@@ -6782,7 +6772,7 @@ function faceEdgeAdjacency(
     let props: any = null;
     if (f.geomType !== "PLANE") {
       try {
-        props = new oc.BRepGProp_Face_2(f.wrapped, false);
+        props = new oc.BRepGProp_Face(f.wrapped, false);
       } catch {
         props = null; // fall back to the face's centre normal below
       }
@@ -6796,7 +6786,7 @@ function faceEdgeAdjacency(
       // started. The surface is continuous through it by construction, and
       // nothing can reference it: an edge is only named when BOTH its faces are.
       try {
-        if (oc.BRep_Tool.IsClosed_2(e.wrapped, f.wrapped)) seams.add(e.hashCode);
+        if (oc.BRep_Tool.IsClosed(e.wrapped, f.wrapped)) seams.add(e.hashCode);
       } catch {
         /* not a seam (or no curve on the face to ask about) */
       }
@@ -7141,10 +7131,10 @@ function interferenceBodies(d: InterferenceDoc): Map<string, Shape3D> {
 function movedBy(shape: Shape3D, m: number[]): Shape3D {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const oc = getOC() as any;
-  const trsf = new oc.gp_Trsf_1();
+  const trsf = new oc.gp_Trsf();
   trsf.SetValues(m[0], m[4], m[8], m[12], m[1], m[5], m[9], m[13], m[2], m[6], m[10], m[14]);
-  const loc = new oc.TopLoc_Location_2(trsf);
-  const moved = cast(shape.wrapped.Moved(loc, false)) as Shape3D;
+  const loc = new oc.TopLoc_Location(trsf);
+  const moved = castAndDelete(shape.wrapped.Moved(loc, false)) as Shape3D;
   loc.delete();
   trsf.delete();
   return moved;
@@ -7153,8 +7143,8 @@ function movedBy(shape: Shape3D, m: number[]): Shape3D {
 function solidVolume(shape: Shape3D): number {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const oc = getOC() as any;
-  const props = new oc.GProp_GProps_1();
-  oc.BRepGProp.VolumeProperties_1(shape.wrapped, props, false, false, false);
+  const props = new oc.GProp_GProps();
+  oc.BRepGProp.VolumeProperties(shape.wrapped, props, false, false, false);
   const v = Math.abs(props.Mass());
   props.delete();
   return v;
@@ -7178,12 +7168,12 @@ function interfere(docs: InterferenceDoc[], frames: InterferencePair[][], withMe
       if (typeof b === "string") return { volume: 0, error: b };
       const ma = movedBy(a, pair.a.transform);
       const mb = movedBy(b, pair.b.transform);
-      const progress = new oc.Message_ProgressRange_1();
-      const builder = new oc.BRepAlgoAPI_Common_1();
-      const args = new oc.TopTools_ListOfShape_1();
-      args.Append_1(ma.wrapped);
-      const tools = new oc.TopTools_ListOfShape_1();
-      tools.Append_1(mb.wrapped);
+      const progress = new oc.Message_ProgressRange();
+      const builder = new oc.BRepAlgoAPI_Common();
+      const args = new oc.NCollection_List_TopoDS_Shape();
+      args.Append(ma.wrapped);
+      const tools = new oc.NCollection_List_TopoDS_Shape();
+      tools.Append(mb.wrapped);
       builder.SetArguments(args);
       builder.SetTools(tools);
       builder.SetFuzzyValue(BOOL_FUZZY);
@@ -7191,7 +7181,7 @@ function interfere(docs: InterferenceDoc[], frames: InterferencePair[][], withMe
       try {
         builder.Build(progress);
         if (builder.HasErrors()) return { volume: 0, error: "The kernel couldn't intersect them." };
-        common = cast(builder.Shape()) as Shape3D;
+        common = castAndDelete(builder.Shape()) as Shape3D;
         const volume = solidVolume(common);
         if (volume < INTERFERENCE_MIN_VOLUME) return { volume: 0 };
         if (!withMesh) return { volume };

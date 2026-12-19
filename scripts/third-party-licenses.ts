@@ -133,9 +133,10 @@ const NOTES: Record<string, string> = {
     "build of the library, and Open Poly's complete corresponding source is public\n" +
     "under GPL-3.0 — so anyone can substitute a different planegcs and rebuild.",
   "replicad-opencascadejs":
-    "MIT is the license on this package's own wrapper and build scripts. The\n" +
-    "artifact it ships is a WebAssembly build of Open CASCADE Technology, whose own\n" +
-    "terms travel with the compiled binary — see the Open CASCADE Technology entry\n" +
+    "The package is LGPL-2.1-only. The artifact it ships is a WebAssembly build of\n" +
+    "Open CASCADE Technology made with opencascade.js\n" +
+    "(https://github.com/taucad/opencascade.js), and OCCT's own terms travel with\n" +
+    "the compiled binary — see the Open CASCADE Technology entry\n" +
     "below.",
 };
 
@@ -212,9 +213,10 @@ function fileComponents(root: string): Component[] {
         "The geometry kernel, shipped as assets/replicad_single-*.wasm — Open CASCADE\n" +
         "Technology compiled to WebAssembly by the replicad-opencascadejs package.\n" +
         "That is object form under LGPL-2.1 section 4, and it is satisfied without\n" +
-        "special effort: the wasm is an unmodified, publicly published build of\n" +
-        "unmodified upstream OCCT, so its corresponding source is available from the\n" +
-        "same public places any recipient can already reach, and it is loaded as a\n" +
+        "special effort: the wasm is an unmodified copy of a publicly published build.\n" +
+        "That build's OCCT carries small patches, kept with its build scripts at\n" +
+        "https://github.com/taucad/opencascade.js, so its corresponding source is\n" +
+        "available from public places any recipient can already reach, and it is loaded as a\n" +
         "separate file at runtime rather than merged into the JavaScript, so replacing\n" +
         "it with a different OCCT build takes nothing from us (section 6). Open Poly's\n" +
         "own source is public under GPL-3.0 in any case. The exception relaxes the\n" +
