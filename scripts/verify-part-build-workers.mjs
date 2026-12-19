@@ -33,12 +33,14 @@ page.on("console", (m) => {
   const main = /\[kernel\] main worker: (\d+) MB/.exec(m.text());
   if (main) mainHeaps.push(Number(main[1]));
 });
-// Workers alive right now, and the most at once (the main kernel is one).
+// Workers alive right now, and the most at once (the main kernel is one). Counted
+// a moment after each one starts: the browser reports an ended worker a little
+// late, so the last one can still seem to be there when the next begins.
 const live = new Set();
 let maxLive = 0;
 page.on("worker", (w) => {
   live.add(w);
-  maxLive = Math.max(maxLive, live.size);
+  setTimeout(() => (maxLive = Math.max(maxLive, live.size)), 1500);
   w.on("close", () => live.delete(w));
 });
 // ?memdebug: the app logs the engine's heap after each build.
@@ -463,7 +465,8 @@ slow.on("worker", (w) => {
   w.on("close", () => (rec.closedAt = Date.now()));
 });
 await slow.addInitScript(() => {
-  // Hold each export's answer for 3 s on its way to the app.
+  // Hold each export's answer for 20 s on its way to the app: leaving a heavy
+  // part takes several.
   const Real = window.Worker;
   window.Worker = class extends Real {
     constructor(url, opts) {
@@ -472,7 +475,7 @@ await slow.addInitScript(() => {
       let handler = null;
       Object.defineProperty(this, "onmessage", { set: (h) => (handler = h), get: () => handler });
       this.addEventListener("message", (e) => {
-        if (e.data?.ok && e.data.op === "export") setTimeout(() => handler?.({ data: e.data }), 3000);
+        if (e.data?.ok && e.data.op === "export") setTimeout(() => handler?.({ data: e.data }), 20000);
         else handler?.({ data: e.data });
       });
     }
@@ -502,7 +505,7 @@ check(
   ),
   await slow.locator(".memory-badge").textContent(),
 );
-const download = slow.waitForEvent("download", { timeout: 30000 });
+const download = slow.waitForEvent("download", { timeout: 90000 });
 await slow.locator('.export-btn[title="Export STL"]').first().click();
 await slow.waitForTimeout(300); // the export is under way in the main worker
 await slowApply({ op: "openDocument", id: asmId });
