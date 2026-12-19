@@ -7225,8 +7225,12 @@ ctx.onmessage = async (event: MessageEvent<KernelRequest>) => {
     // Must arrive before the first real request (KernelClient sends it from
     // its constructor), so it's set before ensureOC first runs.
     if (!ocReady) precompiled = req.module;
-    // Start instantiating now, so it overlaps the first request's journey.
-    void ensureOC().catch(() => undefined);
+    // Start instantiating now, so it overlaps the first request's journey,
+    // and say how big a fresh engine is once it's up (memoryReadout.ts).
+    void ensureOC().then(
+      () => ctx.postMessage({ id: req.id, ok: true, op: "ready", heapBytes: heapBytes() } as KernelResponse),
+      () => undefined,
+    );
     return;
   }
   try {
@@ -7253,7 +7257,13 @@ ctx.onmessage = async (event: MessageEvent<KernelRequest>) => {
         break;
       }
       case "export":
-        res = { id: req.id, ok: true, op: "export", blob: exportBody(req.features, req.bodyId, req.format) };
+        res = {
+          id: req.id,
+          ok: true,
+          op: "export",
+          blob: exportBody(req.features, req.bodyId, req.format),
+          heapBytes: heapBytes(),
+        };
         break;
       case "interfere":
         if (
@@ -7262,7 +7272,13 @@ ctx.onmessage = async (event: MessageEvent<KernelRequest>) => {
           )
         )
           await ensureFont();
-        res = { id: req.id, ok: true, op: "interfere", results: interfere(req.docs, req.frames, req.withMesh) };
+        res = {
+          id: req.id,
+          ok: true,
+          op: "interfere",
+          results: interfere(req.docs, req.frames, req.withMesh),
+          heapBytes: heapBytes(),
+        };
         break;
       default:
         throw new Error(`Unknown kernel op: ${(req as { op: string }).op}`);

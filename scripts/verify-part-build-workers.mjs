@@ -441,8 +441,101 @@ check(
   afterHeaps.length === 1 && (await after.locator(".asm-source.bad").count()) === 0,
   `${afterHeaps.length} builds, ${await after.locator(".asm-source.bad").count()} rows still bad`,
 );
+// --- Opening an assembly retires a main worker that grew -------------------
+// (App.tsx, KernelClient.retire.) A tab whose main worker builds every part
+// in turn (its heap only grows), then exports one as STL, slowed here so it's
+// still running, and switches to the assembly at once: a fresh main worker
+// takes over, the export still downloads from the old one, which then ends.
+await after.close();
+const slow = await context.newPage();
+slow.on("pageerror", (e) => console.log(`[pageerror] ${e.message}`));
+const retireLog = [];
+slow.on("console", (m) => {
+  if (/retiring the main worker/.test(m.text())) retireLog.push({ text: m.text(), at: Date.now() });
+});
+const kernelWorkers = [];
+slow.on("worker", (w) => {
+  if (!w.url().includes("kernel/worker")) return;
+  const rec = { closedAt: null };
+  kernelWorkers.push(rec);
+  w.on("close", () => (rec.closedAt = Date.now()));
+});
+await slow.addInitScript(() => {
+  // Hold each export's answer for 3 s on its way to the app.
+  const Real = window.Worker;
+  window.Worker = class extends Real {
+    constructor(url, opts) {
+      super(url, opts);
+      if (!String(url).includes("kernel/worker")) return;
+      let handler = null;
+      Object.defineProperty(this, "onmessage", { set: (h) => (handler = h), get: () => handler });
+      this.addEventListener("message", (e) => {
+        if (e.data?.ok && e.data.op === "export") setTimeout(() => handler?.({ data: e.data }), 3000);
+        else handler?.({ data: e.data });
+      });
+    }
+  };
+});
+await slow.goto(URL, { waitUntil: "domcontentloaded" });
+await slow.waitForFunction(() => window.__openpoly);
+const slowApply = (op) => slow.evaluate((o) => window.__openpoly.apply(o), op);
+const slowIdle = async () => {
+  let stable = 0;
+  for (let i = 0; i < 400; i++) {
+    const s = (await slow.locator(".status").textContent())?.trim() ?? "";
+    stable = /up to date|error/i.test(s) ? stable + 1 : 0;
+    if (stable >= 3) return;
+    await slow.waitForTimeout(300);
+  }
+  throw new Error("app never settled");
+};
+for (const id of docIds) {
+  await slowApply({ op: "openDocument", id });
+  await slowIdle();
+}
+check(
+  "the badge shows the engine's memory with ?memdebug on",
+  /engine now \d+ MB · peak \d+ MB \(\d+% of ~1\.5 GB\) · \d+ workers?/.test(
+    (await slow.locator(".memory-badge").textContent()) ?? "",
+  ),
+  await slow.locator(".memory-badge").textContent(),
+);
+const download = slow.waitForEvent("download", { timeout: 30000 });
+await slow.locator('.export-btn[title="Export STL"]').first().click();
+await slow.waitForTimeout(300); // the export is under way in the main worker
+await slowApply({ op: "openDocument", id: asmId });
+const file = await download.catch(() => null);
+const downloadedAt = Date.now();
+await slowIdle();
+await slow.waitForTimeout(1500);
+console.log(`  ${retireLog.map((r) => r.text).join(" | ")}`);
+check(
+  "opening the assembly retires the grown main worker, its export still running",
+  retireLog.length === 1 && /1 request\(s\) still running/.test(retireLog[0].text),
+  retireLog.map((r) => r.text).join(" | ") || "no retirement",
+);
+check("…the export still downloads", !!file && /\.stl$/.test(file.suggestedFilename()), file?.suggestedFilename());
+const retired = kernelWorkers[0];
+check(
+  "…and the old worker ends only after it has",
+  !!retired?.closedAt && retired.closedAt >= downloadedAt - 500 && retired.closedAt > (retireLog[0]?.at ?? Infinity),
+  JSON.stringify({ closedAt: retired?.closedAt, downloadedAt, retiredAt: retireLog[0]?.at }),
+);
+check(
+  "a fresh main worker carries on alone",
+  kernelWorkers.length >= 2 && kernelWorkers.filter((w) => !w.closedAt).length === 1,
+  `${kernelWorkers.length} kernel workers seen, ${kernelWorkers.filter((w) => !w.closedAt).length} alive`,
+);
+check(
+  "…and the assembly still opens with every part",
+  (await slow.locator(".asm-row").count()) === PARTS * (LOOSE + 1) &&
+    (await slow.locator(".asm-source.bad").count()) === 0,
+  `${await slow.locator(".asm-row").count()} rows`,
+);
+await slow.screenshot({ path: `${SHOTS}/part-build-workers-retire.png` });
+
 // Leave this browser profile as it was for the next run.
-await after.evaluate(() => localStorage.removeItem("openpoly.partBuild.crashed"));
+await slow.evaluate(() => localStorage.removeItem("openpoly.partBuild.crashed"));
 
 await browser.close();
 console.log(failures ? `\n${failures} FAILED` : "\nall passed");

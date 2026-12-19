@@ -13,6 +13,13 @@ import type {
   ResolvedFeature,
 } from "./types";
 import type { KernelRequest, KernelResponse } from "./protocol";
+import { engineMemory } from "./memoryReadout";
+
+/** How long a retired worker (see retire) may sit silent with work pending
+ *  before it's taken for dead and ended anyway. */
+const RETIRED_SILENCE_MS = 10 * 60_000;
+/** What a request to a worker that has already ended gets, at once. */
+const ENDED = "The geometry engine was restarted: try again.";
 
 type Pending =
   | {
@@ -37,6 +44,10 @@ export class KernelClient implements Kernel {
   /** See the constructor's `idleTimeoutMs`. */
   private idleTimeoutMs: number | undefined;
   private idleTimer: ReturnType<typeof setTimeout> | undefined;
+  /** Set by retire(): end once the last pending request is answered. */
+  private retiring = false;
+  private heap: number | undefined;
+  private freshHeap: number | undefined;
 
   /** `module`: a precompiled OCCT module (wasmModule.ts), or a promise of one,
    *  for the worker to instantiate instead of fetching and compiling the .wasm
@@ -52,6 +63,7 @@ export class KernelClient implements Kernel {
     } = {},
   ) {
     this.idleTimeoutMs = opts.idleTimeoutMs;
+    engineMemory.add(this);
     this.worker = new Worker(new URL("./worker.ts", import.meta.url), {
       type: "module",
     });
@@ -65,6 +77,15 @@ export class KernelClient implements Kernel {
     this.worker.onmessage = (event: MessageEvent<KernelResponse>) => {
       const res = event.data;
       this.armIdle();
+      const heap = (res as { heapBytes?: number }).heapBytes;
+      if (typeof heap === "number") {
+        this.heap = heap;
+        engineMemory.report(this, heap);
+      }
+      if (res.ok && res.op === "ready") {
+        this.freshHeap = heap;
+        return;
+      }
       const p = this.pending.get(res.id);
       if (!p) return;
       // Progressive body results arrive before the final message — forward them
@@ -102,6 +123,7 @@ export class KernelClient implements Kernel {
       } else if (p.op === "interfere" && res.op === "interfere") {
         p.resolve(res.results);
       }
+      this.endIfRetired();
     };
     // A failure while loading/evaluating the worker module (e.g. the WASM glue)
     // fires `error` rather than a message — surface it instead of hanging.
@@ -140,6 +162,40 @@ export class KernelClient implements Kernel {
     const error = new Error(message);
     for (const [, p] of this.pending) p.reject(error);
     this.pending.clear();
+    this.endIfRetired();
+  }
+
+  /** The engine's heap as the worker last reported it (bytes). It only grows
+   *  until the worker ends. */
+  get heapBytes(): number | undefined {
+    return this.heap;
+  }
+
+  /** The heap its engine started with, once it has loaded (bytes): what a
+   *  fresh worker costs. Unknown when the worker loads the engine itself. */
+  get freshHeapBytes(): number | undefined {
+    return this.freshHeap;
+  }
+
+  /** Requests sent and not yet answered. */
+  get pendingCount(): number {
+    return this.pending.size;
+  }
+
+  /** Take no new work (the caller has a fresh client for that), finish what's
+   *  pending — an export still downloads — and then end, freeing the heap. A
+   *  retired worker that falls silent with work pending is ended after a
+   *  while, as if it had died. */
+  retire(): void {
+    if (this.disposed) return;
+    this.retiring = true;
+    this.idleTimeoutMs ??= RETIRED_SILENCE_MS;
+    this.armIdle();
+    this.endIfRetired();
+  }
+
+  private endIfRetired(): void {
+    if (this.retiring && this.pending.size === 0) this.dispose();
   }
 
   regenerate(
@@ -151,6 +207,7 @@ export class KernelClient implements Kernel {
     const id = this.nextId++;
     const req: KernelRequest = { id, op: "regenerate", features };
     return new Promise<RegenOutcome>((resolve, reject) => {
+      if (this.disposed) return reject(new Error(ENDED));
       this.pending.set(id, { op: "regenerate", resolve, reject, onProgress, onMeshProgress, onStep });
       this.send(req);
     });
@@ -160,6 +217,7 @@ export class KernelClient implements Kernel {
     const id = this.nextId++;
     const req: KernelRequest = { id, op: "export", features, bodyId, format };
     return new Promise<Blob>((resolve, reject) => {
+      if (this.disposed) return reject(new Error(ENDED));
       this.pending.set(id, { op: "export", resolve, reject });
       this.send(req);
     });
@@ -169,6 +227,7 @@ export class KernelClient implements Kernel {
     const id = this.nextId++;
     const req: KernelRequest = { id, op: "interfere", docs, frames, withMesh };
     return new Promise<InterferenceResult[][]>((resolve, reject) => {
+      if (this.disposed) return reject(new Error(ENDED));
       this.pending.set(id, { op: "interfere", resolve, reject });
       this.send(req);
     });
@@ -179,5 +238,6 @@ export class KernelClient implements Kernel {
     clearTimeout(this.idleTimer);
     this.worker.terminate();
     this.pending.clear();
+    engineMemory.remove(this);
   }
 }

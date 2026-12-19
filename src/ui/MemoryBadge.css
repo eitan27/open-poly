@@ -1,0 +1,20 @@
+/* Out of the way and never in it: it takes no clicks. */
+.memory-badge {
+  position: fixed;
+  left: 50%;
+  bottom: calc(6px + env(safe-area-inset-bottom, 0px));
+  transform: translateX(-50%);
+  z-index: 1000;
+  padding: 3px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--warn-border-2);
+  background: var(--warn-surface-2);
+  color: var(--warn-text);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  /* On a narrow phone it wraps rather than running off the screen. */
+  width: max-content;
+  max-width: calc(100vw - 16px);
+  text-align: center;
+  pointer-events: none;
+}

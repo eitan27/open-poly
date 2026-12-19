@@ -41,6 +41,8 @@ export type KernelResponse =
   | { id: number; ok: true; op: "mesh-progress"; featureId: string; done: number; total: number }
   // Each timeline step as it starts, then each body as it's meshed (RegenStep).
   | ({ id: number; ok: true; op: "regen-step" } & RegenStep)
-  | { id: number; ok: true; op: "export"; blob: Blob }
-  | { id: number; ok: true; op: "interfere"; results: InterferenceResult[][] }
+  // The engine is up after "init": a fresh worker's heap.
+  | { id: number; ok: true; op: "ready"; heapBytes?: number }
+  | { id: number; ok: true; op: "export"; blob: Blob; heapBytes?: number }
+  | { id: number; ok: true; op: "interfere"; results: InterferenceResult[][]; heapBytes?: number }
   | { id: number; ok: false; error: string };

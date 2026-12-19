@@ -229,6 +229,8 @@ import { versionDate } from "./share/update";
 import type { BuildCheck } from "./share/buildCheck";
 import { ShareDialog } from "./share/ShareDialog";
 import { BuildProgress } from "./ui/BuildProgress";
+import { MemoryBadge } from "./ui/MemoryBadge";
+import { worthRetiring } from "./kernel/memoryReadout";
 import {
   SHOW_BUILD_PROGRESS_FOR_OWN_DOCUMENTS,
   assemblyProgress,
@@ -2598,11 +2600,30 @@ export default function App() {
     kernelRef.current = kernel;
     setReady(true);
     return () => {
+      // The one running now, which may be a fresh one swapped in below.
+      kernelRef.current?.dispose();
       kernel.dispose();
       kernelRef.current = null;
       setReady(false);
     };
   }, []);
+
+  // An assembly opening: the main worker's only work now is interference
+  // checks, so one that grew building parts is swapped for a fresh one and
+  // retired. A WASM heap never shrinks, and every worker shares the tab's one
+  // budget (about 1.5 GB on an iPhone), so its idle heap would sit beside each
+  // part build. Retiring cancels nothing: what it's doing (an STL or STEP
+  // export, say) finishes and downloads, and only then does it end.
+  useEffect(() => {
+    if (!isAssembly || !ready) return;
+    const old = kernelRef.current;
+    if (!old || !worthRetiring(old.heapBytes, old.freshHeapBytes)) return;
+    kernelRef.current = new KernelClient({ module: kernelWasmModule() });
+    console.info(
+      `[kernel] retiring the main worker (${formatMB(old.heapBytes ?? 0)}, ${old.pendingCount} request(s) still running)`,
+    );
+    old.retire();
+  }, [isAssembly, activeId, ready]);
 
   // ("New Body" closes on an outside click too, but that dropdown now lives
   // inside <OverflowToolbar>, which owns the listener.)
@@ -8846,6 +8867,7 @@ export default function App() {
             </aside>
             <main className="viewport" ref={viewportElRef}>
               {buildProgressShown && <BuildProgress key={activeId ?? ""} view={buildProgressShown} />}
+              {MEMORY_DEBUG && <MemoryBadge />}
               <Viewport
                 // An assembly's instances are whole-body picks: the selection is
                 // shown as the whole-body highlight, and the gizmo moves the one
