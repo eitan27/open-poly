@@ -147,12 +147,13 @@ reason. Treat a build error in one of them as the checklist working.
   genuinely new. `BooleanDialog.tsx`, `SettingsDialog.tsx` and `ReportDialog.tsx`
   are the pattern.
 
-**Two things to know about the kernel before you design the geometry.** This
-OCCT build cannot boolean an analytic primitive surface (cylinder, sphere)
-against a plane, so curved geometry is faceted deliberately — cylinders are
-48-gon prisms and revolve is a faceted ruled loft. And the failure only
-reproduces in the full pipeline, never in an isolated probe. `docs/PLAN.md`'s
-Gotchas section is the required reading; it will save you a day.
+**Two things to know about the kernel before you design the geometry.** Circles
+and arcs are true round walls, and a boolean between two nearly coincident ones
+needs a much tighter tolerance than flats do: go through `booleanNamed` /
+`booleanRetrying`, which pick it, rather than calling OCCT yourself. And a name
+stored in a document may be one from when round walls were 96 strips: resolve it
+through `kernel/legacyNames.ts` or `geom/namedIn.ts`. `docs/PLAN.md`'s Gotchas
+section is the required reading; it will save you a day.
 
 **Testing.** Vitest can load neither the OCCT wasm nor a WebGL context, so
 document-level logic (the constructor, the resolve step, validation) goes in a

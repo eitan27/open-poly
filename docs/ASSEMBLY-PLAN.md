@@ -164,16 +164,15 @@ preview work on them unchanged, in the one Viewport App already mounts.
 - **Staleness:** sources are re-checked against `listMeta` on window focus and
   visibility, and only those whose `updatedAt` moved are re-read
   (`useAssemblySources`).
-- **Connector frames come from the mesh, not the kernel.** Nearly every round
-  wall here is a faceted 96-gon prism (cylinders, extruded circles, revolves),
-  so OCCT has no analytic cylinder to report; asking the kernel would miss most
-  of what people mate. `frames.ts` fits them from the tessellation:
+- **Connector frames come from the mesh, not the kernel.** A part's saved mesh may
+  be from when every round wall was a 96-gon prism, and threads and some imports
+  still are, so `frames.ts` fits what people mate from the tessellation:
   - a flat face → area-weighted centroid + normal;
   - a facet cluster → the axis perpendicular to every facet normal, and a
     circle fit to its vertices. A cluster that also holds tangent flats (a
     slot's round end, a fillet) is grown out from the picked facet, and only a
     narrow facet (< 20° of arc) may stand for the wall;
-  - a rim's edge chain → a circle, with Z taken from the flat face it bounds;
+  - a rim (one circular edge, or a chain of chords) → a circle, with Z taken from the flat face it bounds;
   - a straight edge → its midpoint and direction.
 
   So any saved mesh can be mated as it is, with no rebuild.

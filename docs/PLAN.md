@@ -117,8 +117,7 @@ order; each is its own commit:
    Normal / Loose clearance fits or a custom size, blind (with a drill point,
    0° = flat) or through all. Placed at every point entity and circle centre of
    a chosen sketch, drilled against the sketch normal into a chosen body.
-   Kernel: one faceted solid of revolution per centre (planar quads between
-   rings on the shared circle stations, cones as triangles), welded and cut.
+   Kernel: one solid of revolution per centre (true cylinders and cones), cut.
    Dialog has a to-scale cross-section diagram; focusing a field (or hovering
    it) lights its dimension, clicking a dimension focuses its field. Agent op
    `addHole`. Shortcut D. Not done: up-to-next extent, picking a subset of the
@@ -134,8 +133,8 @@ order; each is its own commit:
    hole, a metric hole's size wins, seated on a counterbore floor / flush in a
    countersink, follows the hole's direction) or on a plane at a centre X/Y.
    New body per feature (sub-parts keep the feature's colour). Kernel reuses
-   Hole's faceted solid of revolution; hex head is a prism fused on, the socket
-   is cut. Dialog with a to-scale side view. Agent op `addScrew`. Shortcut U.
+   Hole's solid of revolution; hex head is a prism fused on, the socket is cut
+   (with a modelled thread the whole screw is one mesh: `geom/screwMesh.ts`). Dialog with a to-scale side view. Agent op `addScrew`. Shortcut U.
    Not done: nuts/washers, auto length (to fit the stack), inch sizes.
 5. **Modelled threads** — DONE. Screws and metric tapped holes get a real ISO
    68-1 thread by default (`thread: "modelled"`; old documents stay cosmetic).
@@ -286,23 +285,13 @@ included, has since been done:
 
 **Kernel / geometry**
 
-- Sphere booleans fail — `makeSphere` stays analytic (see Gotchas).
-- True round holes/bosses. The blocker is the analytic `gp_Cyl`, not curvature, so
-  building an extruded circle as a **B-spline** wall (pipe/sweep-style rather than a
-  prism of an analytic circle) may be smooth _and_ booleanable, the way the swept
-  tube already is. Not attempted. `BOOL_FUZZY` does not help — it is an algorithm
-  failure, not a tolerance one. A newer OCCT would also solve it, but there is **no
-  drop-in**: we are on the latest replicad (`0.23.1`, OCCT ~7.7–7.8) and 7.9.x means
-  a custom `opencascade.js` build, with no certainty it helps — stock OCCT booleans
-  cylinder−box fine, and so does this build _in isolation_.
-- **Smooth gear teeth — depends on the B-spline wall above.** Gear teeth are
-  polylines (`geom/gearProfile.ts`: 7 chords per involute flank, ~10 µm off at
-  module 2) because exact arcs in an extrude make `gp_Cyl` walls, which can't be
-  cut. That costs ~25 faces a tooth, which bloats the mesh, STEP files and the
-  agent's scene summary. Once a B-spline extruded wall is shown to boolean in the
-  full pipeline, give each flank one spline (or 3 arcs, if analytic walls ever
-  work: 1.4 µm, ~10 faces a tooth) and the bore a true circle. Check boolean
-  speed on a many-toothed gear too: B-spline booleans have been slow here.
+- **Round walls still made of flats.** Sweeps follow their own path (smooth tubes,
+  a circle swept as two half-arcs), a loft is exact only when every section is a
+  circle, and modelled threads and racks are polygons by nature.
+- **Smooth gear flanks.** Tips, roots, fillets, bores and rims are true arcs; an
+  involute flank is still 7 chords (`geom/gearProfile.ts`, ~10 µm off at module
+  2), about 20 faces a tooth. One spline a flank, or 3 arcs (1.4 µm), would cut
+  that. Check boolean speed on a many-toothed gear first.
 - Tessellation LOD — no distance/zoom mesh simplification.
 
 **Measuring is passive and shared** (`selection/measure.ts`, `measurePair.ts`,
@@ -429,24 +418,34 @@ Things that cost real time to learn and are not obvious from the code.
 
 **Kernel**
 
-- **This OCCT wasm build cannot boolean an ANALYTIC primitive surface against a
-  plane** (`gp_Cyl`, sphere) — `StdFail_NotDone`. Not curvature in general:
-  B-spline swept surfaces boolean fine. So cylinders are faceted 48-gon prisms,
-  curved body-face profiles are re-faceted before prisming, and revolve is a
-  faceted ruled loft. **Spheres are the exception and still fail.** Confirmed by
-  table: box−box and faceted-cylinder−box pass; primitive `gp_Cyl`−box, sphere−box
-  and coaxial-cylinder subtract all throw; a B-spline swept solid − box passes. So
-  it is the surface REPRESENTATION, not curvature. Making extrude smooth by passing
-  the exact `segments` was tried and reverted: it turns the wall into a `gp_Cyl`,
-  which is precisely the surface that cannot be cut. Re-verified by a spike in
-  2026-07.
-- **The failure only reproduces in the full pipeline.** The same booleans pass in
-  isolation, in Node and in-browser. Never judge this by an isolated probe.
-- Faceted bodies are **smoothed for display only** (`smoothMeshNormals` within a
-  crease group + `filterSmoothEdges`); picking, measurement and booleans use the
-  untouched faceted solid. `CREASE_DOT` ≈ 22°, `CIRCLE_FACETS` = 96.
-- Extrude/revolve build faces from the **faceted polyline**; sweep/loft rebuild
-  from **exact curve segments**, so a swept circle is a smooth tube.
+- **Round walls are true cylinders, cones and tori** (since OCCT 8, replicad 1.2).
+  Before that this engine could not boolean one, so every circle was a 96-sided
+  prism; on OCCT 7 a true one can also fail SILENTLY, losing a body from a union.
+  Don't go back to the old engine with exact profiles.
+- **Curves come from provenance, never from fitting.** Region detection tags each
+  flattened edge with its sketch entity; `geom/exactLoops.ts` turns a run off one
+  circle back into that arc. A 96-gon somebody drew stays a 96-gon.
+- **Old names are read, not rewritten** (`kernel/legacyNames.ts`). A curve keeps
+  the number of the FIRST chord it replaces, so straight walls never change name
+  and `side1`…`side95` are read as `side0`. The worker resolves through it, and
+  the page through the mesh's `retired` rules (`geom/namedIn.ts`). Look a STORED
+  name up with those, not by comparing strings.
+- **Booleans on round walls need a tight tolerance** (`ROUND_FUZZY`, 1e-4 mm).
+  Two curved walls can run microns apart over an area: an elbow butted 0.5 mm into
+  a collar differs from it by 0.003 mm. At the 0.01 mm that suits flats, OCCT
+  calls them one wall and returns nothing, or one body of the two. Such a union is
+  also checked by volume, and refused rather than kept if material is missing.
+- **OCCT writes to its inputs.** Booleans run non-destructively for that reason,
+  and merging faces can leave a round face with one edge a full turn off in (u, v):
+  right volume, invalid solid, drawn as the rest of the cylinder. `mendRoundFaces`
+  repairs it. When a result looks wrong, check `BRepCheck_Analyzer` first.
+- **Mesh round walls finely, freeform ones not** (`meshSmoothly`). The 2π/96 step
+  that keeps a cylinder smooth took two minutes on one splined part.
+- **Some failures only reproduce in the full pipeline**, because of what earlier
+  steps did to a shape. A probe on a shape read back from a file can pass.
+- Bodies still made of flats (threads, imports) are **smoothed for display only**
+  (`smoothMeshNormals` within a crease group + `filterSmoothEdges`); picking,
+  measurement and booleans use the solid as it is. `CREASE_DOT` ≈ 22°.
 - Up-to-face and up-to-next **conform** to the target: a long prism cut by an
   oriented half-space box at the face's plane. Planar targets only.
 - A spline's drawn curve and its swept spine share one definition
