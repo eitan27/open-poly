@@ -67,6 +67,7 @@ import { currentName, isRoundLoft, legacyNamesOf, profileWalls, type LegacyNames
 import { segmentsStep, threadDepth, threadMesh, threadSegments } from "../geom/thread";
 import { newell, type PolyMesh } from "../geom/polyMesh";
 import { hexPrism, screwMesh } from "../geom/screwMesh";
+import { sealSlivers, type Sliver, type SliverMesh } from "../geom/sealSlivers";
 import { expandToChains, expansionCount } from "../geom/edgeChains";
 import { fitRing } from "../geom/ringFit";
 import { fitRoundWall, type RoundWall, type WallSample } from "../geom/roundWall";
@@ -202,6 +203,9 @@ const MESH_OPTS = { tolerance: 0.05, angularTolerance: 30 };
  *  model itself. For those two only — the same limit on a freeform surface took
  *  one part two minutes to mesh. */
 const ROUND_STEP = (2 * Math.PI) / 96;
+/** A torus whose tube has at least this radius (mm) is a pipe's elbow, drawn like
+ *  the pipe. Below it is a fillet, where that many strips would be wasted. */
+const ELBOW_RADIUS = 10;
 
 // Fuzzy tolerance (mm) applied to every boolean. OCCT booleans on thin-walled
 // B-spline swept solids (this chute's tube∪scoop) are pathologically slow
@@ -4879,6 +4883,20 @@ function translatedNamed(src: NamedShape, d: V3, from: string, to: string): Name
 /** The frame point at sketch (u, v). */
 const MANY_FLATS = 500;
 
+/** Is this torus a pipe's elbow rather than a fillet (see ELBOW_RADIUS)? */
+function isElbow(face: Face): boolean {
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const oc = getOC() as any;
+  const surface = new oc.BRepAdaptor_Surface(face.wrapped, false);
+  // gp_Torus isn't bound; but the second parameter is the angle round the tube,
+  // so the surface moves along it by the tube's radius.
+  const along = surface.DN(0, 0, 0, 1);
+  const radius = along.Magnitude();
+  along.delete();
+  surface.delete();
+  return radius >= ELBOW_RADIUS;
+}
+
 /** replicad's `mesh`, with round walls drawn smoothly (see ROUND_STEP).
  *
  *  A body of flat and round faces is simply meshed at that angle. One with
@@ -4893,18 +4911,22 @@ const MANY_FLATS = 500;
  *  agreeing on between neighbours, so the mesh is the same. */
 function meshSmoothly(shape: Shape3D): MeshedFaces {
   const kinds = shape.faces.map((f) => f.geomType);
-  const round = (k: string) => k === "CYLINDRE" || k === "CONE";
+  const round = shape.faces.map(
+    (f, i) => kinds[i] === "CYLINDRE" || kinds[i] === "CONE" || (kinds[i] === "TORUS" && isElbow(f)),
+  );
   const manyFlats =
     kinds.length > MANY_FLATS && kinds.every((k) => k === "PLANE") && shape.edges.every((e) => e.geomType === "LINE");
-  if (!manyFlats && !kinds.some(round)) return shape.mesh(MESH_OPTS);
-  if (!manyFlats && kinds.every((k) => k === "PLANE" || round(k))) {
+  if (!manyFlats && !round.some(Boolean)) return shape.mesh(MESH_OPTS);
+  if (!manyFlats && kinds.every((k, i) => k === "PLANE" || round[i])) {
     return shape.mesh({ tolerance: MESH_OPTS.tolerance, angularTolerance: ROUND_STEP });
   }
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const oc = getOC() as any;
   oc.BRepTools.Clean(shape.wrapped, true);
   for (const [i, f] of shape.faces.entries()) {
-    if (manyFlats || round(kinds[i]))
+    // All to the same settings: a face meshed alone to others divides the edges it
+    // shares differently, and the mesh cracks along them.
+    if (manyFlats || round[i])
       new oc.BRepMesh_IncrementalMesh(f.wrapped, MESH_OPTS.tolerance, false, ROUND_STEP, false).delete();
   }
   if (!manyFlats) {
@@ -6910,6 +6932,36 @@ function triangulatePlanarFace(
   return { vertices, trianglesIndexes, verticesNormals };
 }
 
+/** A flat face narrower than this (mm) on average is a sliver: less than the
+ *  mesh's own tolerance, so its two sides can't be told apart as drawn. */
+const SLIVER_WIDTH = MESH_OPTS.tolerance;
+
+/** The flat faces of a body too thin for the mesher (see sealSlivers). */
+function sliversOf(shape: Shape3D): Sliver[] {
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const oc = getOC() as any;
+  const out: Sliver[] = [];
+  for (const face of shape.faces) {
+    if (face.geomType !== "PLANE") continue;
+    const props = new oc.GProp_GProps();
+    oc.BRepGProp.SurfaceProperties(face.wrapped, props, false, false);
+    const area = Math.abs(props.Mass());
+    oc.BRepGProp.LinearProperties(face.wrapped, props, false, false);
+    const around = props.Mass();
+    props.delete();
+    if (!(area < (SLIVER_WIDTH * around) / 2)) continue;
+    const normal = faceOutwardNormal(face);
+    if (!normal) continue;
+    const outlines = face.wires.map(({ edges }) => ({
+      // Both ends of each edge: which is the start doesn't follow the outline.
+      corners: edges.flatMap((e) => [e.startPoint.toTuple() as V3, e.endPoint.toTuple() as V3]),
+      between: edges.flatMap((e) => [0.25, 0.5, 0.75].map((at) => e.pointAt(at).toTuple() as V3)),
+    }));
+    out.push({ faceId: face.hashCode, outlines, normal });
+  }
+  return out;
+}
+
 /** A repaired copy of a face — pcurves rebuilt from the 3D edges, wires
  *  re-ordered and re-oriented — or null if the fix did nothing useful. OCCT's
  *  mesher works in the face's parametric space, so a face whose 2D curves are
@@ -7035,9 +7087,12 @@ function patchMissingFaces(shape: Shape3D, meshed: MeshedFaces): { recovered: nu
   if (!meshed.faceGroups || !Array.isArray(meshed.vertices) || !Array.isArray(meshed.triangles)) {
     return { recovered: 0, lost: 0 };
   }
+  // Hair-thin faces first: strips made of their neighbours' points, which
+  // nothing below could match (see sealSlivers). It replaces the mesh's arrays.
+  const sealed = sealSlivers(meshed as SliverMesh, sliversOf(shape));
   const faceGroups = meshed.faceGroups;
   const drawn = new Set(faceGroups.map((g) => g.faceId));
-  const missing = shape.faces.filter((f) => !drawn.has(f.hashCode));
+  const missing = shape.faces.filter((f) => !drawn.has(f.hashCode) && !sealed.has(f.hashCode));
   if (missing.length === 0) return { recovered: 0, lost: 0 };
 
   const vertices = meshed.vertices;
