@@ -1622,12 +1622,14 @@ function unifySameDomain(named: NamedShape): NamedShape | null {
     }
     if (uf.geomType !== "PLANE") {
       // A round face's centre is off its surface, so it is told by what it is
-      // made of. The first name in order, so it doesn't depend on OCCT's.
+      // made of: the piece nearest its middle gives the name, as for a flat one.
+      const c = uf.center.toTuple() as Vec3;
       const from = partsOf(uf)
-        .map((o) => named.names.get(o.hashCode))
-        .filter((nm): nm is string => !!nm)
-        .sort();
-      if (from.length) names.set(uf.hashCode, from[0]);
+        .map((o) => ({ nm: named.names.get(o.hashCode), at: o.center.toTuple() as Vec3 }))
+        .filter((o): o is { nm: string; at: Vec3 } => !!o.nm)
+        .map((o) => ({ nm: o.nm, d: Math.hypot(o.at[0] - c[0], o.at[1] - c[1], o.at[2] - c[2]) }))
+        .sort((a, b) => (Math.abs(a.d - b.d) > 1e-6 ? a.d - b.d : a.nm < b.nm ? -1 : 1));
+      if (from.length) names.set(uf.hashCode, from[0].nm);
       continue;
     }
     const n = vunit(uf.normalAt(uf.center).toTuple() as Vec3);
