@@ -16,7 +16,7 @@ import {
   type SketchPlaneRef,
 } from "./planes";
 import { extrudeUsesDistance } from "./extrudeValidation";
-import { detectSketchRegions, regionProfileSegments } from "./regions";
+import { detectSketchRegions, regionProfileSegments, regionCurves } from "./regions";
 import { missingJoints } from "./joints";
 import { featureIdOfPart, isBodyFeature, isHideableFeature } from "./parts";
 import { assertNever } from "../lib/assertNever";
@@ -1560,6 +1560,7 @@ export function resolveDocument(doc: Document): ResolveResult {
               kind: "sketchRegion" as const,
               outline: region.outline,
               holes: region.holes,
+              curves: regionCurves(region, sketch.entities),
               frame: frameOf(sketch.plane, planeFrames),
             };
           } else if (prof.kind === "sketchText") {
@@ -1810,7 +1811,13 @@ export function resolveDocument(doc: Document): ResolveResult {
           const region = detectSketchRegions(sketch.entities).find((r) => r.id === prof.regionId);
           if (!region) throw new Error("revolve: profile region not found");
           frame = frameOf(sketch.plane, planeFrames);
-          revProfile = { kind: "sketchRegion", outline: region.outline, holes: region.holes, frame };
+          revProfile = {
+            kind: "sketchRegion",
+            outline: region.outline,
+            holes: region.holes,
+            curves: regionCurves(region, sketch.entities),
+            frame,
+          };
         } else {
           revProfile = {
             kind: "bodyFace",
@@ -1930,7 +1937,12 @@ export function resolveDocument(doc: Document): ResolveResult {
           if (sketch?.type !== "sketch") throw new Error("loft: section sketch not found");
           const region = detectSketchRegions(sketch.entities).find((r) => r.id === p.regionId);
           if (!region) throw new Error("loft: section region not found");
-          return { kind: "sketchRegion" as const, outline: region.outline, frame: frameOf(sketch.plane, planeFrames) };
+          return {
+            kind: "sketchRegion" as const,
+            outline: region.outline,
+            curves: regionCurves({ ...region, holes: undefined }, sketch.entities),
+            frame: frameOf(sketch.plane, planeFrames),
+          };
         });
         features.push({ id: f.id, type: "loft", profiles });
       } else if (f.type === "import") {

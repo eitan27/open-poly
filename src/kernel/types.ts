@@ -2,6 +2,7 @@
 // types — replicad / OpenCascade never leak past this boundary. This is the
 // swap-point that lets us replace the implementation with direct opencascade.js
 // calls later without touching the rest of the app.
+import type { LoopCurve } from "../geom/exactLoops";
 import type { ThreadProfile } from "../geom/thread";
 
 // Mesh buffers are typed arrays (Float32Array positions/normals, Uint32Array
@@ -102,6 +103,10 @@ export type ResolvedProfile =
       segmentStart?: [number, number];
       segments?: ProfileSegment[];
       holes?: [number, number][][];
+      /** The same loops as exact lines, arcs and circles, when any part of them
+       *  is round (geom/exactLoops). The kernel builds from these; `outline` and
+       *  `holes` stay as the flattened form the numbering refers to. */
+      curves?: { outline: LoopCurve[]; holes: LoopCurve[][] };
       /** Fixed names for some of the polyline edges, so the wall each one
        *  extrudes into is `${id}/${name}` rather than `${id}/side${i}` (whose
        *  index moves whenever an earlier edge is added or removed — a gear's
