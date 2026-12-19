@@ -20,7 +20,7 @@ import { chromium } from "playwright";
 const URL = process.env.URL ?? "http://localhost:5173/";
 const SHOTS = process.env.SHOTS ?? ".";
 const PARTS = 4;
-const LOOSE = 30;
+const LOOSE = 5;
 const browser = await chromium.launch(process.env.PW_EXE ? { executablePath: process.env.PW_EXE } : {});
 const context = await browser.newContext({ viewport: { width: 1660, height: 920 }, deviceScaleFactor: 2 });
 const page = await context.newPage();
@@ -69,7 +69,7 @@ const rename = async (name) => {
   await page.locator(".doc-title").press("Enter");
 };
 const switchedFrom = async (was) => {
-  await page.waitForFunction((t) => document.querySelector(".doc-title")?.value !== t, was, { timeout: 15000 });
+  await page.waitForFunction((t) => document.querySelector(".doc-title")?.value !== t, was, { timeout: 90000 });
   await waitIdle();
 };
 const rows = () => page.locator(".asm-row .solid-name").evaluateAll((els) => els.map((e) => e.value));
@@ -97,12 +97,15 @@ for (const [i, name] of names.entries()) {
     // A boolean makes a new body: cut the next sphere from that.
     body = await apply({ op: "boolean", kind: "subtract", operands: [body.createdId, s.createdId] });
   }
-  // Loose spheres too: dense meshes, so the build needs real memory.
+  // Screws with modelled threads too: the engine starts out with 100 MB, and
+  // it takes thousands of faces to need more. Every length is different, so no
+  // part finds another's screw already built.
   for (let k = 0; k < LOOSE; k++)
     await apply({
-      op: "addPrimitive",
-      kind: "sphere",
-      params: { radius: "15", x: String(-180 + 40 * (k % 10)), y: String(100 + 40 * Math.floor(k / 10)) },
+      op: "addScrew",
+      size: "M3",
+      thread: "modelled",
+      params: { length: String(20 + i * LOOSE + k) },
     });
   await waitIdle();
   const sum = await page.evaluate(() => window.__openpoly.read({ read: "sceneSummary" }));

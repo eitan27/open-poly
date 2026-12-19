@@ -4877,34 +4877,45 @@ function translatedNamed(src: NamedShape, d: V3, from: string, to: string): Name
 }
 
 /** The frame point at sketch (u, v). */
+const MANY_FLATS = 500;
+
 /** replicad's `mesh`, with round walls drawn smoothly (see ROUND_STEP).
  *
  *  A body of flat and round faces is simply meshed at that angle. One with
  *  freeform faces too can't be: its cylinders and cones are meshed first, then
  *  the whole shape at the ordinary angle — which keeps a mesh it finds fine
  *  enough, and carries the rims on into the faces next door — and the result is
- *  read off face by face, since replicad's own reader starts by wiping it. */
+ *  read off face by face, since replicad's own reader starts by wiping it.
+ *
+ *  A body of very many flats (a modelled thread) is meshed one face at a time:
+ *  OCCT's mesher keeps its working state for every face it is given until the
+ *  last is done, which took 500 MB for a short M3 screw. Straight edges need no
+ *  agreeing on between neighbours, so the mesh is the same. */
 function meshSmoothly(shape: Shape3D): MeshedFaces {
   const kinds = shape.faces.map((f) => f.geomType);
   const round = (k: string) => k === "CYLINDRE" || k === "CONE";
-  if (!kinds.some(round)) return shape.mesh(MESH_OPTS);
-  if (kinds.every((k) => k === "PLANE" || round(k))) {
+  const manyFlats =
+    kinds.length > MANY_FLATS && kinds.every((k) => k === "PLANE") && shape.edges.every((e) => e.geomType === "LINE");
+  if (!manyFlats && !kinds.some(round)) return shape.mesh(MESH_OPTS);
+  if (!manyFlats && kinds.every((k) => k === "PLANE" || round(k))) {
     return shape.mesh({ tolerance: MESH_OPTS.tolerance, angularTolerance: ROUND_STEP });
   }
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const oc = getOC() as any;
   oc.BRepTools.Clean(shape.wrapped, true);
   for (const [i, f] of shape.faces.entries()) {
-    if (round(kinds[i]))
+    if (manyFlats || round(kinds[i]))
       new oc.BRepMesh_IncrementalMesh(f.wrapped, MESH_OPTS.tolerance, false, ROUND_STEP, false).delete();
   }
-  new oc.BRepMesh_IncrementalMesh(
-    shape.wrapped,
-    MESH_OPTS.tolerance,
-    false,
-    MESH_OPTS.angularTolerance,
-    false,
-  ).delete();
+  if (!manyFlats) {
+    new oc.BRepMesh_IncrementalMesh(
+      shape.wrapped,
+      MESH_OPTS.tolerance,
+      false,
+      MESH_OPTS.angularTolerance,
+      false,
+    ).delete();
+  }
   const vertices: number[] = [];
   const normals: number[] = [];
   const triangles: number[] = [];
