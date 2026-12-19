@@ -61,6 +61,7 @@ import {
 } from "../document/document";
 import { expandPickToChains } from "../geom/edgeChains";
 import { edgeLine } from "../geom/meshQuery";
+import { nameToday, refsToday } from "../geom/namedIn";
 import { applyExtend, applyTrim, planExtend, planTrim } from "../document/trimOps";
 import { detectSketchRegions } from "../document/regions";
 import { DEFAULT_SOLID_COLOR } from "../document/colors";
@@ -340,6 +341,30 @@ function bboxCenter(faces: MeshedFaces): [number, number, number] {
 }
 
 // --- Reference resolution -------------------------------------------------
+
+/** The operation with its face and edge names as the bodies have them today, so
+ *  a name an agent noted when round walls were 96 strips still finds its wall.
+ *  The strips of one wall come back as that wall, once. */
+function withNamesToday(ctx: AgentContext, op: Operation): Operation {
+  const rulesOf = (id: unknown) => ctx.getMeshes().find((m) => m.id === id)?.mesh.retired;
+  const visit = (value: unknown): unknown => {
+    if (Array.isArray(value)) return value.map(visit);
+    if (!value || typeof value !== "object") return value;
+    const out: Record<string, unknown> = Object.fromEntries(Object.entries(value).map(([k, v]) => [k, visit(v)]));
+    const retired = rulesOf(out.bodyId);
+    for (const key of ["faceName", "edgeName"]) {
+      if (retired && typeof out[key] === "string") out[key] = nameToday(retired, out[key]);
+    }
+    return out;
+  };
+  const next = visit(op) as Operation;
+  if (next.op !== "dressUp" && next.op !== "shell") return next;
+  const retired = rulesOf(next.targetId);
+  if (!retired) return next;
+  const today = (names: string[]) => refsToday(retired, names, undefined).names;
+  if (next.op === "dressUp") return { ...next, edges: today(next.edges), faces: next.faces && today(next.faces) };
+  return { ...next, faces: next.faces && today(next.faces) };
+}
 
 function resolvePlaneRef(ctx: AgentContext, spec: PlaneRefSpec): SketchPlaneRef {
   if ("datum" in spec) return { kind: "datum", id: DATUM_ID[spec.datum] };
@@ -817,8 +842,9 @@ async function applyAssemblyOp(ctx: AgentContext, state: AssemblyAgentState, op:
   return { ok: true, ...(createdId ? { createdId } : {}), ...multi, ...extra };
 }
 
-export async function applyOperation(ctx: AgentContext, op: Operation): Promise<OpResult> {
+export async function applyOperation(ctx: AgentContext, given: Operation): Promise<OpResult> {
   try {
+    const op = withNamesToday(ctx, given);
     const asm = ctx.documents.info().kind === "assembly" ? ctx.getAssembly() : null;
     if (asm && ASSEMBLY_OPS.has(op.op)) return await applyAssemblyOp(ctx, asm, op);
     if (ctx.documents.info().kind === "assembly" && !DOCUMENT_OPS.has(op.op)) {

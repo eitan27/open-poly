@@ -292,7 +292,7 @@ for (const kind of ["fillet", "chamfer"]) {
   await waitIdle();
   const c2b = await bodyOf(c2.createdId);
   const rim = (c2b?.edges ?? []).filter((e) => e.includes(`${c2.createdId}/+z`));
-  check(`${kind}: the top rim is a chain of chords`, rim.length > 1, `${rim.length} edge(s)`);
+  check(`${kind}: the top rim is one edge`, rim.length === 1, `${rim.length} edge(s)`);
 
   unmeshed.length = 0;
   const rf = await apply({ op: "dressUp", kind, targetId: c2.createdId, edges: rim, size: "2" });

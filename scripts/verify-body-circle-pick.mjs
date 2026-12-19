@@ -48,13 +48,10 @@ const setView = async (digit) => {
   await page.waitForTimeout(500);
 };
 
-// The facet vertices are the WORST case for cause 1: they are the real vertices
-// that used to steal every pick. Mid-chord angles are the worst case for cause 2
-// (furthest from any chord endpoint). How finely walls are cut is the kernel's
-// business (geom/circleFacets), so it is MEASURED off the body below rather than
-// written down here — these checks are about picking, and must not have to be
-// rewritten because the facet count moved.
-let FACETS = 0;
+// The rim is one true edge now, drawn as chords. The stations where a 96-gon had
+// its corners were the worst case for cause 1 and mid-chord for cause 2, and the
+// drawn chords still meet about there, so both are still picked at.
+const FACETS = 96;
 const ringPoint = (r, z, i, frac) => {
   const a = ((i + frac) * 2 * Math.PI) / FACETS;
   return [r * Math.cos(a), r * Math.sin(a), z];
@@ -68,12 +65,11 @@ const H = 40;
 const cyl = await apply({ op: "addPrimitive", kind: "cylinder", params: { radius: String(R), height: String(H) } });
 await waitIdle();
 const cylBody = (await read({ read: "sceneSummary" })).bodies[0];
-FACETS = cylBody.edges.filter((e) => e.includes(`${cyl.createdId}/+z`)).length;
-const CYL_FACES = cylBody.faces.length; // FACETS walls + 2 caps
+const RIMS = cylBody.edges.filter((e) => e.includes(`${cyl.createdId}/+z`)).length;
 check(
-  "the cylinder's rim is a chain of chords",
-  FACETS > 8 && CYL_FACES === FACETS + 2,
-  `${FACETS} chords, ${CYL_FACES} faces`,
+  "the cylinder's rim is one edge, its wall one face",
+  RIMS === 1 && cylBody.faces.length === 3,
+  `${RIMS} rim edges, ${cylBody.faces.length} faces`,
 );
 
 for (const [viewName, digit] of [
@@ -213,24 +209,18 @@ await setView("7");
     .catch(() => null);
   if (banner) console.log(`  banner: ${banner.trim()}`);
   const after = (await read({ read: "sceneSummary" })).bodies[0];
-  // 98 base faces (96 wall facets + 2 caps) + the one swept round.
+  // 3 base faces (the wall + 2 caps) + the one round.
   check("filleting the clicked rim succeeds", /up to date/i.test(st), st);
-  // A picked rim stores its whole tangent chain, so the kernel has nothing to
-  // expand and stays quiet. It used to store the single clicked chord, and the
-  // kernel's "the stored selection covered 1 of 96 segments … re-pick the edge
-  // to store it afresh" notice — meant for a STORED selection gone stale after
-  // an upstream edit — fired on every freshly picked rim.
   const feat = (await read({ read: "document" })).features.find((f) => f.type === "dressup");
   check(
-    "a picked rim stores its whole chain, so no stale-selection notice fires",
-    (feat?.targets?.[0]?.edges?.length ?? 0) === FACETS,
-    `stored ${feat?.targets?.[0]?.edges?.length} of ${FACETS} chords`,
+    "a picked rim is stored as its one edge",
+    feat?.targets?.[0]?.edges?.length === 1,
+    `stored ${feat?.targets?.[0]?.edges?.length}`,
   );
   check(
     "…and dresses the WHOLE circle, as one swept round",
     after.faces.length === before.faces.length + 1,
     `${before.faces.length} -> ${after.faces.length} faces (expected ${before.faces.length + 1}; ` +
-      `${before.faces.length + FACETS} would mean one bevel per chord, ` +
       `${before.faces.length} that nothing was dressed)`,
   );
 }

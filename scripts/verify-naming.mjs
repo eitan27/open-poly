@@ -54,23 +54,16 @@ check("fillet on cylinder rim succeeds", fil.ok, JSON.stringify(fil).slice(0, 20
 await waitIdle();
 
 // The agent path must bake a geometric fingerprint (mid + length) alongside each
-// name, so the kernel's geometric fallback has something to match on — and it
-// must store the WHOLE RIM, not the single chord it was handed. A faceted rim is
-// N tiny chords; naming one of them means the rim (the kernel expands a partial
-// chain at build time regardless), so recording just that chord made the stored
-// selection a lossy record of what actually got dressed and raised the
-// "covered 1 of N segments … re-pick the edge to store it afresh" notice on
-// every agent dress-up. This check originally expected ONE ref of ~63mm, back
-// when a rim was a single circular edge; the rim is still ~63mm, it is just
-// spread across the chain now.
+// name, so the kernel's geometric fallback has something to match on. A rim is
+// one circular edge, ~63mm round.
 const docAfterFillet = await read({ read: "document" });
 const filFeature = docAfterFillet.features.find((f) => f.id === fil.createdId);
 const refs = filFeature?.targets?.[0]?.edgeRefs ?? [];
 const totalLen = refs.reduce((s, r) => s + (r.length ?? 0), 0);
 check(
-  "agent dress-up expanded one named chord to the whole rim",
-  refs.length > 1 && refs.some((r) => r.name === rim),
-  `${refs.length} refs, picked chord ${refs.some((r) => r.name === rim) ? "included" : "MISSING"}`,
+  "agent dress-up stored the rim as its one edge",
+  refs.length === 1 && refs[0].name === rim,
+  JSON.stringify(refs.map((r) => r.name)),
 );
 check(
   "…each with a geometric fingerprint, together spanning the rim",

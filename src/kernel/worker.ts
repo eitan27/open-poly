@@ -653,10 +653,103 @@ function revolveFromFace(
   id: string,
   sideName?: (edge: Edge) => string | undefined,
 ): NamedShape {
+  const pieces = splitAtAxis(profileFace, axisOrigin, axisDir, sideName);
+  if (pieces) {
+    // Each side of the axis is a sound solid of its own; together they are the
+    // whole. The first keeps the plain names, so nothing is named twice.
+    const solids = pieces.map(({ face, nameOf }, i) => {
+      const part = spinFace(face, axisOrigin, axisDir, angleRad, symmetric, id, face.edges.map(nameOf), "ring");
+      if (i > 0) for (const [h, name] of part.names) part.names.set(h, `${name}-part${i + 1}`);
+      return part;
+    });
+    const whole = solids.reduce((a, b) => {
+      const sum = booleanRetrying("fuse", a, b);
+      a.shape.delete();
+      b.shape.delete();
+      return sum;
+    });
+    return unifyBody(whole);
+  }
   const wasFaceted = profileFace.wires.length === 1 && !touchesAxis(profileFace, axisOrigin, axisDir);
   // Named on the profile as drawn: a symmetric revolve sweeps a rotated copy,
   // whose edges keep their order but not their place.
   const edgeNames = profileFace.edges.map((e, i) => (wasFaceted ? `wall${i}` : (sideName?.(e) ?? `side${i}`)));
+  return spinFace(profileFace, axisOrigin, axisDir, angleRad, symmetric, id, edgeNames, wasFaceted ? "ring" : "f");
+}
+
+/** A profile the axis runs THROUGH, cut along it into the pieces on either side;
+ *  null when it lies on one side (the usual case). OCCT won't spin such a profile
+ *  whole: its two sides would sweep through each other. */
+function splitAtAxis(
+  profileFace: Face,
+  axisOrigin: number[],
+  axisDir: number[],
+  sideName?: (edge: Edge) => string | undefined,
+): { face: Face; nameOf: (edge: Edge) => string }[] | null {
+  const ad = vunit(axisDir as V3);
+  const n = vunit(profileFace.normalAt().toTuple() as V3);
+  if (Math.abs(vdot(ad, n)) > 1e-6) return null;
+  const across = vcross(ad, n);
+  const from = (p: V3): V3 => [p[0] - axisOrigin[0], p[1] - axisOrigin[1], p[2] - axisOrigin[2]];
+  let [lo, hi, reach] = [0, 0, 0];
+  for (const e of profileFace.edges) {
+    for (const p of sampleEdgePoints(e)) {
+      const d = from(p);
+      lo = Math.min(lo, vdot(d, across));
+      hi = Math.max(hi, vdot(d, across));
+      reach = Math.max(reach, Math.hypot(...d));
+    }
+  }
+  if (lo > -1e-4 || hi < 1e-4) return null;
+
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const oc = getOC() as any;
+  const size = 2 * reach + 1;
+  const at = (along: number, out: number): V3 => [
+    axisOrigin[0] + along * ad[0] + out * across[0],
+    axisOrigin[1] + along * ad[1] + out * across[1],
+    axisOrigin[2] + along * ad[2] + out * across[2],
+  ];
+  const pieces: { face: Face; nameOf: (edge: Edge) => string }[] = [];
+  for (const side of [size, -size]) {
+    const half = makePolygon([at(-size, 0), at(size, 0), at(size, side), at(-size, side)] as Point[]);
+    const progress = new oc.Message_ProgressRange();
+    const args = new oc.NCollection_List_TopoDS_Shape();
+    args.Append(profileFace.wrapped);
+    const tools = new oc.NCollection_List_TopoDS_Shape();
+    tools.Append(half.wrapped);
+    const builder = new oc.BRepAlgoAPI_Common();
+    builder.SetArguments(args);
+    builder.SetTools(tools);
+    builder.SetNonDestructive(true);
+    builder.Build(progress);
+    const names = new Map<number, string>();
+    profileFace.edges.forEach((e, i) => {
+      const name = sideName?.(e) ?? `side${i}`;
+      const images = drainList(builder.Modified(e.wrapped));
+      if (images.length === 0) names.set(e.hashCode, name);
+      else for (const img of images) names.set(hashOf(img), name);
+    });
+    // The cut itself lies on the axis and sweeps nothing.
+    const nameOf = (e: Edge) => names.get(e.hashCode) ?? "axis";
+    for (const face of (castAndDelete(builder.Shape()) as Shape3D).faces) pieces.push({ face, nameOf });
+    for (const o of [builder, args, tools, progress, half]) o.delete();
+  }
+  return pieces.length > 1 ? pieces : null;
+}
+
+/** Sweep one face about the axis, naming the faces its edges sweep by
+ *  `edgeNames` and any OCCT doesn't report by `unreported` and a number. */
+function spinFace(
+  profileFace: Face,
+  axisOrigin: number[],
+  axisDir: number[],
+  angleRad: number,
+  symmetric: boolean,
+  id: string,
+  edgeNames: string[],
+  unreported: string,
+): NamedShape {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const oc = getOC() as any;
   const pnt = new oc.gp_Pnt(axisOrigin[0], axisOrigin[1], axisOrigin[2]);
@@ -707,7 +800,7 @@ function revolveFromFace(
   // swept by radial profile edges), so without a fallback those faces stay
   // unnamed — and an edge is only nameable when BOTH its faces are named, so
   // their circular edges couldn't be chamfered/filleted.
-  const { names } = namesFromHistory(shape, id, capHashes, sideByHash, wasFaceted ? "ring" : "f");
+  const { names } = namesFromHistory(shape, id, capHashes, sideByHash, unreported);
   builder.delete();
   ax1.delete();
   dir.delete();
@@ -5232,8 +5325,20 @@ function threadWall(body: Body, face: Face): RoundWall {
 
 /** Is `p` inside the solid material of `shape`? For telling a rod's free end
  *  (air beyond it) from the end it grows out of, and a hole's mouth from its
- *  floor. Null when the kernel can't say. */
+ *  floor. Null when the kernel can't say. Asked of each solid in turn: a
+ *  boolean's result is a compound, and OCCT finds nothing inside one of those. */
 function insideSolid(shape: Shape3D, p: V3): boolean | null {
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const oc = getOC() as any;
+  const exp = new oc.TopExp_Explorer(shape.wrapped, oc.TopAbs_ShapeEnum.TopAbs_SOLID, oc.TopAbs_ShapeEnum.TopAbs_SHAPE);
+  let said: boolean | null = false;
+  for (; exp.More() && said !== true; exp.Next()) said = insideOneSolid(exp.Current(), p) ?? (said || null);
+  exp.delete();
+  return said;
+}
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+function insideOneSolid(solid: any, p: V3): boolean | null {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const oc = getOC() as any;
   const pnt = new oc.gp_Pnt(p[0], p[1], p[2]);
@@ -5245,7 +5350,7 @@ function insideSolid(shape: Shape3D, p: V3): boolean | null {
     // to pass the full one.
     dist = new oc.BRepExtrema_DistShapeShape();
     const d = dist as unknown as { LoadS1(s: unknown): void; LoadS2(s: unknown): void; Perform(r: unknown): boolean };
-    d.LoadS1(shape.wrapped);
+    d.LoadS1(solid);
     d.LoadS2(mv.Vertex());
     d.Perform(range);
     if (!dist!.IsDone()) return null;
@@ -5869,7 +5974,9 @@ function buildDressUpFeature(feature: Extract<ResolvedFeature, { type: "dressup"
       // space where it shows.
       const clipBox = res.changedBox ? boxFromBounds(res.changedBox, Math.max(feature.size * 0.05, 1e-6)) : null;
       const localize = (s: NamedShape) =>
-        clipBox ? booleanNamed("common", s, { shape: clipBox, names: new Map() }) : s;
+        // Retried: a clip wall can run all but tangent to a round wall, and one
+        // try then finds nothing in common.
+        clipBox ? booleanRetrying("common", s, { shape: clipBox, names: new Map() }) : s;
       const before: NamedShape = { shape: target.shape, names: target.names };
       const beforeLocal = localize(before);
       const afterLocal = localize(res);
