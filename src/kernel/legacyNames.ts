@@ -87,6 +87,9 @@ export function legacyNamesOf(features: readonly ResolvedFeature[]): LegacyNames
         { prefix: "f", from: 1, to: CIRCLE_FACETS, wall: "f0" },
         ...["+x", "-x", "+y", "-y"].map((d) => ({ prefix: d, from: -1, to: -1, wall: "f0" })),
       ]);
+    } else if (f.type === "screw" && !f.thread) {
+      const walls = f.profile.map((_, i) => ({ prefix: `s${i}/`, from: 0, to: CIRCLE_FACETS - 1, wall: `s${i}` }));
+      for (let n = 0; n < f.centers.length; n++) add(f.centers.length > 1 ? `${f.id}/n${n}` : f.id, walls);
     } else if (f.type === "hole") {
       const walls = f.profile.map((_, i) => ({ prefix: `s${i}/`, from: 0, to: CIRCLE_FACETS - 1, wall: `s${i}` }));
       for (let h = 0; h < f.centers.length; h++) add(f.centers.length > 1 ? `${f.id}/h${h}` : f.id, walls);

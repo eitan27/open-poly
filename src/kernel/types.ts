@@ -2,6 +2,7 @@
 // types — replicad / OpenCascade never leak past this boundary. This is the
 // swap-point that lets us replace the implementation with direct opencascade.js
 // calls later without touching the rest of the app.
+import type { LegacyNames } from "./legacyNames";
 import type { LoopCurve } from "../geom/exactLoops";
 import type { ThreadProfile } from "../geom/thread";
 
@@ -65,6 +66,8 @@ export interface ShapeMeshPayload {
   name: string;
   faces: MeshedFaces;
   edges: MeshedEdges;
+  /** Names older documents may hold for these faces (see geom/namedIn). */
+  retired?: LegacyNames;
 }
 
 /** Primitive solids the kernel knows how to build. */

@@ -12,6 +12,7 @@
 // A connector is stored by the face/edge's persistent name plus a geometric
 // fingerprint (its centre, and normal for a plane) to re-find it when an edit
 // renames it — the same contract as a dress-up's edge refs.
+import { edgeNamed, faceNamed } from "../geom/namedIn";
 import type { MeshedEdges, MeshedFaces, ShapeMeshPayload } from "../kernel/types";
 import type { Mat4 } from "./types";
 import { evaluateExpression, type Scope } from "../document/expression";
@@ -250,6 +251,9 @@ export function faceShape(faces: MeshedFaces, faceId: number): ConnectorShape | 
   // circle, and the round part is grown out from the picked facet instead.
   const whole = cylinderOf(trianglesOf(faces, cluster));
   if (whole) return whole;
+  // A true round wall among them is a cylinder by itself.
+  const alone = planar ? null : cylinderOf(own);
+  if (alone) return alone;
   // Only a narrow facet can stand for a wall: a flat face the blend runs off
   // (a filleted box's top) can fit a circle with a few facets beside it, but it
   // spans a wide arc of it, and means its own plane.
@@ -368,7 +372,9 @@ export function edgeShape(edges: MeshedEdges, edgeId: number, faces?: MeshedFace
     if (!eg) continue;
     for (let i = eg.start; i < eg.start + eg.count; i++) pts.push([lines[i * 3], lines[i * 3 + 1], lines[i * 3 + 2]]);
   }
-  const circle = ids.length >= 3 ? fitCircle3(pts) : null;
+  // Three chords at least, whether they are edges of their own (a faceted rim)
+  // or the polyline one true circle is drawn with.
+  const circle = distinct(pts).length >= 4 ? fitCircle3(pts) : null;
   if (circle) {
     // Orient the circle's Z like the flat face it bounds (a rim's top face),
     // so a bolt head's underside and a plate's top face come out facing each
@@ -603,7 +609,7 @@ export function resolveConnector(
     if (!ref.center) return null;
     // The end of its edge nearest where it was (the edge's own name holds it
     // to that edge), else, the edge gone, any edge end where it was.
-    const g = mesh.edges.edgeGroups?.find((x) => x.name === ref.name);
+    const g = edgeNamed(mesh, ref.name);
     if (g) {
       const pts = edgePoints(mesh.edges, g.edgeId);
       if (!pts.length) return null;
@@ -614,10 +620,7 @@ export function resolveConnector(
     const end = nearestEdgeEnd(mesh.edges, ref.center, Math.max(0.05, 1e-3 * partSize(mesh)));
     return end ? { shape: { kind: "point", origin: end.point }, rematched: true } : null;
   }
-  const byName =
-    ref.kind === "face"
-      ? mesh.faces.faceGroups?.find((g) => g.name === ref.name)
-      : mesh.edges.edgeGroups?.find((g) => g.name === ref.name);
+  const byName = ref.kind === "face" ? faceNamed(mesh, ref.name) : edgeNamed(mesh, ref.name);
   if (byName) {
     const shape =
       ref.kind === "face"

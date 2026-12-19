@@ -10,6 +10,7 @@ import {
   type PointerEvent,
   type ReactNode,
 } from "react";
+import { faceNamed, nameToday } from "./geom/namedIn";
 import { KernelClient } from "./kernel/KernelClient";
 import { formatMB, MEMORY_DEBUG, runIsolated } from "./kernel/partBuilds";
 import { isOutOfMemory, partBuildGuard, TOO_BIG } from "./kernel/buildGuard";
@@ -2587,6 +2588,7 @@ export default function App() {
     doc,
     setDoc,
     scope: resolved.scope,
+    retired: rawMeshes.find((m) => m.mesh.retired)?.mesh.retired,
     beginEdit,
     commitEdit,
     cancelEdit,
@@ -2851,6 +2853,7 @@ export default function App() {
       const fresh: SketchEntity[] = [];
       for (const op of projOps) {
         if (op.kind !== "project") continue;
+        const edgesSeen = new Set<string>();
         op.refs.forEach((ref, i) => {
           const id = `${op.id}:${i}`;
           if (ref.kind === "vertex") {
@@ -2861,8 +2864,15 @@ export default function App() {
           }
           // Resolve the edge by its persistent name (stable across rebuilds);
           // fall back to the build-local id for legacy/unnamed edges.
+          // Chords of one old rim are one circle now: project it once.
+          const source = rawMeshes.find((m) => m.id === ref.featureId)?.mesh;
+          const edgeName = ref.edgeName && nameToday(source?.retired, ref.edgeName);
+          if (edgeName && edgeName !== ref.edgeName) {
+            if (edgesSeen.has(`${ref.featureId}:${edgeName}`)) return;
+            edgesSeen.add(`${ref.featureId}:${edgeName}`);
+          }
           const poly =
-            (ref.edgeName ? view.getEdgeWorldPolylineByName(ref.featureId, ref.edgeName) : null) ??
+            (edgeName ? view.getEdgeWorldPolylineByName(ref.featureId, edgeName) : null) ??
             view.getEdgeWorldPolyline(ref.featureId, ref.edgeId);
           if (!poly || poly.length < 2) {
             dangling = true; // source edge gone / topology changed (a dangling projection)
@@ -3974,7 +3984,7 @@ export default function App() {
         picks.push({ kind: "sketchEntity", sketchId: p.sketchId, entityId: p.textId });
       } else {
         const m = rawMeshes.find((x) => x.id === p.featureId);
-        const faceId = p.faceName ? m?.mesh.faces.faceGroups?.find((g) => g.name === p.faceName)?.faceId : undefined;
+        const faceId = p.faceName && m ? faceNamed(m.mesh, p.faceName)?.faceId : undefined;
         // The face is gone (an Add extrude consumed it) — keep the profile as a
         // stored row instead of a live pick.
         if (faceId === undefined) stored.push(p);

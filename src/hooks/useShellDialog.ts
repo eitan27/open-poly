@@ -10,6 +10,8 @@
 //
 // Shape follows useRevolveDialog and usePatternDialog: one explicit dependency
 // object, no `exhaustive-deps` disable.
+import { refsToday } from "../geom/namedIn";
+import type { LegacyNames } from "../kernel/legacyNames";
 import { useEffect, useRef, useState } from "react";
 import { addShell, removeFeature, updateShell } from "../document/document";
 import type { Scope } from "../document/expression";
@@ -53,6 +55,8 @@ export interface ShellDialogDeps {
   setDoc: (next: Document | ((prev: Document) => Document), coalesceKey?: string) => void;
   /** Variable scope the thickness expression resolves against. */
   scope: Scope;
+  /** Names older documents hold for today's faces (see geom/namedIn). */
+  retired?: LegacyNames;
   beginEdit: (feature: Feature) => void;
   commitEdit: () => void;
   cancelEdit: () => void;
@@ -103,6 +107,10 @@ export function useShellDialog(deps: ShellDialogDeps): ShellDialogApi {
   // Seeds the body, the opened faces and the thickness from the feature, so the
   // dialog shows what the feature actually references rather than making the user
   // re-pick.
+  const openFaces = (feature: Extract<Feature, { type: "shell" }>) => {
+    const { names, refs } = refsToday(deps.retired, feature.faces, feature.faceRefs);
+    return { faces: names, faceRefs: refs };
+  };
   const edit = (feature: Extract<Feature, { type: "shell" }>) => {
     beginEdit(feature);
     selectFeature(feature.id);
@@ -111,8 +119,7 @@ export function useShellDialog(deps: ShellDialogDeps): ShellDialogApi {
       thickness: feature.thickness,
       editId: feature.id,
       targetId: feature.targetId,
-      faces: feature.faces,
-      faceRefs: feature.faceRefs ?? feature.faces.map((name) => ({ name })),
+      ...openFaces(feature),
       arming: null,
     });
   };

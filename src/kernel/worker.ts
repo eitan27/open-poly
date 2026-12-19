@@ -66,7 +66,7 @@ import type { LoopCurve } from "../geom/exactLoops";
 import { currentName, isRoundLoft, legacyNamesOf, profileWalls, type LegacyNames } from "./legacyNames";
 import { segmentsStep, threadDepth, threadMesh, threadSegments } from "../geom/thread";
 import { newell, type PolyMesh } from "../geom/polyMesh";
-import { screwMesh } from "../geom/screwMesh";
+import { hexPrism, screwMesh } from "../geom/screwMesh";
 import { expandToChains, expansionCount } from "../geom/edgeChains";
 import { fitRing } from "../geom/ringFit";
 import { fitRoundWall, type RoundWall, type WallSample } from "../geom/roundWall";
@@ -5029,7 +5029,7 @@ function buildScrewFeature(feature: Extract<ResolvedFeature, { type: "screw" }>,
     bodies.push({
       id: i === 0 ? feature.id : `${feature.id}#${i}`,
       key: `${key}#${i}`,
-      faceted: true,
+      faceted: !!feature.thread,
       noSplit: true,
       regrow: {
         key: `${key}#${i}`,
@@ -5094,7 +5094,9 @@ function screwTemplate(feature: Extract<ResolvedFeature, { type: "screw" }>): { 
     // Most recent last.
     screwTemplates.delete(key);
   } else {
-    t = meshSolid(screwMesh({ profile, hexHead, socket, thread }), [0, 0, 0], [0, 0, -1], [1, 0, 0], SCREW_TEMPLATE_ID);
+    t = thread
+      ? meshSolid(screwMesh({ profile, hexHead, socket, thread }), [0, 0, 0], [0, 0, -1], [1, 0, 0], SCREW_TEMPLATE_ID)
+      : plainScrew(profile, hexHead, socket);
     while (screwTemplates.size >= 6) {
       const old = screwTemplates.keys().next().value!;
       screwTemplates.delete(old);
@@ -5103,6 +5105,38 @@ function screwTemplate(feature: Extract<ResolvedFeature, { type: "screw" }>): { 
   }
   screwTemplates.set(key, t);
   return { key, shape: t };
+}
+
+/** A screw without a modelled thread: its profile turned about the axis, a hex
+ *  head fused on and a socket cut in. Round walls are true ones, named as
+ *  geom/screwMesh names them (`s{i}`, `head/…`, `socket/…`). */
+function plainScrew(
+  profile: [number, number][],
+  hexHead: { across: number; z0: number; z1: number } | undefined,
+  socket: { across: number; z0: number; z1: number } | undefined,
+): NamedShape {
+  const down: V3 = [0, 0, -1];
+  const u: V3 = [1, 0, 0];
+  const id = SCREW_TEMPLATE_ID;
+  const hex = (across: number, z0: number, z1: number, name: string) =>
+    meshSolid(hexPrism(across, z0, z1, name), [0, 0, 0], down, u, id);
+  const turned = profile.slice(hexHead && profile[0][0] === 0 ? 1 : 0).map((p): [number, number] => [...p]);
+  // The shank starts inside the head, so the two overlap rather than touch.
+  if (hexHead) turned[0] = [turned[0][0], (hexHead.z0 + hexHead.z1) / 2];
+  let acc = revolvedSolid([0, 0, 0], down, u, vcross(down, u), turned, id);
+  const combine = (op: "fuse" | "cut", tool: NamedShape) => {
+    const next = booleanRetrying(op, acc, tool);
+    acc.shape.delete();
+    tool.shape.delete();
+    acc = next;
+  };
+  if (hexHead) combine("fuse", hex(hexHead.across, hexHead.z0, hexHead.z1, "head"));
+  if (socket) {
+    const top = hexHead ? hexHead.z0 : profile[0][1];
+    const depth = socket.z1 - socket.z0;
+    combine("cut", hex(socket.across, top - depth, top + depth, "socket"));
+  }
+  return acc;
 }
 
 /** Where screw `i` of a feature goes: its seat, the way it points, and the
@@ -7307,7 +7341,16 @@ function regenerate(
         cached = packLargeMesh(b.meshCopy ? copiedMesh(b, b.meshCopy) : meshBody(b, onMeshProgress));
         meshCache.set(b.key, cached);
       }
-      result = { id: b.id, ok: true, mesh: { name: b.id, faces: cached.faces, edges: cached.edges } };
+      result = {
+        id: b.id,
+        ok: true,
+        mesh: {
+          name: b.id,
+          faces: cached.faces,
+          edges: cached.edges,
+          ...(Object.keys(legacy).length ? { retired: legacy } : {}),
+        },
+      };
     } catch (err) {
       result = { id: b.id, ok: false, error: errorMessage(err) };
     } finally {

@@ -8,6 +8,7 @@
 // and so `document/` stays framework-free (structural mesh types, like
 // dressUpTarget.ts).
 
+import type { LegacyNames } from "../kernel/legacyNames";
 import { edgeIdByName, edgeLine } from "../geom/meshQuery";
 import type { MeshedEdges } from "../kernel/types";
 import { frameOf, uvToWorld, type PlaneFrameData } from "./planes";
@@ -18,7 +19,7 @@ type Vec3 = [number, number, number];
 /** The parts of a `FeatureMesh` this module needs. */
 export interface AxisMesh {
   id: string;
-  mesh: { edges: MeshedEdges };
+  mesh: { edges: MeshedEdges; retired?: LegacyNames };
 }
 
 /** A world line: a point on it and a UNIT direction. */
@@ -52,7 +53,9 @@ export function transformAxisLine(
     if (!m) return null;
     // By persistent name first (it outlives a rebuild), then the id it was
     // picked with — the same precedence the kernel resolver uses.
-    const id = (axis.edge.edgeName ? edgeIdByName(m.mesh.edges, axis.edge.edgeName) : undefined) ?? axis.edge.edgeId;
+    const id =
+      (axis.edge.edgeName ? edgeIdByName(m.mesh.edges, axis.edge.edgeName, m.mesh.retired) : undefined) ??
+      axis.edge.edgeId;
     return edgeLine(m.mesh.edges, id);
   }
   const sketch = doc.features.find((f) => f.id === axis.sketchId);

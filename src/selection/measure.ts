@@ -79,7 +79,6 @@ function edgeChainIds(edges: MeshedEdges, edgeId: number): number[] {
  *  2% of that radius — true for a closed ring (centroid == centre), false for an
  *  arc (centroid off the axis → radii spread) or any non-circular chain. */
 function edgeChainRadius(edges: MeshedEdges, ids: number[]): number | null {
-  if (ids.length < 6) return null; // too few chords to trust as a circle
   const groups = ids.map((id) => edges.edgeGroups!.find((eg) => eg.edgeId === id)).filter(Boolean) as NonNullable<
     MeshedEdges["edgeGroups"]
   >;
@@ -87,7 +86,9 @@ function edgeChainRadius(edges: MeshedEdges, ids: number[]): number | null {
   const pts: Vec3[] = [];
   for (const g of groups)
     for (let v = g.start; v < g.start + g.count; v++) pts.push([lines[v * 3], lines[v * 3 + 1], lines[v * 3 + 2]]);
-  if (pts.length < 6) return null;
+  // Too few chords to trust as a circle, whether each is an edge (a faceted rim)
+  // or all of them draw one true circle. A chord is two points here.
+  if (pts.length < 12) return null;
   const c: Vec3 = [0, 0, 0];
   for (const p of pts) {
     c[0] += p[0];

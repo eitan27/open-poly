@@ -61,6 +61,10 @@ export interface GearOutline {
    *  extrude into keep their names when the tooth count changes. The teeth are
    *  left unnamed (null). */
   edgeNames: { outline: (string | null)[] | null; holes: ((string | null)[] | null)[] };
+  /** Which arc or circle each edge is a chord of, by a key into `circles`
+   *  ("" for a straight edge, or a flank's: an involute isn't an arc). What lets
+   *  the kernel build tips, roots, fillets and the bore as true round walls. */
+  arcs: { outline: string[]; holes: string[][]; circles: Map<string, { c: Vec2; r: number }> };
   dims: GearDims;
   /** Non-fatal: the tooth count would undercut at this profile shift. */
   undercut: boolean;
@@ -172,7 +176,14 @@ function arcPoints(c: Vec2, r: number, a0: number, a1: number, maxStep: number, 
 /** One HALF of one tooth unit, from the tooth's centreline (angle 0, on the
  *  tip circle) to the middle of the next space (angle π/N, on the root
  *  circle), as CCW points. Also returns the fillet radius actually used. */
-function halfTooth(t: ToothShape): { pts: Vec2[]; fillet: number } {
+function halfTooth(t: ToothShape): {
+  pts: Vec2[];
+  /** What edge i (from point i to i+1) is part of. */
+  kinds: EdgeKind[];
+  fillet: number;
+  /** The fillet's centre. */
+  filletAt: Vec2 | null;
+} {
   const half = Math.PI / t.teeth;
   const thetaTip = flankAngle(t, t.rTip);
   const thetaRoot = flankAngle(t, t.rRoot);
@@ -187,6 +198,7 @@ function halfTooth(t: ToothShape): { pts: Vec2[]; fillet: number } {
   const flank: Vec2[] = [];
   const start = Math.max(t.rRoot, t.rb);
   if (t.rRoot < t.rb) flank.push(polar(t.rRoot, flankAngle(t, t.rRoot)));
+  let filletAt: Vec2 | null = null;
   const roll = (rho: number) => Math.sqrt(Math.max(0, (rho / t.rb) ** 2 - 1));
   const r0 = roll(start),
     r1 = roll(t.rTip);
@@ -199,7 +211,12 @@ function halfTooth(t: ToothShape): { pts: Vec2[]; fillet: number } {
 
   // Tip arc, centreline → flank.
   const pts: Vec2[] = [polar(t.rTip, 0)];
-  pts.push(...arcPoints([0, 0], t.rTip, 0, thetaTip, deg(6)));
+  const kinds: EdgeKind[] = [];
+  const put = (kind: EdgeKind, more: Vec2[]) => {
+    pts.push(...more);
+    for (let i = 0; i < more.length; i++) kinds.push(kind);
+  };
+  put("tip", arcPoints([0, 0], t.rTip, 0, thetaTip, deg(6)));
 
   // Fillet: a circle of radius rf tangent to the root circle (centre on the
   // circle of radius rRoot + rf) and to the flank. Slide its centre from the
@@ -233,23 +250,59 @@ function halfTooth(t: ToothShape): { pts: Vec2[]; fillet: number } {
 
   if (fit) {
     // Flank from tip down to the tangent point (the polyline walked backwards).
-    for (let i = flank.length - 2; i > fit.touch.seg; i--) pts.push(flank[i]);
-    pts.push(fit.touch.p);
+    for (let i = flank.length - 2; i > fit.touch.seg; i--) put("flank", [flank[i]]);
     const c = polar(t.rRoot + rf, fit.gamma);
+    // Onto the fillet's circle exactly: the search leaves it a hair off.
+    const away = Math.hypot(fit.touch.p[0] - c[0], fit.touch.p[1] - c[1]);
+    fit.touch.p = [c[0] + ((fit.touch.p[0] - c[0]) * rf) / away, c[1] + ((fit.touch.p[1] - c[1]) * rf) / away];
+    put("flank", [fit.touch.p]);
+    filletAt = c;
     const a0 = Math.atan2(fit.touch.p[1] - c[1], fit.touch.p[0] - c[0]);
     const a1 = fit.gamma + Math.PI; // toward the gear centre: the root tangent point
     // Go the short way round.
     let a1n = a1;
     while (a1n - a0 > Math.PI) a1n -= 2 * Math.PI;
     while (a0 - a1n > Math.PI) a1n += 2 * Math.PI;
-    pts.push(...arcPoints(c, rf, a0, a1n, deg(25), 2));
-    pts.push(...arcPoints([0, 0], t.rRoot, fit.gamma, half, deg(6)));
+    put("fillet", arcPoints(c, rf, a0, a1n, deg(25), 2));
+    put("root", arcPoints([0, 0], t.rRoot, fit.gamma, half, deg(6)));
   } else {
-    for (let i = flank.length - 2; i >= 0; i--) pts.push(flank[i]);
+    for (let i = flank.length - 2; i >= 0; i--) put("flank", [flank[i]]);
     rf = 0;
-    pts.push(...arcPoints([0, 0], t.rRoot, thetaRoot, half, deg(6)));
+    put("root", arcPoints([0, 0], t.rRoot, thetaRoot, half, deg(6)));
   }
-  return { pts, fillet: rf };
+  return { pts, kinds, fillet: rf, filletAt };
+}
+
+type EdgeKind = "tip" | "flank" | "fillet" | "root";
+
+/** The arcs `ringOfTeeth` is made of, edge for edge (see GearOutline.arcs). A
+ *  tooth's tip runs over both its halves, a root over two teeth. */
+function teethArcs(half: ReturnType<typeof halfTooth>, t: ToothShape, rotation: number) {
+  const circles = new Map<string, { c: Vec2; r: number }>();
+  const outline: string[] = [];
+  const N = t.teeth;
+  for (let k = 0; k < N; k++) {
+    const key = (kind: EdgeKind, before: boolean) =>
+      kind === "flank"
+        ? ""
+        : kind === "tip"
+          ? `tip${k}`
+          : kind === "root"
+            ? `root${before ? k : (k + 1) % N}`
+            : `fillet${k}${before ? "a" : "b"}`;
+    for (let i = half.kinds.length - 1; i >= 0; i--) outline.push(key(half.kinds[i], true));
+    for (const kind of half.kinds) outline.push(key(kind, false));
+    circles.set(`tip${k}`, { c: [0, 0], r: t.rTip });
+    circles.set(`root${k}`, { c: [0, 0], r: t.rRoot });
+    if (half.filletAt) {
+      const a = rotation + (2 * Math.PI * k) / N;
+      const [x, y] = half.filletAt;
+      const at = (v: number): Vec2 => [x * Math.cos(a) - v * Math.sin(a), x * Math.sin(a) + v * Math.cos(a)];
+      circles.set(`fillet${k}a`, { c: at(-y), r: half.fillet });
+      circles.set(`fillet${k}b`, { c: at(y), r: half.fillet });
+    }
+  }
+  return { outline, circles };
 }
 
 /** All N teeth from one half: mirror it for the other side of the tooth, then
@@ -348,8 +401,10 @@ export function gearOutline(spec: GearToothSpec, opts: GearShapeOptions = {}): G
   const internal = !!opts.internal;
   const dims = gearDims(spec, internal);
   const shape = toothShape(spec, internal);
-  const { pts: half, fillet } = halfTooth(shape);
-  const teethRing = ringOfTeeth(half, spec.teeth, opts.rotation ?? 0);
+  const half = halfTooth(shape);
+  const { fillet } = half;
+  const teethRing = ringOfTeeth(half.pts, spec.teeth, opts.rotation ?? 0);
+  const teeth = teethArcs(half, shape, opts.rotation ?? 0);
   const undercut =
     !internal && spec.teeth < minTeethWithoutUndercut(spec.pressureAngle, spec.profileShift, spec.addendum ?? 1) - 1e-9;
 
@@ -370,6 +425,11 @@ export function gearOutline(spec: GearToothSpec, opts: GearShapeOptions = {}): G
       outline,
       holes: [teethRing],
       edgeNames: { outline: outline.map((_, i) => `rim${i}`), holes: [null] },
+      arcs: {
+        outline: outline.map(() => "rim"),
+        holes: [teeth.outline],
+        circles: teeth.circles.set("rim", { c: [0, 0], r: outerR }),
+      },
       dims,
       undercut: false,
       rootFillet: 0,
@@ -378,6 +438,7 @@ export function gearOutline(spec: GearToothSpec, opts: GearShapeOptions = {}): G
 
   const holes: Vec2[][] = [];
   const holeNames: (string | null)[][] = [];
+  const holeArcs: string[][] = [];
   const bore = opts.bore;
   if (bore) {
     if (!(bore.diameter > 0) || !Number.isFinite(bore.diameter))
@@ -388,6 +449,8 @@ export function gearOutline(spec: GearToothSpec, opts: GearShapeOptions = {}): G
       );
     const pts = bore.kind === "round" ? borePoints(bore.diameter) : dFlatPoints(bore.diameter, bore.acrossFlat);
     holes.push(pts);
+    holeArcs.push(pts.map((_, i) => (bore.kind === "dflat" && i === pts.length - 1 ? "" : "bore")));
+    teeth.circles.set("bore", { c: [0, 0], r: bore.diameter / 2 });
     // Edge i runs from point i to i+1; a D-flat's last edge (closing back to
     // point 0) is the flat.
     holeNames.push(pts.map((_, i) => (bore.kind === "dflat" && i === pts.length - 1 ? "boreFlat" : `bore${i}`)));
@@ -396,6 +459,7 @@ export function gearOutline(spec: GearToothSpec, opts: GearShapeOptions = {}): G
     outline: teethRing,
     holes,
     edgeNames: { outline: null, holes: holeNames },
+    arcs: { outline: teeth.outline, holes: holeArcs, circles: teeth.circles },
     dims,
     undercut,
     rootFillet: fillet,
