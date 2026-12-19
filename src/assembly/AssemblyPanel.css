@@ -34,6 +34,44 @@
   color: var(--warn-text);
 }
 
+/* Part documents that couldn't be built here (BuildProblems). */
+.asm-problems {
+  margin: 2px 0 8px;
+  padding: 6px 8px;
+  border: 1px solid var(--warn-border-2);
+  border-radius: 6px;
+  background: var(--warn-surface-2);
+  color: var(--warn-text);
+  font-size: 12px;
+}
+.asm-problems-toggle {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  padding: 2px 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.asm-problems ul {
+  margin: 6px 0 8px;
+  padding: 0 0 0 18px;
+  overflow-wrap: anywhere;
+}
+.asm-problems li + li {
+  margin-top: 6px;
+}
+.asm-problems-count {
+  color: var(--warn-text-5);
+}
+.asm-problems-retry {
+  margin-left: 18px;
+}
+
 /* An instance whose part can't be found has no colour to show. */
 .asm-color-none {
   border-style: dashed;

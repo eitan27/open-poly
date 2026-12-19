@@ -64,6 +64,7 @@ export function useAssemblyWorkspace({
     sources: asmSources,
     settled: asmSourcesSettled,
     refresh: refreshSources,
+    retry: retrySources,
   } = useAssemblySources({
     assemblyId: isAssembly ? activeId : null,
     docIds: asmDocIds,
@@ -479,6 +480,8 @@ export function useAssemblyWorkspace({
     asmSourcesSettled,
     /** Re-read the part documents (one was changed outside the editor). */
     refreshSources,
+    /** Try failed part documents again (the panel's Try again). */
+    retrySources,
     asmTransformEdit,
     asmVariables,
     asmVariablesOpen,

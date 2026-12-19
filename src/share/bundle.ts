@@ -145,3 +145,12 @@ export function remapBundle(
   docs.sort((a, b) => Number(!!a.doc.assembly) - Number(!!b.doc.assembly));
   return { root: ids.get(parsed.root)!, docs };
 }
+
+/** The meshes a share viewer can keep for a document it loads again from the
+ *  link (a reload): the ones its last build saved, as long as the part's
+ *  model is the same as the link now serves. Without them every reload of a
+ *  link would build every part from scratch. */
+export function keptMeshes(prev: StoredDoc | undefined, next: StoredDoc): StoredDoc["meshes"] | undefined {
+  if (!prev?.meshes || prev.assembly || next.assembly) return undefined;
+  return JSON.stringify(prev.doc) === JSON.stringify(next.doc) ? prev.meshes : undefined;
+}

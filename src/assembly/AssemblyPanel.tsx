@@ -16,6 +16,8 @@ import "./AssemblyPanel.css";
 interface Props {
   assembly: AssemblyDoc;
   sources: ReadonlyMap<string, SourceState>;
+  /** Try these failed part documents again (BuildProblems' Try again). */
+  onRetrySources: (docIds: string[]) => void;
   selectedIds: ReadonlySet<string>;
   onSelect: (id: string, additive: boolean) => void;
   onRename: (id: string, name: string) => void;
@@ -104,6 +106,62 @@ function instanceProblem(inst: Instance, src: SourceState | undefined): string |
   return null;
 }
 
+/** The part documents that failed to load or build, once each, in the order
+ *  their instances are listed, with how many instances each one leaves empty. */
+function failedSources(assembly: AssemblyDoc, sources: ReadonlyMap<string, SourceState>) {
+  const out = new Map<string, { docId: string; name: string; message: string; instances: number }>();
+  for (const inst of assembly.instances) {
+    const src = sources.get(inst.source.docId);
+    if (src?.status !== "error") continue;
+    const row = out.get(inst.source.docId);
+    if (row) row.instances++;
+    else out.set(inst.source.docId, { docId: inst.source.docId, name: src.name, message: src.message, instances: 1 });
+  }
+  return [...out.values()];
+}
+
+/** One line at the top of Instances when part documents couldn't be built
+ *  here (kernel/buildGuard.ts): the rows' own ⚠ is cut short and its full
+ *  text only a hover away, which a phone hasn't got. Tap for each document's
+ *  reason in full, and to try them again. */
+function BuildProblems({
+  failed,
+  onRetry,
+}: {
+  failed: ReturnType<typeof failedSources>;
+  onRetry: (docIds: string[]) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  if (failed.length === 0) return null;
+  const n = failed.length;
+  return (
+    <div className="asm-problems">
+      <button type="button" className="asm-problems-toggle" aria-expanded={open} onClick={() => setOpen((o) => !o)}>
+        <span className={"collapse-caret" + (open ? " open" : "")}>▶</span>⚠{" "}
+        {n === 1 ? "1 part document" : `${n} part documents`} couldn't be built on this device
+      </button>
+      {open && (
+        <>
+          <ul>
+            {failed.map((f) => (
+              <li key={f.docId}>
+                <strong>{f.name}</strong>
+                <span className="asm-problems-count">
+                  {f.instances === 1 ? " · 1 instance" : ` · ${f.instances} instances`}
+                </span>
+                <div>{f.message}</div>
+              </li>
+            ))}
+          </ul>
+          <button type="button" className="asm-problems-retry" onClick={() => onRetry(failed.map((f) => f.docId))}>
+            Try again
+          </button>
+        </>
+      )}
+    </div>
+  );
+}
+
 type Section = "instances" | "mates" | "relations";
 
 /** A section heading that folds its list away, as Variables' does. */
@@ -181,6 +239,7 @@ export function AssemblyPanel(p: Props) {
           <ExportMenu disabled={assembly.instances.length === 0} onExport={p.onExport} />
         </div>
       </div>
+      <BuildProblems failed={failedSources(assembly, sources)} onRetry={p.onRetrySources} />
       {!isOpen("instances") ? (
         <div className="asm-folded" />
       ) : assembly.instances.length === 0 ? (
