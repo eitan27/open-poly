@@ -66,10 +66,10 @@ const files = models
 if (!files.length) throw new Error("No models: put a folder export (.zip) in bench/models/, or pass --models <file>");
 
 const browser = await chromium.launch(process.env.PW_EXE ? { executablePath: process.env.PW_EXE } : {});
-const page = await (await browser.newContext()).newPage();
-page.on("pageerror", (e) => console.log(`[pageerror] ${e.message}`));
-await page.goto(at("bench.html"));
-await page.waitForFunction(() => window.__bench, null, { timeout: 60_000 });
+let page;
+let crashed;
+let crash;
+await openPage();
 
 const engine = engineVersions();
 const result = {
@@ -92,13 +92,17 @@ for (const group of groups) {
   const title = group.length === 1 ? basename(group[0]) : `${group.length} documents`;
   // The export is handed to the page over a made-up URL, so it's never served
   // by the dev server.
-  const served = [];
-  for (const [i, file] of group.entries()) {
-    const url = at(`__bench/${result.parts.length}-${i}`);
-    await page.route(url, (r) => r.fulfill({ body: readFileSync(file) }));
-    served.push({ url, name: basename(file) });
-  }
-  const { parts, errors } = await page.evaluate((f) => window.__bench.load(f), served);
+  const load = async () => {
+    const served = [];
+    for (const [i, file] of group.entries()) {
+      const url = at(`__bench/${i}`);
+      await page.unroute(url);
+      await page.route(url, (r) => r.fulfill({ body: readFileSync(file) }));
+      served.push({ url, name: basename(file) });
+    }
+    return inPage((f) => window.__bench.load(f), served);
+  };
+  const { parts, errors } = await load();
   for (const e of errors) console.log(`  ! ${title}: ${e}`);
   const everyPart = flag("all") || !parts.some((p) => p.usedBy.length);
   const only = opt("only", null);
@@ -115,14 +119,20 @@ for (const group of groups) {
     const builds = [];
     for (let r = 0; r < RUNS; r++) {
       try {
-        builds.push(await page.evaluate((id) => window.__bench.build(id), part.id));
+        builds.push(await inPage((id) => window.__bench.build(id), part.id));
       } catch (e) {
         builds.push({ error: String(e?.message ?? e) });
+        // The parts after it get a page that works.
+        if (crashed) {
+          await openPage();
+          await load();
+        }
         break;
       }
     }
     const row = summarize(title, part, builds);
     result.parts.push(row);
+    writeFileSync(out, JSON.stringify(result, null, 2)); // as it goes: a run can take an hour
     console.log(
       `  ${row.name.padEnd(44)} ${row.error ? `FAILED: ${row.error}` : `${fmtMs(row.wallMs).padStart(9)}  build ${fmtMs(row.buildMs)}, mesh ${fmtMs(row.meshMs)}, ${fmtMB(row.heapBytes)}${row.failed.length ? `, ${row.failed.length} feature(s) failed` : ""}`}`,
     );
@@ -136,8 +146,30 @@ if (!result.parts.length) {
 
 const total = result.parts.reduce((s, p) => s + (p.wallMs ?? 0), 0);
 console.log(`\nTotal ${fmtMs(total)} over ${result.parts.length} part(s) (medians).`);
-writeFileSync(out, JSON.stringify(result, null, 2));
 console.log(`Wrote ${out}`);
+
+/** Run something in the page. A call the page crashes during never settles by
+ *  itself, so it ends with the page. */
+function inPage(fn, arg) {
+  return Promise.race([page.evaluate(fn, arg), crash]);
+}
+
+/** A fresh page with the benchmark on it, in place of the one there was. */
+async function openPage() {
+  await page?.close().catch(() => {});
+  page = await browser.newPage();
+  crashed = false;
+  crash = new Promise((_, reject) => {
+    page.on("crash", () => {
+      crashed = true;
+      reject(new Error("the page crashed"));
+    });
+  });
+  crash.catch(() => {});
+  page.on("pageerror", (e) => console.log(`[pageerror] ${e.message}`));
+  await page.goto(at("bench.html"));
+  await page.waitForFunction(() => window.__bench, null, { timeout: 60_000 });
+}
 
 function summarize(title, part, builds) {
   const ok = builds.filter((b) => !b.error);
