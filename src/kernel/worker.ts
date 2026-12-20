@@ -59,7 +59,7 @@ import type {
   InterferencePair,
   InterferenceResult,
 } from "./types";
-import { DRESSUP_DELTA_IDS, dressUpDeltaBase } from "./types";
+import { BUILD_VERSION, DRESSUP_DELTA_IDS, dressUpDeltaBase } from "./types";
 import { builderKey, contentKey } from "./cache";
 import { installFastTopology } from "./fastTopology";
 import type { LoopCurve } from "../geom/exactLoops";
@@ -7527,6 +7527,7 @@ function regenerate(
           faces: cached.faces,
           edges: cached.edges,
           ...(Object.keys(legacy).length ? { retired: legacy } : {}),
+          build: BUILD_VERSION,
         },
       };
     } catch (err) {

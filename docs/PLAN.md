@@ -430,6 +430,10 @@ Things that cost real time to learn and are not obvious from the code.
   and `side1`…`side95` are read as `side0`. The worker resolves through it, and
   the page through the mesh's `retired` rules (`geom/namedIn.ts`). Look a STORED
   name up with those, not by comparing strings.
+- **A saved build says which engine drew it** (`BUILD_VERSION`, stamped on every
+  mesh by the worker). An assembly shows an older one at once and builds it again
+  behind (`readSource`). Raise the number when the same model would be drawn
+  differently.
 - **Booleans on round walls need a tight tolerance** (`ROUND_FUZZY`, 1e-4 mm).
   Two curved walls can run microns apart over an area: an elbow butted 0.5 mm into
   a collar differs from it by 0.003 mm. At the 0.01 mm that suits flats, OCCT

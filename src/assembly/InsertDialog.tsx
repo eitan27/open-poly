@@ -42,7 +42,8 @@ export function InsertDialog({ onClose, onInsert, build }: Props) {
     setCounts(new Map());
     setShown(new Set());
     setChosen({ id, source: { status: "loading" } });
-    void readSource(id, build).then((source) => setChosen((c) => (c?.id === id ? { id, source } : c)));
+    const show = (source: SourceState) => setChosen((c) => (c?.id === id ? { id, source } : c));
+    void readSource(id, build, undefined, show).then(show);
   };
 
   const src = chosen?.source;

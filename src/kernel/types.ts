@@ -68,7 +68,18 @@ export interface ShapeMeshPayload {
   edges: MeshedEdges;
   /** Names older documents may hold for these faces (see geom/namedIn). */
   retired?: LegacyNames;
+  /** Which BUILD_VERSION drew it. Absent on builds saved before there was one. */
+  build?: number;
 }
+
+/** Raised when the engine starts drawing the same model differently, so builds
+ *  saved before are made again (see isOldBuild). 1: round walls are true. */
+export const BUILD_VERSION = 1;
+
+/** Whether a saved build was drawn by an earlier version of the engine. The mesh
+ *  says so itself, so a save, a copy or a reload can't lose track of it. */
+export const isOldBuild = (meshes: readonly { mesh: ShapeMeshPayload }[]): boolean =>
+  meshes.some((m) => m.mesh.build !== BUILD_VERSION);
 
 /** Primitive solids the kernel knows how to build. */
 export type PrimitiveKind = "box" | "cylinder" | "sphere";
