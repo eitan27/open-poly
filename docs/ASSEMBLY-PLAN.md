@@ -164,9 +164,9 @@ preview work on them unchanged, in the one Viewport App already mounts.
 - **Staleness:** sources are re-checked against `listMeta` on window focus and
   visibility, and only those whose `updatedAt` moved are re-read
   (`useAssemblySources`).
-- **Connector frames come from the mesh, not the kernel.** A part's saved mesh may
-  be from when every round wall was a 96-gon prism, and threads and some imports
-  still are, so `frames.ts` fits what people mate from the tessellation:
+- **Connector frames come from the mesh, not the kernel.** Threads, some imports
+  and parts saved by an older build have round walls made of flats, so `frames.ts`
+  fits what people mate from the tessellation:
   - a flat face → area-weighted centroid + normal;
   - a facet cluster → the axis perpendicular to every facet normal, and a
     circle fit to its vertices. A cluster that also holds tangent flats (a
@@ -573,7 +573,7 @@ The agent reads an open assembly through the same tools as a part
 
 - **`get_scene_summary`** returns an `AssemblySummary` (`kind: "assembly"`):
   each part once, with the face and edge names a connector can use (so three
-  instances of a 96-gon part don't list its rim three times), then instances
+  instances don't list them three times), then instances
   by part key with grounding, whether a mate places them and a world bbox;
   mates with both connectors and every free DOF's solved value, marked
   `expression` when one drives it and `drivenBy` when a relation does;
@@ -694,7 +694,7 @@ pinning (parts have no versions yet).
   `verify-agent-assembly-edit.mjs` for the agent, against `npm run dev`. Set
   `PW_EXE` to use a pre-installed Chromium (scripts on
   `scripts/lib/harness.mjs` read `CHROMIUM_PATH` instead). `pin` is the one
-  Cylindrical mate between real faceted parts (a cylinder primitive in an extruded-circle
+  Cylindrical mate between real round parts (a cylinder primitive in an extruded-circle
   hole), through a rebuild of the block. `verify-all` doesn't run them.
 - **A document switch lands a few hundred ms after its click**, while the
   status still reads "up to date" from before it, and the Insert dialog's

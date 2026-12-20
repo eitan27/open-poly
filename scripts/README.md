@@ -1,7 +1,7 @@
 # `scripts/` — acceptance checks and one-off tooling
 
 Everything here drives the **real app in a real browser**. None of it runs in
-CI, and none of it is a unit test — `npm test` (Vitest, ~1000 tests, 3s) covers
+CI, and none of it is a unit test — `npm test` (Vitest, a few seconds) covers
 the document model, geometry helpers and the constraint solver, and that is the
 suite to add to when you can.
 
@@ -33,7 +33,7 @@ per-script limit (default 420000 — see the note on `verify-shell-loft` below);
 coverage `src/kernel/worker.ts`, `src/viewport/` and `src/App.tsx` have, so they
 are the net under any change big enough to need one — and a red script afterwards
 tells you nothing unless you know it was green before. Run the full suite once
-before you start (~45 minutes quiet), then the subset a change touches, and the
+before you start (a few hours), then the subset a change touches, and the
 full suite again only for something global like the keyboard handler or the
 stylesheet. Expect the baseline to find a stale script or two on its own: the app
 moves and the scripts do not follow by themselves.
@@ -42,7 +42,7 @@ moves and the scripts do not follow by themselves.
 so anything else competing for the CPU — `npm test`, a build, a second verify
 run — changes their answers. This is not hypothetical: it is how the migration
 that produced `lib/harness.mjs` "verified" itself twice before verifying itself
-once (see PLAN, "What it taught us").
+once.
 
 ## What a verify script is
 
@@ -56,7 +56,7 @@ these paths.
 `lib/harness.mjs` holds what they share: `launch()` (headed or headless
 Chromium on the app), `openPoly(page)` (the bridge plus `waitIdle`/`settle` —
 the polling that waits for a regeneration to actually land), and `checker()`
-(a PASS/FAIL tally whose `done()` exits non-zero). 49 of the 64 use it; the
+(a PASS/FAIL tally whose `done()` exits non-zero). Most use it; the
 rest predate it and hand-roll the same thing.
 
 Writing a new one:
@@ -74,9 +74,9 @@ done(); // prints the tally, exits non-zero on failure
 
 ## Current state
 
-**All 64 pass**, in about 45 minutes on a quiet 12-core machine. Keep it that
-way: a red script is either a real regression or a script that has outlived the
-UI it asserts on, and both are worth knowing about the day they happen.
+Some scripts are red on `main` for reasons of their own: the app moved on, or
+they need something a plain dev server lacks (the Drive ones). So a red script
+means little until you've run it on the code you started from.
 
 Two things to expect when you run it:
 
@@ -88,6 +88,8 @@ Two things to expect when you run it:
   one script timed out at 181s while other processes competed, and passed in
   106s on a quiet machine — same code, opposite verdict. A single script already
   keeps ~7 cores busy, which is also why the runner is strictly sequential.
+- **On a Mac, run them under `caffeinate -ims`.** Otherwise it sleeps partway
+  through a long run, and clicks time out.
 
 When one does break, the usual cause is that the app moved and the script did
 not — a selector for an element that has been renamed, relocated or deliberately

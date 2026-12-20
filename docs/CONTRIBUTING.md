@@ -67,7 +67,7 @@ addresses private`, then `<id>+<user>@users.noreply.github.com`) is worth
 | ---------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `src/document/`  | The document model — features, sketch tools, DXF import, expressions, planes, regions. Pure logic, no React/DOM.                                                                          |
 | `src/lib/`       | Dependency-free primitives shared by everything else — number formatting, `clamp`, 2D/3D vector math.                                                                                     |
-| `src/geom/`      | Small standalone geometry algorithms (circle faceting, edge chains, chamfer wedges, ring fitting).                                                                                        |
+| `src/geom/`      | Small standalone geometry algorithms (circle sampling, exact arcs, edge chains, chamfer wedges, ring fitting).                                                                            |
 | `src/kernel/`    | The web worker that drives the OpenCascade/replicad geometry kernel — feature regeneration, meshing, topological naming.                                                                  |
 | `src/sketch/`    | The 2D constraint solver integration and sketch-specific geometry (inference, snapping, dimensions).                                                                                      |
 | `src/selection/` | What a selection _is_ (`types.ts` — `Selection`, `SelectionFilter`, `DatumId`) plus measurement and other selection-derived computations. No three.js.                                    |
@@ -151,8 +151,7 @@ reason. Treat a build error in one of them as the checklist working.
 and arcs are true round walls, and a boolean between two nearly coincident ones
 needs a much tighter tolerance than flats do: go through `booleanNamed` /
 `booleanRetrying`, which pick it, rather than calling OCCT yourself. And a name
-stored in a document may be one from when round walls were 96 strips: resolve it
-through `kernel/legacyNames.ts` or `geom/namedIn.ts`. `docs/PLAN.md`'s Gotchas
+stored in a document may be one an older version gave: resolve it through `kernel/legacyNames.ts` or `geom/namedIn.ts`. `docs/PLAN.md`'s Gotchas
 section is the required reading; it will save you a day.
 
 **Testing.** Vitest can load neither the OCCT wasm nor a WebGL context, so
