@@ -215,6 +215,9 @@ interface BoundaryPoly {
   poly: Vec2[];
   closed: boolean;
   cuts: { t: number; p: Vec2 }[];
+  /** Where an open polyline's end was moved to (see endPassed); a cut too. */
+  start?: Vec2;
+  finish?: Vec2;
 }
 
 /** The sub-polyline from param `ta` to `tb` (ta < tb), using the exact cut
@@ -226,6 +229,22 @@ function polySlice(poly: Vec2[], ta: number, pa: Vec2, tb: number, pb: Vec2): Ve
   }
   pts.push(pb);
   return pts;
+}
+
+/** The end of an open polyline that `p` lies beyond, if it does. */
+function endPassed({ poly, closed }: BoundaryPoly, p: Vec2): { end: "start" | "finish"; p: Vec2 } | null {
+  if (closed) return null;
+  const n = poly.length - 1;
+  for (const [end, tip, before] of [
+    ["start", poly[0], poly[1]],
+    ["finish", poly[n], poly[n - 1]],
+  ] as const) {
+    const along = [tip[0] - before[0], tip[1] - before[1]];
+    const past = (p[0] - tip[0]) * along[0] + (p[1] - tip[1]) * along[1];
+    if (past > EPS * Math.hypot(along[0], along[1]) && dist2(p, tip) < Math.hypot(along[0], along[1]))
+      return { end, p: tip };
+  }
+  return null;
 }
 
 export function detectSketchRegions(entities: SketchEntity[]): SketchRegion[] {
@@ -270,6 +289,11 @@ export function detectSketchRegions(entities: SketchEntity[]): SketchRegion[] {
     }
     return { x0, y0, x1, y1 };
   });
+  const endUses = new Map<string, number>();
+  for (const bp of polys) {
+    if (bp.closed) continue;
+    for (const p of [bp.poly[0], bp.poly[bp.poly.length - 1]]) endUses.set(key(p), (endUses.get(key(p)) ?? 0) + 1);
+  }
   for (let i = 0; i < polys.length; i++) {
     for (let j = i + 1; j < polys.length; j++) {
       const P = polys[i],
@@ -291,7 +315,14 @@ export function detectSketchRegions(entities: SketchEntity[]): SketchRegion[] {
           if (Math.max(q1[1], q2[1]) < ay0 || Math.min(q1[1], q2[1]) > ay1) continue;
           const hit = segIntersect(p1, p2, q1, q2);
           if (!hit) continue;
-          const at = refineCrossing(hit.point, entityOf.get(P.entityId), entityOf.get(Q.entityId));
+          const on = refineCrossing(hit.point, entityOf.get(P.entityId), entityOf.get(Q.entityId));
+          // A curve that stops between the chord and the true circle: the crossing
+          // is past its end. There it ends at the crossing instead — or, where
+          // something else joins that end, the crossing stays on the chord.
+          const ends = [P, Q].map((bp) => endPassed(bp, on));
+          const joined = ends.some((e) => e !== null && (endUses.get(key(e.p)) ?? 0) > 1);
+          const at = joined ? hit.point : on;
+          if (!joined) [P, Q].forEach((bp, k) => ends[k] && (bp[ends[k].end] = on));
           P.cuts.push({ t: a + hit.t, p: at });
           Q.cuts.push({ t: b + hit.u, p: at });
         }
@@ -393,7 +424,12 @@ export function detectSketchRegions(entities: SketchEntity[]): SketchRegion[] {
         pieces.push({ entityId: bp.entityId, poly });
       }
     } else {
-      const bounds = [{ t: 0, p: bp.poly[0] }, ...cuts, { t: N, p: bp.poly[N] }];
+      const isCut = (p?: Vec2) => !!p && cuts.some((c) => key(c.p) === key(p));
+      const bounds = [
+        ...(isCut(bp.start) ? [] : [{ t: 0, p: bp.poly[0] }]),
+        ...cuts,
+        ...(isCut(bp.finish) ? [] : [{ t: N, p: bp.poly[N] }]),
+      ];
       for (let c = 0; c < bounds.length - 1; c++) {
         pieces.push({
           entityId: bp.entityId,

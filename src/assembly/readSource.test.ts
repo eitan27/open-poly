@@ -12,7 +12,7 @@ const save = (meshes?: { id: string; mesh: ShapeMeshPayload }[]) =>
 const shown = (s: SourceState | undefined) => (s?.status === "ready" ? s.parts.map((p) => p.mesh.name) : s?.status);
 
 describe("readSource", () => {
-  const build = vi.fn(async () => [{ id: "b", mesh: mesh("new", BUILD_VERSION) }]);
+  const build = vi.fn(async () => ({ meshes: [{ id: "b", mesh: mesh("new", BUILD_VERSION) }] }));
   beforeEach(() => build.mockClear());
 
   it("shows a build this engine saved as it is", async () => {
@@ -43,6 +43,13 @@ describe("readSource", () => {
     const s = await readSource("p", async () => Promise.reject(new Error("out of memory")));
     expect(shown(s)).toEqual(["saved"]);
     expect(s).not.toHaveProperty("old"); // or every focus would try it again
+  });
+
+  it("keeps the earlier build when a feature of the new one fails", async () => {
+    await save([{ id: "b", mesh: mesh("saved") }]);
+    const partial = async () => ({ meshes: [{ id: "b", mesh: mesh("uncut", BUILD_VERSION) }], failed: true });
+    expect(shown(await readSource("p", partial))).toEqual(["saved"]);
+    expect((await loadDoc("p"))?.meshes?.[0].mesh.name).toBe("saved");
   });
 
   it("reports a part that was never built and can't be", async () => {

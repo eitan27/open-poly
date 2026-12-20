@@ -2323,7 +2323,10 @@ export default function App() {
               `[kernel] built a part in its own worker: ${formatMB(heapBytes)} in ${((performance.now() - t0) / 1000).toFixed(1)} s`,
             );
           if (results.some((r) => !r.ok && isOutOfMemory(r.error))) throw new Error(TOO_BIG);
-          return results.flatMap((r) => (r.ok ? [{ id: r.id, mesh: r.mesh }] : []));
+          return {
+            meshes: results.flatMap((r) => (r.ok ? [{ id: r.id, mesh: r.mesh }] : [])),
+            failed: results.some((r) => !r.ok),
+          };
         } catch (e) {
           const message = String((e as Error)?.message ?? e);
           console.warn(`[kernel] a part failed to build in its own worker: ${message}`);

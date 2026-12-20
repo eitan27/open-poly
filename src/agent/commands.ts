@@ -240,6 +240,8 @@ interface FaceGeom {
   faceId: number;
   center: [number, number, number];
   normal: [number, number, number];
+  /** Its normal is the same all over, so the two above describe a plane. */
+  flat: boolean;
 }
 
 /** Centroid + averaged normal of a named face, from its tessellated group. */
@@ -270,7 +272,12 @@ function faceGeomByName(faces: MeshedFaces, name: string): FaceGeom | null {
   const center: [number, number, number] = [cx / n, cy / n, cz / n];
   const len = Math.hypot(nx, ny, nz);
   const normal: [number, number, number] = len > 1e-9 ? [nx / len, ny / len, nz / len] : [0, 0, 1];
-  return { faceId: g.faceId, center, normal };
+  let flat = true;
+  for (let k = g.start; normals && flat && k < g.start + g.count; k++) {
+    const i = triangles[k] * 3;
+    flat = normals[i] * normal[0] + normals[i + 1] * normal[1] + normals[i + 2] * normal[2] > 0.9999;
+  }
+  return { faceId: g.faceId, center, normal, flat };
 }
 
 /** Geometric fingerprint of a named edge from its tessellated polyline — the
@@ -374,6 +381,11 @@ function resolvePlaneRef(ctx: AgentContext, spec: PlaneRefSpec): SketchPlaneRef 
   if (!mesh) throw new OpError("not_found", `No body "${spec.bodyId}" (it may not be regenerated yet).`);
   const fg = faceGeomByName(mesh.mesh.faces, spec.faceName);
   if (!fg) throw new OpError("not_found", `Face "${spec.faceName}" not found on body "${spec.bodyId}".`);
+  if (!fg.flat)
+    throw new OpError(
+      "invalid_op",
+      `Face "${spec.faceName}" is curved, so it has no plane — use a flat face, or add_plane where you need one.`,
+    );
   return { kind: "face", featureId: spec.bodyId, frame: deriveFaceFrame(fg.center, fg.normal) };
 }
 

@@ -18,8 +18,8 @@ tools. A human is watching the same browser. Model deliberately and verifiably.
   produce no body — they're inputs.
 - **Topological naming** is real: faces/edges have **persistent names** that
   survive edits, so reference them by name, not by guessing geometry.
-- **Round walls** are one face each (`side0`), their rims one edge. A name from
-  when they were 96 strips (`side37`) still works: it means the whole wall.
+- **Round walls** are one face each, their rims one edge. A wall has no plane, so
+  sketches, planes and extrude profiles need a flat face.
 - **Folded names.** Gears and threads have many faces a tooth or turn, so the scene summary folds runs of numbered names:
   `<id>/side{n} (n = 0–339)` stands for `<id>/side0` … `<id>/side339`, and
   `<id>/side{n}∩<id>/side{n+1}` is the edge between neighbours. Always write a
@@ -400,9 +400,10 @@ a rack). The user sees the same in the Interference panel (toolbar).
 - **Two-sided / centered feature:** `add_extrude` with `extent: "symmetric"` —
   the profile extrudes `distance` equally both ways (centered on the sketch).
 - **Extrude up to a face:** `add_extrude` with `extent: "upToFace"` and
-  `upTo: { bodyId, faceName }` (a planar face from `get_scene_summary`) — the
-  profile grows until it reaches that face's plane; `distance`/`flip` are ignored
-  (the face sets both length and direction). The target face must not be parallel
+  `upTo: { bodyId, faceName }` (a face from `get_scene_summary`) — the profile
+  grows until it reaches that face's plane; `distance`/`flip` are ignored (the
+  face sets both length and direction). Up to a round wall, it stops at the plane
+  touching the wall where the profile's centre meets it, so it ends flat. The target face must not be parallel
   to the extrude direction. Prefer this over a guessed distance when one body
   should meet another. Two bodies that end up **sharing a face** (touching, no
   overlap) still `boolean` `union` into one — touching counts as joined.
@@ -413,7 +414,7 @@ a rack). The user sees the same in the Interference panel (toolbar).
   perpendicular to the extrude axis gives an angled/matching top, not a flat cut
   (same for `upToFace`). The next face must **fully cover** the profile — a face
   that only partially blocks the extrude is rejected with an error (use a smaller
-  profile, `upToFace`, or a blind `distance`). `flip` reverses the direction;
+  profile, `upToFace`, or a blind `distance`), and so is a curved one. `flip` reverses the direction;
   `distance` is ignored; it errors if nothing lies ahead that way (flip it). Use
   it for a boss/cut that should reach the first wall in front of it.
 - **Revolved part (shaft, ring, bowl):** `add_sketch` with the **profile region**

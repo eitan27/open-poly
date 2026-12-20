@@ -45,7 +45,14 @@ export type SourceState =
 /** Builds a part document's bodies; null until the kernel is up. `guardKey`
  *  (kernel/buildGuard.ts) names the build, so one that stops the page is
  *  skipped the next time instead of crashing it again. */
-export type BuildDocument = (doc: Document, guardKey?: string) => Promise<{ id: string; mesh: ShapeMeshPayload }[]>;
+export type BuildDocument = (
+  doc: Document,
+  guardKey?: string,
+) => Promise<{
+  meshes: { id: string; mesh: ShapeMeshPayload }[];
+  /** A feature didn't build, so these may be missing a body, or a cut in one. */
+  failed?: boolean;
+}>;
 
 /** One document's parts, named and coloured as its own Parts list shows them. */
 export function sourceParts(doc: Document, meshes: { id: string; mesh: ShapeMeshPayload }[]): SourcePart[] {
@@ -99,7 +106,10 @@ export async function readSource(
   if (saved) onOld?.({ ...saved, old: true });
   onBuilding?.(rec.name);
   try {
-    meshes = await build(doc, key);
+    const built = await build(doc, key);
+    // The earlier build is whole, as far as anyone knows; this one isn't.
+    if (built.failed && saved) return saved;
+    meshes = built.meshes;
   } catch (e) {
     if (saved) return saved;
     return {

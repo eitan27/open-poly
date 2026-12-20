@@ -1390,11 +1390,11 @@ function throughAllLength(face: Face, target: Shape3D): number {
  *  or negative — the target face decides the direction, so "up to face" ignores
  *  the Flip toggle. Throws when the direction is parallel to the target (never
  *  reaches it) or the target passes through the profile (zero travel). */
-function upToFaceLength(profileFace: Face, dir: Vector, targetFace: Face, targetNormal: Vector): number {
+function upToFaceLength(profileFace: Face, dir: Vector, target: { point: V3; normal: V3 }): number {
   const p = profileFace.center.toTuple();
-  const q = targetFace.center.toTuple();
+  const q = target.point;
   const n = dir.normalized().toTuple();
-  const m = targetNormal.normalized().toTuple();
+  const m = target.normal;
   const denom = n[0] * m[0] + n[1] * m[1] + n[2] * m[2];
   if (Math.abs(denom) < 1e-7) {
     throw new Error("up to face: the extrude direction is parallel to the target face");
@@ -1510,8 +1510,13 @@ function upToNextFace(profileFace: Face, normal: Vector, sign: number, scan: Bod
   let best = Infinity; // nearest OVERLAPPING face ahead (the blocker), covering or not
   let bestFace: { point: Vec3; normal: Vec3 } | null = null;
   let bestCovers = false;
+  const curved: Face[] = [];
   for (const t of scan) {
     for (const f of t.shape.faces) {
+      if (f.geomType !== "PLANE") {
+        curved.push(f);
+        continue;
+      }
       const m = f.normalAt(f.center).normalized().toTuple() as Vec3;
       const denom = vdot(n, m);
       if (Math.abs(denom) < 1e-7) continue; // axis parallel to this face's plane
@@ -1525,6 +1530,22 @@ function upToNextFace(profileFace: Face, normal: Vector, sign: number, scan: Bod
       best = len;
       bestFace = { point: q, normal: m };
       bestCovers = contains(pu0, pu1, fu0, fu1) && contains(pv0, pv1, fv0, fv1);
+    }
+  }
+  // A curved face has no plane to stop at, but one in the way is still the next.
+  // Walls that run alongside (a bore the boss is in) aren't in the way.
+  for (const f of curved) {
+    const fB = f.boundingBox.bounds;
+    const [fu0, fu1] = projectBounds(fB, u);
+    const [fv0, fv1] = projectBounds(fB, v);
+    const [near, far] = projectBounds(fB, n).map((x) => x - vdot(p, n));
+    if (far <= EPS || near >= best - TOL) continue;
+    if (!overlaps(pu0, pu1, fu0, fu1) || !overlaps(pv0, pv1, fv0, fv1)) continue;
+    const hit = lineMeets(f, p, n, far + 1);
+    if (hit && hit.t > EPS && hit.t < best - TOL && Math.abs(vdot(hit.normal, n)) > 1e-7) {
+      throw new Error(
+        'up to next: the next face is curved, so there is no plane to stop at. Use extent "up to face" to stop where the extrude meets it, or a blind distance.',
+      );
     }
   }
   if (!bestFace) {
@@ -1658,6 +1679,16 @@ function booleanRetrying(
 const UNION_LOST_MATERIAL =
   "The union couldn't be computed: the bodies' surfaces nearly coincide where they meet. " +
   "Try overlapping them a little more, or a little less.";
+
+/** Whether sweeping a face along `dir` would take it through itself: some of it
+ *  faces forwards, and some sideways or back. */
+function foldsOver(face: Face, dir: Vector): boolean {
+  const d = vunit(dir.toTuple() as V3);
+  const along = face.edges
+    .flatMap((e) => sampleEdgePoints(e))
+    .map((p) => vdot(vunit(face.normalAt(p).toTuple() as V3), d));
+  return Math.min(...along) < 0.01;
+}
 
 /** Whether a shape has a cylinder, cone, sphere or torus among its faces. */
 function hasRoundFace(shape: Shape3D): boolean {
@@ -1902,6 +1933,64 @@ function distanceTo(topo: Topo, p: V3): number {
   }
 }
 
+/** Where the line through `p` along `dir` first meets a face, going either way:
+ *  how far along (signed), the point, and the face's normal there. Null when it
+ *  misses it within `reach`. Nearer than 1e-4 mm is `p` itself, not a meeting. */
+function lineMeets(face: Face, p: V3, dir: V3, reach: number): { t: number; point: V3; normal: V3 } | null {
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const oc = getOC() as any;
+  const [reg, gc] = localGC();
+  const at = (t: number): V3 => [p[0] + t * dir[0], p[1] + t * dir[1], p[2] + t * dir[2]];
+  try {
+    let best: number | null = null;
+    for (const way of [1, -1]) {
+      const line = reg(makeLine(at(way * 1e-4), at(way * reach)));
+      const d = reg(new oc.BRepExtrema_DistShapeShape());
+      d.LoadS1(line.wrapped);
+      d.LoadS2(face.wrapped);
+      d.Perform(reg(new oc.Message_ProgressRange()));
+      if (!d.IsDone() || d.Value() > 1e-6) continue;
+      for (let i = 1; i <= d.NbSolution(); i++) {
+        const q = reg(d.PointOnShape1(i));
+        const t = vdot([q.X() - p[0], q.Y() - p[1], q.Z() - p[2]], dir);
+        if (best === null || Math.abs(t) < Math.abs(best)) best = t;
+      }
+    }
+    if (best === null) return null;
+    const point = at(best);
+    return { t: best, point, normal: vunit(face.normalAt(point).toTuple() as V3) };
+  } finally {
+    gc();
+  }
+}
+
+/** The plane an extrude up to this face stops at. A flat face is its own. A round
+ *  wall's is the one touching it where the extrude's axis meets it — or, for a
+ *  reference saved when the wall was flat strips, that strip's, as it was. */
+function stopPlane(
+  face: Face,
+  normal: Vector,
+  ref: { center: V3; normal?: V3 },
+  from: Face,
+  dir: Vector,
+  reach: number,
+) {
+  if (face.geomType === "PLANE")
+    return { point: face.center.toTuple() as V3, normal: normal.normalized().toTuple() as V3 };
+  if (ref.normal && Math.hypot(...ref.normal) > 0.5) {
+    const n = vunit(ref.normal);
+    const [lo, hi] = face.boundingBox.bounds;
+    const bow = 1e-3 + 6e-4 * Math.hypot(hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]);
+    if (distanceTo(face.wrapped, ref.center) <= bow) {
+      const there = vunit(face.normalAt(ref.center).toTuple() as V3);
+      if (Math.abs(vdot(there, n)) > 0.995) return { point: ref.center, normal: n };
+    }
+  }
+  const hit = lineMeets(face, from.center.toTuple() as V3, vunit(dir.toTuple() as V3), reach);
+  if (!hit) throw new Error("up to face: the extrude doesn't meet this curved face — pick one straight ahead of it");
+  return hit;
+}
+
 /** The one of `indices` nearest `p`; the first, when there's nothing to go by. */
 function nearestOf(indices: number[], p: V3 | undefined, topo: (i: number) => Topo): number {
   if (indices.length === 1 || !p) return indices[0];
@@ -2014,7 +2103,10 @@ function resolveDressUpEdges(
   if (rest.length === 0) return { hits: [...found].map((i) => edges[i]), lost: [] };
 
   // Slow path: build geometric candidates and match the rest one-to-one.
-  const candidates: EdgeCandidate[] = edges.map((e) => {
+  // An edge already found by name is spoken for.
+  const free = edges.map((_, i) => i).filter((i) => !found.has(i));
+  const candidates: EdgeCandidate[] = free.map((k) => {
+    const e = edges[k];
     let length = 0;
     try {
       length = e.length;
@@ -2041,7 +2133,7 @@ function resolveDressUpEdges(
       lost.push(edgeNames[i]);
       return;
     }
-    found.add(m.index);
+    found.add(free[m.index]);
     if (m.kind !== "name") {
       const nowName = candidates[m.index].name;
       warn?.(
@@ -3068,11 +3160,15 @@ function resolveShellFaces(
   if (rest.length === 0) return { hits: [...found].map((i) => faces[i]), lost: [] };
 
   // Slow path: build geometric candidates and match the rest one-to-one.
-  const candidates: NamedFaceCandidate[] = faces.map((f) => ({
-    name: target.names.get(f.hashCode),
-    center: f.center.toTuple() as [number, number, number],
-    normal: f.geomType === "PLANE" ? (f.normalAt().normalized().toTuple() as [number, number, number]) : undefined,
-  }));
+  // A face already found by name is spoken for.
+  const free = faces.map((_, i) => i).filter((i) => !found.has(i));
+  const candidates: NamedFaceCandidate[] = free
+    .map((i) => faces[i])
+    .map((f) => ({
+      name: target.names.get(f.hashCode),
+      center: f.center.toTuple() as [number, number, number],
+      normal: f.geomType === "PLANE" ? (f.normalAt().normalized().toTuple() as [number, number, number]) : undefined,
+    }));
   const refs: NamedFaceRefFingerprint[] = rest.map((i) => ({
     name: faceNames[i],
     center: faceRefs?.[i]?.center,
@@ -3087,7 +3183,7 @@ function resolveShellFaces(
       lost.push(faceNames[i]);
       return;
     }
-    found.add(m.index);
+    found.add(free[m.index]);
     if (m.kind !== "name") {
       const nowName = candidates[m.index].name;
       warn?.(
@@ -3873,12 +3969,9 @@ function patternNamed(
   return compoundOf(copies);
 }
 
-/** The axis of a FACETED round wall — the wall a user actually clicks in this
- *  build. Cylinders here are 48-gon prisms (facetedCylinderShape) and extruded
- *  circles are polygonal for the same reason, so the "cylindrical face" under
- *  the cursor is ONE flat strip whose geomType is PLANE: there is no analytic
- *  axis to read off it, and the pattern used to refuse it after the fact, with
- *  the feature already in the timeline.
+/** The axis of a round wall made of flats (a thread, some imports). The
+ *  "cylindrical face" under the cursor is then ONE flat strip whose geomType is
+ *  PLANE, with no axis of its own to read.
  *
  *  The strip alone can't answer: its plane is parallel to the axis, but every
  *  direction in that plane is. Its smooth CLUSTER can — the same grouping the
@@ -4504,6 +4597,12 @@ function buildExtrudeFeature(feature: Extract<ResolvedFeature, { type: "extrude"
         warn,
         "profile face",
       );
+      // Swept along one direction, a wall that wraps round passes through itself.
+      if (
+        TURNED_FACES.has(r.face.geomType) &&
+        (foldsOver(r.face, r.normal) || currentName(legacy, profile.faceName ?? "").converted)
+      )
+        throw new Error("extrude: this face is a round wall — extrude a flat face, or sketch the profile instead");
       const bp = bodyProfile(r.face, r.normal);
       faces = [bp.face];
       normal = bp.normal;
@@ -4530,16 +4629,11 @@ function buildExtrudeFeature(feature: Extract<ResolvedFeature, { type: "extrude"
         warn,
         "up-to face",
       );
-      const t = upToFaceLength(face, normal, up.face, up.normal); // signed, validates reachability
       const reach = bigReach(face, bodies);
+      const stop = stopPlane(up.face, up.normal, feature.upTo, face, normal, reach);
+      const t = upToFaceLength(face, normal, stop); // signed, validates reachability
       lengths = [(t >= 0 ? 1 : -1) * reach];
-      clip = makeClipPlane(
-        up.face.center.toTuple() as Vec3,
-        up.normal.normalized().toTuple() as Vec3,
-        normal,
-        t >= 0 ? 1 : -1,
-        reach,
-      );
+      clip = makeClipPlane(stop.point, stop.normal, normal, t >= 0 ? 1 : -1, reach);
     } else if (extent === "upToNext") {
       // Scan every existing body (the model so far), not just the boolean
       // target, so a boss can stop at a separate wall ahead of it.
@@ -4590,7 +4684,7 @@ function buildExtrudeFeature(feature: Extract<ResolvedFeature, { type: "extrude"
         if (glyph === null) {
           glyph = piece;
         } else {
-          const fused = booleanNamed("fuse", glyph, piece);
+          const fused = booleanRetrying("fuse", glyph, piece);
           glyph.shape.delete();
           piece.shape.delete();
           glyph = fused;
@@ -4635,7 +4729,7 @@ function buildExtrudeFeature(feature: Extract<ResolvedFeature, { type: "extrude"
       const targetKeys = targets.map((t) => t.key);
       let acc: NamedShape = built;
       for (const t of targets) {
-        const next = booleanNamed("fuse", t, acc);
+        const next = booleanRetrying("fuse", t, acc);
         acc.shape.delete();
         t.shape.delete();
         acc = next;
@@ -4666,7 +4760,7 @@ function buildExtrudeFeature(feature: Extract<ResolvedFeature, { type: "extrude"
         // A cut aimed at a body it misses is a modelling mistake in every case
         // we can construct, and the agent cannot see the viewport to notice.
         const before = measureVolume(t.shape);
-        const next = unifyBody(booleanNamed("cut", t, built));
+        const next = unifyBody(booleanRetrying("cut", t, built));
         // Scaled to the TARGET's volume: what a cut removes is bounded by it, so
         // it is the right reference for "is this difference just noise". Using it
         // alone (rather than max(target, tool) as combineBodies does) also saves
@@ -5728,7 +5822,7 @@ function buildHoleFeature(feature: Extract<ResolvedFeature, { type: "hole" }>, c
   // left for the caller (it is reused across parts).
   const cutHoles = (t: Body, tool: NamedShape): NamedShape | null => {
     const before = measureVolume(t.shape);
-    let next = unifyBody(booleanNamed("cut", t, tool));
+    let next = unifyBody(booleanRetrying("cut", t, tool));
     if (measureVolume(next.shape) >= before - VOLUME_EPS_REL * Math.max(before, 1)) {
       next.shape.delete();
       return null;
@@ -5866,7 +5960,7 @@ function upToNextDepths(
         for (const b of candidates) {
           const [mn, mx] = b.shape.boundingBox.bounds;
           if (![0, 1, 2].every((k) => mn[k] <= pmx[k] + 1e-6 && mx[k] >= pmn[k] - 1e-6)) continue;
-          const common = booleanNamed("common", b, probe);
+          const common = booleanRetrying("common", b, probe);
           const ex = new oc.TopExp_Explorer(
             common.shape.wrapped,
             oc.TopAbs_ShapeEnum.TopAbs_SOLID,
@@ -7674,6 +7768,11 @@ function interfere(docs: InterferenceDoc[], frames: InterferencePair[][], withMe
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const oc = getOC() as any;
   const byDoc = new Map(docs.map((d) => [d.docId, d]));
+  const round = new Map<Shape3D, boolean>();
+  const isRound = (s: Shape3D) => {
+    if (!round.has(s)) round.set(s, hasRoundFace(s));
+    return round.get(s)!;
+  };
   const bodyOf = (docId: string, bodyId: string): Shape3D | string => {
     const d = byDoc.get(docId);
     if (!d) return "Its part wasn't sent.";
@@ -7696,7 +7795,10 @@ function interfere(docs: InterferenceDoc[], frames: InterferencePair[][], withMe
       tools.Append(mb.wrapped);
       builder.SetArguments(args);
       builder.SetTools(tools);
-      builder.SetFuzzyValue(BOOL_FUZZY);
+      // As booleanNamed has them, and for its reasons. The solids are kept for
+      // the next check, so nothing may write to them.
+      builder.SetFuzzyValue(isRound(a) || isRound(b) ? ROUND_FUZZY : BOOL_FUZZY);
+      builder.SetNonDestructive(true);
       let common: Shape3D | null = null;
       try {
         builder.Build(progress);

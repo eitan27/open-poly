@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { detectSketchRegions, regionProfileSegments, regionsEnclosedBy } from "./regions";
+import { detectSketchRegions, regionProfileSegments, regionCurves, regionsEnclosedBy } from "./regions";
 import type { SketchEntity, Vec2 } from "./types";
 
 let n = 0;
@@ -393,5 +393,35 @@ describe("regionProfileSegments", () => {
     ];
     const r = detectSketchRegions(ents)[0];
     expect(r ? regionProfileSegments(r, ents) : undefined).toBeUndefined();
+  });
+});
+
+describe("a line that stops between a circle's chords and the circle", () => {
+  const r = 20;
+  const circle: SketchEntity = { type: "circle", id: "c", c: [0, 0], r };
+  const cap = r * r * Math.acos(7 / r) - 7 * Math.sqrt(r * r - 49);
+
+  it("ends on the circle, with nothing left over past it", () => {
+    const regions = detectSketchRegions([circle, { type: "line", id: "l", a: [-18.73, 7], b: [18.73, 7] }]);
+    expect(regions).toHaveLength(2);
+    const small = regions.reduce((a, b) => (a.area < b.area ? a : b));
+    expect(small.area).toBeCloseTo(cap, -0.5);
+    for (const region of regions) {
+      const { outline } = regionCurves(region, [circle, { type: "line", id: "l", a: [-18.73, 7], b: [18.73, 7] }])!;
+      expect(outline.filter((s) => s.kind === "line")).toHaveLength(1);
+    }
+  });
+
+  it("leaves an end another line is joined to where it is", () => {
+    const tip: [number, number] = [18.73, 7];
+    const regions = detectSketchRegions([
+      circle,
+      { type: "line", id: "l", a: [-30, 7], b: tip },
+      { type: "line", id: "m", a: tip, b: [30, 20] },
+      { type: "line", id: "n", a: [30, 20], b: [-30, 7] },
+    ]);
+    const total = regions.reduce((a, x) => a + x.area, 0);
+    expect(regions.length).toBeGreaterThanOrEqual(3);
+    expect(total).toBeGreaterThan(Math.PI * r * r * 0.995);
   });
 });
