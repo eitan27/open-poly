@@ -346,14 +346,13 @@ export function usePersistedDocuments({
   // Refresh the thumbnail when a regen settles, at most once per 30 s per
   // document (never per keystroke — regens can settle several times a second
   // while dragging a dimension). Switch-away also captures (see openDocument).
-  // Set when a document is switched in: its first settle frames it (Home view),
-  // so the model starts in view and so does its thumbnail — the camera would
-  // otherwise keep the previous document's framing. Not on boot (the default
-  // camera is what it was), and not when sync swaps in a new version of the
-  // open document (the camera stays where the user left it). A share link's
-  // viewer does frame on boot: a visitor has no camera of their own to keep,
-  // and should open on the model as Home (H) shows it.
-  const fitOnSettleRef = useRef(READ_ONLY);
+  // Set when a document is loaded or switched in: its first settle frames it
+  // (Home view), so the model starts in view and so does its thumbnail. On boot
+  // too: the camera isn't saved, so it would start at the default view about
+  // the origin, where a large or off-centre model is out of frame. Not when
+  // sync swaps in a new version of the open document (the camera stays where
+  // the user left it).
+  const fitOnSettleRef = useRef(true);
   useEffect(() => {
     if (!persistLoaded || regenSettledSeq === 0) return;
     const id = docIdRef.current!;
