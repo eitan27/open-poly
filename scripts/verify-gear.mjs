@@ -107,15 +107,7 @@ await shot("3-created");
 const faceNames = async (id) => {
   const sc = await op.scene();
   const body = sc.bodies.find((b) => b.id === id);
-  // The summary folds numbered runs ("<id>/bore{n} (n = 0–77)"); unfold them.
-  return (body?.faces ?? []).flatMap((f) => {
-    const m = /^(.*)\{n\} \(n = (.*)\)$/.exec(f);
-    if (!m) return [f];
-    return m[2].split(", ").flatMap((r) => {
-      const [lo, hi = lo] = r.split("–").map(Number);
-      return Array.from({ length: hi - lo + 1 }, (_, i) => `${m[1]}${lo + i}`);
-    });
-  });
+  return body?.faces ?? [];
 };
 let names = await faceNames(gear1.id);
 check("bore walls are named bore<n>", names.includes(`${gear1.id}/bore0`), names.slice(0, 5).join(", "));

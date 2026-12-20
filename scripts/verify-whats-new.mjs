@@ -99,7 +99,8 @@ const sinceBanner = (page) => page.locator(".whats-new-banner");
     .evaluateAll((els) => els.map((e) => e.getBoundingClientRect().top));
   check(
     "…each item on a line of its own",
-    lines.length === list[0].items.length && lines.every((y, i) => i === 0 || y > lines[i - 1] + 4),
+    lines.length === list[0].items.length + (list[0].try ? 1 : 0) &&
+      lines.every((y, i) => i === 0 || y > lines[i - 1] + 4),
     JSON.stringify(lines),
   );
   const bold = await banner.locator("strong").allInnerTexts();

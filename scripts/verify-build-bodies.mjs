@@ -34,6 +34,7 @@ const ok = async (label, fn) => {
     const r = await fn();
     await settle();
     const errs = await featErrors();
+    if (r?.ok === false) errs.push(r.error ?? "refused");
     const after = await bodyCount();
     check(label, errs.length === 0, errs.length ? errs.join(" | ") : `bodies ${before} → ${after}`);
     return r;
@@ -96,6 +97,7 @@ await ok("extrude — remove (throughAll) cuts the body", async () => {
     extent: "throughAll",
     mode: "remove",
     targetId: ext.id,
+    flip: true, // up from Top, where the body is
   });
 });
 

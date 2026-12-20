@@ -87,10 +87,8 @@ check("in a hole: takes the hole's M5 size (8.5 head)", Math.abs(w - 8.5) < 0.1,
 check("no feature errors", (await op.featureErrors()).length === 0, JSON.stringify(await op.featureErrors()));
 {
   const b = (await op.bodies()).find((x) => x.id === inHole.createdId);
-  // The summary folds the run of facet names: `<id>/thread{n} (n = 0–3053)`.
-  const run = b?.faces.find((f) => f.includes("/thread{n}")) ?? "";
-  const n = Number(/(\d+)\)$/.exec(run)?.[1] ?? 0);
-  check("the thread is modelled: hundreds of named thread facets", n > 500, run);
+  const n = (b?.faces ?? []).filter((f) => /\/thread\d+$/.test(f)).length;
+  check("the thread is modelled: hundreds of named thread facets", n > 500, String(n));
 }
 await op.apply({ op: "screenshot", view: "iso" }).catch(() => {});
 await shot("built");

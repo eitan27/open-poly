@@ -189,9 +189,24 @@ const meets = (edges, a, b) =>
   check("F: plain box still 7 faces", r.ok && after.faces.length === 7, `${after.faces.length}`);
 }
 
+/** Whether a 0.4mm cube at `at` (its base's centre) is inside body `id`: an
+ *  intersection that finds material leaves one body in place of the two, and an empty
+ *  one leaves both standing. Uses up the body when it finds material. */
+const isMaterial = async (id, [tx, ty, tz]) => {
+  const count = async () => (await read({ read: "sceneSummary" })).bodies.length;
+  const before = await count();
+  const cube = await apply({ op: "addPrimitive", kind: "box", params: { width: 0.4, depth: 0.4, height: 0.4 } });
+  await apply({ op: "transform", targetId: cube.createdId, tx, ty, tz });
+  await waitIdle();
+  await apply({ op: "boolean", kind: "intersect", operands: [id, cube.createdId] });
+  await waitIdle();
+  const after = await count();
+  if (after !== before && after !== before + 1) throw new Error(`probe: ${before} -> ${after} bodies`);
+  return after === before;
+};
+
 // G — a flat milled on a cylinder. The edge ends on round wall, which curves away, so
-// this has the same tab; and BRepFilletAPI's facet ceiling (chord ~1.2mm at r=18) is
-// why the fix runs the wedge out rather than handing these edges to OCCT.
+// this has the same tab.
 {
   await apply({ op: "newDocument", name: "runout-d-flat" });
   await waitIdle();
@@ -225,12 +240,15 @@ const meets = (edges, a, b) =>
     const after = await bodyOf(id);
     check(`G: ${size}mm builds on the D-flat`, r.ok, `${after.faces.length} faces ${r.err ?? ""}`);
     check(`G: ${size}mm meshes whole`, unmeshed.length === 0, unmeshed.join("; "));
-    const onWall = after.edges.filter((e) => e.includes(`${r.created}/chamfer`) && /\/f\d+/.test(e));
-    console.log(`      bevel meets ${onWall.length} wall facets at ${size}mm`);
-    // Stopping at the edge's ends touches 4, whatever the size.
-    if (size === "4") check("G: 4mm bevel runs out across the wall facets", onWall.length > 4, `${onWall.length}`);
-    if (size === "4") await shoot("G-d-flat");
-    else {
+    if (size === "4") {
+      await shoot("G-d-flat");
+      // The flat faces −y, at y = −10, and the edge ends at x = ±14.97. Past that, at
+      // y = −8, the bevel's plane is at z = 28 and the wall at x = ±16.1: above the
+      // plane is the tab, below it the body.
+      for (const x of [15.5, -15.5])
+        check(`G: 4mm bevel carries on past the edge's end at x = ${x}`, !(await isMaterial(id, [x, -8, 29.4])));
+      check("G: …and no deeper than its plane there", await isMaterial(id, [15.5, -8, 27]));
+    } else {
       await apply({ op: "delete", featureId: r.created });
       await waitIdle();
     }
