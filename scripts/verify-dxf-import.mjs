@@ -20,7 +20,7 @@ await apply({ op: "newDocument" });
 await waitIdle();
 
 // --- Open the Import flyout and choose "DXF sketch…" -----------------------
-await page.locator(".parts-import > button").click();
+await page.locator(".parts-import > button", { hasText: "Import" }).click();
 await page.waitForTimeout(150);
 check(
   "Import flyout shows a DXF option",

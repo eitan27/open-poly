@@ -1,11 +1,7 @@
 // Selecting a FACE and hitting Chamfer/Fillet dresses every boundary edge of
-// that face. This is how you round a circular rim in practice: a faceted rim is
-// 96 chords about a millimetre long, so hitting one with the cursor is fiddly,
-// but the flat top it bounds is a big obvious target.
-//
-// A picked face means the whole smooth SURFACE it belongs to — all 96 facets of
-// a round wall are one surface — so its boundary is the two rims, not one
-// facet's four sides. Facet seams (interior to the surface) are excluded.
+// that face. This is how you round a circular rim in practice: the rim is thin
+// to hit with the cursor, but the flat top it bounds is a big obvious target. A
+// round wall's boundary is its two rims; its seam is interior and is excluded.
 //
 // Counts are the assertion, never pixels: they say exactly which edges got
 // dressed. The screenshots are for eyeballing, not for passing. Note the scene
@@ -35,29 +31,24 @@ const shoot = async (path) => {
 };
 
 await waitIdle();
-// How finely round walls are cut belongs to the kernel (geom/circleFacets), so
-// it is measured off the first cylinder rather than written down here: these
-// checks are about WHICH edges get dressed, and must not need rewriting because
-// the facet count moved.
-let FACETS = 0;
+/** A plain cylinder: one round wall and two caps. */
+const CYLINDER_FACES = 3;
 
 // --- 1. A cylinder's flat top → the whole rim rounds -------------------------
-// 98 base faces (96 wall facets + 2 caps). The rim is a closed faceted circle,
-// so it is dressed with ONE cross-section swept all the way round: exactly one
-// new face, however finely the wall is cut. See revolvedRingTool.
+// The rim is dressed with ONE cross-section swept all the way round: exactly one
+// new face.
 await apply({ op: "newDocument", name: "face-fillet-cyl-top" });
 await waitIdle();
 const cyl = await apply({ op: "addPrimitive", kind: "cylinder", params: { radius: "20", height: "40" } });
 await waitIdle();
 {
   const b = await body();
-  FACETS = b.edges.filter((e) => e.includes(`${cyl.createdId}/+z`)).length;
   const top = b.faces.find((f) => /\+z/.test(f));
   check("the cylinder's top face is named", !!top, top ?? b.faces.slice(0, 6).join(", "));
   check(
-    "…and its wall is cut into chords (facet count read from the body)",
-    FACETS > 8 && b.faces.length === FACETS + 2,
-    `${FACETS} chords, ${b.faces.length} faces`,
+    "…and its wall is one round face",
+    b.faces.length === CYLINDER_FACES,
+    `${b.faces.length} faces (expected ${CYLINDER_FACES})`,
   );
   const before = b.faces.length;
   await apply({ op: "dressUp", kind: "fillet", targetId: cyl.createdId, edges: [], faces: [top], size: "1" });
@@ -67,7 +58,7 @@ await waitIdle();
   check(
     "…and rounds the whole rim as ONE swept face",
     after.faces.length === before + 1,
-    `${before} -> ${after.faces.length} faces (expected ${before + 1}; ` + `+${FACETS} would mean one bevel per chord)`,
+    `${before} -> ${after.faces.length} faces (expected ${before + 1})`,
   );
   check(
     "…named, so downstream features can reference it",
@@ -78,9 +69,8 @@ await waitIdle();
 }
 
 // --- 2. A cylinder's WALL → both rims round ----------------------------------
-// The wall is one smooth surface of 96 facets; its boundary is the top AND
-// bottom rims (192 chords), and the 96 vertical facet seams are interior to it
-// and must NOT be dressed — dressing them would shred the wall.
+// The wall's boundary is the top AND bottom rims. Its vertical seam is interior
+// and must NOT be dressed.
 await apply({ op: "newDocument", name: "face-fillet-cyl-wall" });
 await waitIdle();
 const cyl2 = await apply({ op: "addPrimitive", kind: "cylinder", params: { radius: "20", height: "40" } });
@@ -95,11 +85,9 @@ await waitIdle();
   const after = await body();
   check("filleting the WALL face builds", /up to date/i.test(st), st);
   check(
-    "…and rounds both rims, leaving the facet seams alone",
+    "…and rounds both rims, leaving the seam alone",
     after.faces.length === before + 2,
-    `${before} -> ${after.faces.length} faces (expected ${before + 2}: one swept ` +
-      `round per rim; +1 would be a single rim, and any multiple of ${FACETS} would ` +
-      `mean it fell back to per-chord bevels)`,
+    `${before} -> ${after.faces.length} faces (expected ${before + 2}: one swept round per rim)`,
   );
   await shoot("/tmp/openpoly-face-fillet-cyl-wall.png");
 }
@@ -192,8 +180,8 @@ await waitIdle();
   const after = (await body()).faces.length;
   check(
     "…so changing its radius re-resolves the face and still dresses the whole rim",
-    /up to date/i.test(st) && after === FACETS + 3, // walls + 2 caps + 1 swept round
-    `${after} faces (expected ${FACETS + 3}), status ${st}`,
+    /up to date/i.test(st) && after === CYLINDER_FACES + 1, // the swept round
+    `${after} faces (expected ${CYLINDER_FACES + 1}), status ${st}`,
   );
 }
 
@@ -221,8 +209,8 @@ await waitIdle();
   const b1 = await body();
   check(
     "repro step 1: the cylinder's top face rounds",
-    /up to date/i.test(s1) && b1.faces.length === FACETS + 3,
-    `${b1.faces.length} faces (expected ${FACETS + 3}), status ${s1}`,
+    /up to date/i.test(s1) && b1.faces.length === CYLINDER_FACES + 1,
+    `${b1.faces.length} faces (expected ${CYLINDER_FACES + 1}), status ${s1}`,
   );
 
   const t1 = b1.faces.find((f) => /\+z$/.test(f));
@@ -308,8 +296,8 @@ await waitIdle();
   await waitIdle();
   check(
     "two stacked rim fillets build",
-    (await body()).faces.length === FACETS + 4,
-    `${(await body()).faces.length} faces (expected ${FACETS + 4}: walls + 2 caps + 2 rounds)`,
+    (await body()).faces.length === CYLINDER_FACES + 2,
+    `${(await body()).faces.length} faces (expected ${CYLINDER_FACES + 2}: the cylinder and 2 rounds)`,
   );
 
   await page.evaluate(() => document.activeElement?.blur());

@@ -26,8 +26,6 @@ import { chromium } from "playwright";
 
 export const DEFAULT_URL = process.env.URL ?? "http://localhost:5173/";
 
-/** Launch a browser on the app and wait for the agent bridge to exist.
- *  `errors` collects page errors and console errors for the whole run. */
 /** Runs in the page before any of its scripts: merges `patch` into the stored
  *  settings (see src/settings/settings.ts). */
 function withSettings(patch) {
@@ -41,6 +39,15 @@ function withSettings(patch) {
   localStorage.setItem(key, JSON.stringify({ ...cur, ...patch }));
 }
 
+/** The browser's own complaint about something optional that isn't running: the
+ *  Drive API (a plain dev server has none behind its proxy) or the MCP server.
+ *  The app copes without either. */
+const optionalAbsent = (m) =>
+  (/Failed to load resource/.test(m.text()) && m.location().url.endsWith("/api/drive/config")) ||
+  /WebSocket connection to 'ws:\/\/127\.0\.0\.1:7373\/' failed/.test(m.text());
+
+/** Launch a browser on the app and wait for the agent bridge to exist.
+ *  `errors` collects page errors and console errors for the whole run. */
 export async function launch({
   url = DEFAULT_URL,
   width = 1660,
@@ -58,13 +65,28 @@ export async function launch({
   const errors = [];
   if (collectErrors) {
     page.on("pageerror", (e) => errors.push(e.message));
-    page.on("console", (m) => m.type() === "error" && errors.push(`[console] ${m.text()}`));
+    page.on("console", (m) => m.type() === "error" && !optionalAbsent(m) && errors.push(`[console] ${m.text()}`));
   } else {
     page.on("pageerror", (e) => console.log(`[pageerror] ${e.message}`));
   }
   await page.goto(url, { waitUntil: "domcontentloaded" });
   await page.waitForFunction(() => window.__openpoly, null, { timeout: 30000 });
   return { browser, context, page, errors, close: () => browser.close() };
+}
+
+/** A summary's names with its folded runs written out: `X/side{n} (n = 0–2, 5)`
+ *  is X/side0, X/side1, X/side2 and X/side5 (see src/agent/nameRanges.ts). */
+export function unfoldNames(names) {
+  return names.flatMap((name) => {
+    const m = /^(.*\{n\}.*) \(n = ([\d–, ]+)\)$/.exec(name);
+    if (!m) return [name];
+    return m[2].split(", ").flatMap((range) => {
+      const [lo, hi = lo] = range.split("–").map(Number);
+      return Array.from({ length: hi - lo + 1 }, (_, i) =>
+        m[1].replace(/\{n([+-]\d+)?\}/g, (_all, d) => String(lo + i + Number(d ?? 0))),
+      );
+    });
+  });
 }
 
 /** The app's agent bridge, plus the waits every script needs. */
@@ -92,7 +114,14 @@ export function openPoly(page) {
   };
 
   const apply = (op) => page.evaluate((x) => window.__openpoly.apply(x), op);
-  const read = (q) => page.evaluate((x) => window.__openpoly.read(x), q);
+  /** A part's scene summary comes with every face and edge name written out;
+   *  pass `folded: true` for it as an agent gets it. */
+  const read = async ({ folded, ...q }) => {
+    const r = await page.evaluate((x) => window.__openpoly.read(x), q);
+    if (q.read !== "sceneSummary" || folded || !Array.isArray(r?.bodies)) return r;
+    const whole = (b) => ({ ...b, faces: unfoldNames(b.faces ?? []), edges: unfoldNames(b.edges ?? []) });
+    return { ...r, bodies: r.bodies.map(whole) };
+  };
   const scene = () => read({ read: "sceneSummary" });
   const doc = () => read({ read: "document" });
   const selection = () => read({ read: "selection" });

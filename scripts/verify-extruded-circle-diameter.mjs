@@ -1,11 +1,7 @@
-// End-to-end verification of the FACETED-EXTRUDED-CIRCLE diameter readout.
-//
-// This OCCT WASM build can't boolean a true cylinder (see PLAN's Gotchas), so an
-// extruded sketch circle is a POLYGONAL prism — its radius is nowhere in the
-// mesh. Instead, measure.ts traces a face named "{extrudeId}/start|end|side{n}"
-// back to the source sketch circle and reads its radius. The key property to
-// prove is that it's RE-DERIVED every regen: change the driving variable and the
-// diameter must follow, with no stored/stale metadata.
+// End-to-end verification of an EXTRUDED CIRCLE's diameter readout, on its caps
+// and its wall. The key property to prove is that it's RE-DERIVED every regen:
+// change the driving variable and the diameter must follow, with no stored or
+// stale metadata.
 import { launch, openPoly } from "./lib/harness.mjs";
 
 const { page, close } = await launch({ deviceScaleFactor: 2, collectErrors: false });
@@ -46,7 +42,7 @@ const clickWall = async (rad, z) => {
   return null;
 };
 
-// ---- A circle whose radius is variable-driven, extruded into a (faceted) cylinder. ----
+// ---- A circle whose radius is variable-driven, extruded into a cylinder. ----
 await apply({ op: "newDocument" });
 await waitIdle();
 await apply({ op: "setVariable", name: "dia", expression: 12 });
@@ -68,15 +64,14 @@ const ext = await apply({
 check("extruded circle built", ext.ok);
 await waitIdle();
 
-// Confirm it really is faceted (many side faces), so this path — not the analytic
-// classifier — is what's under test.
+// One round wall and two caps.
 const faceCount = (await summ()).bodies.find((b) => b.id === ext.createdId).faces.length;
-check("extruded circle is a faceted prism (many faces)", faceCount > 10, `${faceCount} faces`);
+check("its wall is one round face", faceCount === 3, `${faceCount} faces`);
 
 await page.evaluate(() => window.__openpoly.screenshot("iso"));
 await page.waitForTimeout(300);
 check("top cap → Diameter 12", (await clickFace([0, 0, 10]))?.Diameter === "12");
-check("a wall facet → Diameter 12", (await clickWall(6, 5))?.Diameter === "12");
+check("the wall → Diameter 12", (await clickWall(6, 5))?.Diameter === "12");
 
 // ---- The load-bearing property: change the variable, diameter must re-derive. ----
 await apply({ op: "setVariable", name: "dia", expression: 20 });
