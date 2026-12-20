@@ -22,6 +22,9 @@ export interface ShareBundle {
   root: string;
   /** When the bundle was written (ms). */
   sharedAt: number;
+  /** What the link's page shows, written before `docs` so the server reads it
+   *  without the documents (bundleHead.ts). Absent from older links. */
+  card?: ShareCard;
   docs: Record<string, DocFile>;
   /** The link preview picture, a `data:image/jpeg;base64,…` URL of the view
    *  when it was shared (previewConfig.ts). Absent when that's switched off
@@ -31,6 +34,14 @@ export interface ShareBundle {
    *  made before they were sent: the viewer builds those. Must stay the LAST
    *  key: the server cuts it off without parsing it (bundleHead.ts). */
   meshes?: string;
+}
+
+/** What a link's page shows about it (server/share/page.ts). */
+export interface ShareCard {
+  name: string;
+  isAssembly: boolean;
+  /** An assembly's instances; 0 for a part. */
+  parts: number;
 }
 
 export interface BundleDoc {
@@ -91,6 +102,11 @@ export async function buildBundle(
       version: SHARE_VERSION,
       root: rootId,
       sharedAt: now,
+      card: {
+        name: root.name,
+        isAssembly: !!root.assembly,
+        parts: root.assembly?.instances.length ?? 0,
+      },
       docs,
       ...(Object.keys(built).length ? { meshes: packMeshes(built) } : {}),
     },
@@ -112,9 +128,21 @@ export async function latestMemberEdit(
   return latest;
 }
 
+/** The bundle's JSON, its keys in the order the server relies on: the card
+ *  and picture before the documents, the meshes last (bundleHead.ts). */
 export function serializeBundle(bundle: ShareBundle): string {
-  const { meshes, ...rest } = bundle;
-  return JSON.stringify(meshes ? { ...rest, meshes } : rest);
+  const { format, version, root, sharedAt, card, thumbnail, docs, meshes, ...rest } = bundle;
+  return JSON.stringify({
+    format,
+    version,
+    root,
+    sharedAt,
+    ...(card ? { card } : {}),
+    ...(thumbnail !== undefined ? { thumbnail } : {}),
+    ...rest,
+    docs,
+    ...(meshes !== undefined ? { meshes } : {}),
+  });
 }
 
 /** Parse + validate. Throws a readable error; never returns a bundle whose

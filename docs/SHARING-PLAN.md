@@ -28,10 +28,13 @@ their own documents. Nobody can edit anything through a link.
   first builds any part with no current build, including one whose meshes were
   saved before its latest edit finished rebuilding (`meshesStale`); closing the
   dialog meanwhile makes no link. The viewer keeps the meshes it was sent even
-  after the engine moves on. They are the bundle's last key, so the server reads
-  a bundle's download only as far as them and cancels the rest
-  (`readBundleHead`), and the page has the viewer fetch such a bundle instead of
-  inlining it, so a view of one is two Function runs. A bundle without meshes
+  after the engine moves on. They are the bundle's last key, and a `card`
+  (name, part count) and the picture come before the documents, so the page,
+  the picture and the version check read a bundle's download only as far as
+  the documents and cancel the rest (`readBundleHead`): parsing a large
+  assembly's documents takes more CPU than a free-plan request has (error
+  1102). An older bundle is read as far as its meshes. The page has the viewer
+  fetch the bundle instead of inlining it, so a view is two Function runs. A bundle without meshes
   (an older link), or whose meshes can't be read or would inflate past a cap,
   is built by the viewer.
 - **The bundle lives in its own Drive folder**, "Open Poly shared links",

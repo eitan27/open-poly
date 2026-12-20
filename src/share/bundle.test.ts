@@ -166,12 +166,33 @@ describe("meshes in a share bundle", () => {
         cancelled = true;
       },
     });
-    expect(await readBundleHead(stream)).toEqual(bundleHead(text));
+    // Its card comes before the documents, so the documents aren't read.
+    const { head } = await readBundleHead(stream);
+    expect(JSON.parse(head)).toEqual({
+      format: bundle.format,
+      version: bundle.version,
+      root: "p1",
+      sharedAt: 42,
+      card: { name: "Part p1", isAssembly: false, parts: 0 },
+      thumbnail: "data:,",
+    });
     expect(cancelled).toBe(true);
-    expect(sent).toBeLessThan(bytes.length);
-    const { meshes: _m, ...plain } = bundle;
+    // (A stream fetches a chunk or two ahead of its reader.)
+    expect(sent).toBeLessThan(text.indexOf('"docs"') + 8 + 2 * 7);
+    // A link made before cards: read as far as its meshes.
+    const { card: _c, ...old } = { ...bundle, thumbnail: "data:," };
+    const oldText = serializeBundle(old);
+    expect(await readBundleHead(new Blob([oldText]).stream())).toEqual(bundleHead(oldText));
+    const { meshes: _m, ...plain } = old;
     const whole = new Blob([serializeBundle(plain)]).stream();
-    expect(await readBundleHead(whole)).toEqual({ head: JSON.stringify(plain), hasMeshes: false });
+    expect(await readBundleHead(whole)).toEqual({ head: serializeBundle(plain), hasMeshes: false });
+  });
+
+  it("carry an assembly's card: its name and how many parts it places", async () => {
+    const { bundle } = (await buildBundle("a", store(assemblyOf("a", ["p1", "p2", "p1"]), part("p1"), part("p2"))))!;
+    expect(bundle.card).toEqual({ name: "Asm a", isAssembly: true, parts: 3 });
+    const text = serializeBundle(bundle);
+    expect(text.indexOf('"card"')).toBeLessThan(text.indexOf('"docs"'));
   });
 
   it("are refused, not inflated, when the pack claims to be far larger than it is", async () => {

@@ -45,6 +45,7 @@ export function previewOf(text: string, meshesCut = false): Preview | null {
     format?: unknown;
     root?: unknown;
     sharedAt?: unknown;
+    card?: { name?: unknown; isAssembly?: unknown; parts?: unknown };
     docs?: Record<string, { name?: unknown; assembly?: { instances?: unknown[] } }>;
     thumbnail?: unknown;
   };
@@ -57,15 +58,25 @@ export function previewOf(text: string, meshesCut = false): Preview | null {
   } catch {
     return null;
   }
-  if (!b || b.format !== "openpoly-share" || typeof b.root !== "string" || !b.docs?.[b.root]) return null;
-  const root = b.docs[b.root];
+  if (!b || b.format !== "openpoly-share" || typeof b.root !== "string") return null;
   const thumbnail = typeof b.thumbnail === "string" ? b.thumbnail : null;
+  const sharedAt = typeof b.sharedAt === "number" ? b.sharedAt : 0;
+  const nameOf = (n: unknown) => (typeof n === "string" && n.trim() ? n.trim() : "Untitled");
+  // A link with a card: the head stops before the documents, and the viewer
+  // fetches the bundle itself.
+  const card = b.card;
+  if (card && typeof card === "object") {
+    const parts = typeof card.parts === "number" && card.parts >= 0 ? Math.floor(card.parts) : 0;
+    return { name: nameOf(card.name), isAssembly: card.isAssembly === true, parts, sharedAt, thumbnail, inline: null };
+  }
+  if (!b.docs?.[b.root]) return null;
+  const root = b.docs[b.root];
   const { thumbnail: _omit, ...rest } = b;
   return {
-    name: typeof root.name === "string" && root.name.trim() ? root.name.trim() : "Untitled",
+    name: nameOf(root.name),
     isAssembly: !!root.assembly,
     parts: Array.isArray(root.assembly?.instances) ? root.assembly.instances.length : 0,
-    sharedAt: typeof b.sharedAt === "number" ? b.sharedAt : 0,
+    sharedAt,
     thumbnail,
     inline: hasMeshes ? null : thumbnail ? JSON.stringify(rest) : text,
   };

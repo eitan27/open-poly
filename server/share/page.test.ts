@@ -109,6 +109,21 @@ describe("share link page", () => {
     }
   });
 
+  it("reads a link's card, not its documents, and leaves the bundle for the viewer", () => {
+    const p = previewOf(
+      JSON.stringify({
+        format: "openpoly-share",
+        root: "a",
+        sharedAt: 7,
+        card: { name: " Rig ", isAssembly: true, parts: 12 },
+      }),
+    )!;
+    expect(p).toMatchObject({ name: "Rig", isAssembly: true, parts: 12, sharedAt: 7, inline: null });
+    const html = renderViewPage(HTML, p, { origin: ORIGIN, id: ID });
+    expect(metas(html, "og:description")[0]).toMatch(/^A 3D assembly of 12 parts/);
+    expect(html).not.toContain('id="openpoly-share"');
+  });
+
   it("names a single part as a part", () => {
     const p = previewOf(
       JSON.stringify({ format: "openpoly-share", root: "p", docs: { p: { name: "Bracket" } }, sharedAt: 1 }),
