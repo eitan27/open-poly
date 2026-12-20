@@ -10,7 +10,8 @@ the geometry.
 1. Start the dev server: `npm run dev`.
 2. Put your models in `bench/models/`: use the Documents dialog to export a
    folder as a `.zip` (or use any `.openpoly.json`). To use a file somewhere
-   else, pass `--models <file>`.
+   else, pass `--models <file>`. Loose `.openpoly.json` files are read together,
+   so an assembly among them finds its parts.
 3. Run `npm run bench -- --label <name>`. It writes
    `bench/results/<date>-<name>.json`.
 
@@ -19,15 +20,15 @@ stay on your machine.
 
 ## Options
 
-| Option                 | What it does                                                                                                   |
-| ---------------------- | -------------------------------------------------------------------------------------------------------------- |
-| `--label <name>`       | Names the results file. Use the engine version, e.g. `replicad-0.23`.                                          |
-| `--in "<text>,<text>"` | Builds only the parts used by an assembly whose name contains one of these, e.g. `--in "feeder v2,feeder v3"`. |
-| `--only <text>`        | Builds only the parts whose name contains this.                                                                |
-| `--all`                | Builds every part in the export. By default it builds only the parts some assembly uses.                       |
-| `--runs <n>`           | How many times to build each part. Default 5. It reports the median.                                           |
-| `--models <file>`      | Reads this export instead of `bench/models/`.                                                                  |
-| `--out <file>`         | Writes the results here instead.                                                                               |
+| Option                 | What it does                                                                                                                      |
+| ---------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
+| `--label <name>`       | Names the results file. Use the engine version, e.g. `replicad-1.2`.                                                              |
+| `--in "<text>,<text>"` | Builds only the parts used by an assembly whose name contains one of these, e.g. `--in "feeder v2,feeder v3"`.                    |
+| `--only <text>`        | Builds only the parts whose name contains this.                                                                                   |
+| `--all`                | Builds every part in the export. By default it builds only the parts some assembly uses, or every part when there is no assembly. |
+| `--runs <n>`           | How many times to build each part. Default 5. It reports the median.                                                              |
+| `--models <file>`      | Reads this export instead of `bench/models/`.                                                                                     |
+| `--out <file>`         | Writes the results here instead.                                                                                                  |
 
 ## Compare two runs
 
@@ -37,7 +38,9 @@ npm run bench -- --compare bench/results/A.json bench/results/B.json
 
 For each part, it prints the build time and memory, A → B, and the totals. It
 then lists the parts whose geometry changed: number of faces, volume, overall
-size, or a large change in the number of triangles.
+size, features that fail in one run only, or a large change in the number of
+triangles. Parts that are in one run only, or failed in either, are listed and
+counted: they aren't part of the totals.
 
 ## Upgrading the engine
 

@@ -53,10 +53,18 @@ export interface BenchBuild {
 
 let items: ImportItem[] = [];
 
-/** Read a folder export (.zip, or one .openpoly.json) served at `url`. */
-async function load(url: string, fileName: string): Promise<{ parts: BenchPart[]; errors: string[] }> {
-  const bytes = new Uint8Array(await (await fetch(url)).arrayBuffer());
-  const plan = planImport([{ path: fileName, bytes }]);
+/** A worker that has said nothing for this long is taken for dead. One feature
+ *  can keep it busy for a minute or more, so this is well past that. */
+const SILENCE_MS = 10 * 60_000;
+
+/** Read a folder export (one .zip, or the .openpoly.json files together, so an
+ *  assembly among them finds its parts) served at these URLs. */
+async function load(files: { url: string; name: string }[]): Promise<{ parts: BenchPart[]; errors: string[] }> {
+  const plan = planImport(
+    await Promise.all(
+      files.map(async (f) => ({ path: f.name, bytes: new Uint8Array(await (await fetch(f.url)).arrayBuffer()) })),
+    ),
+  );
   items = plan.items.map((it) => ({ ...it, doc: migrateDocument(it.doc) }));
   const usedBy = new Map<string, string[]>();
   for (const a of items) {
@@ -87,9 +95,10 @@ async function load(url: string, fileName: string): Promise<{ parts: BenchPart[]
 async function build(id: string): Promise<BenchBuild> {
   const item = items.find((it) => (it.originalId ?? it.source) === id);
   if (!item) throw new Error(`no part ${id}`);
-  const features = resolveDocument(item.doc).features;
+  const resolved = resolveDocument(item.doc);
+  const features = resolved.features;
   const nameOf = (fid: string) => item.doc.features.find((f) => f.id === fid)?.name ?? fid;
-  const kernel = new KernelClient({ module: kernelWasmModule() });
+  const kernel = new KernelClient({ module: kernelWasmModule(), idleTimeoutMs: SILENCE_MS });
   try {
     const s0 = performance.now();
     await kernel.regenerate([]);
@@ -107,7 +116,11 @@ async function build(id: string): Promise<BenchBuild> {
       features: (p?.features ?? []).map((f) => ({ ...f, name: nameOf(f.id) })),
       heapBytes: out.heapBytes ?? null,
       bodies: out.results.flatMap((r) => (r.ok ? [bodyPrint(r)] : [])),
-      failed: out.results.flatMap((r) => (r.ok ? [] : [{ id: r.id, name: nameOf(r.id), error: r.error }])),
+      // Those that never reached the engine, then those it couldn't build.
+      failed: [
+        ...Object.entries(resolved.errors).map(([fid, error]) => ({ id: fid, name: nameOf(fid), error })),
+        ...out.results.flatMap((r) => (r.ok ? [] : [{ id: r.id, name: nameOf(r.id), error: r.error }])),
+      ],
     };
   } finally {
     kernel.dispose();
