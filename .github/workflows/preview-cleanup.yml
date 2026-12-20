@@ -11,16 +11,21 @@ name: Preview cleanup
 # falling back to an older branch's build.
 #
 # The `delete` event always runs this file as it is on the default branch.
+#
+# Actions → Preview cleanup → Run workflow takes drive-test down by hand,
+# whichever branch it runs.
 
 on:
   delete:
+  workflow_dispatch:
 
 jobs:
   cleanup:
-    if: github.event.ref_type == 'branch'
+    if: github.event_name == 'workflow_dispatch' || github.event.ref_type == 'branch'
     runs-on: ubuntu-latest
     steps:
       - name: Delete the branch's preview deployments
+        if: github.event_name == 'delete'
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
@@ -56,20 +61,22 @@ jobs:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           BRANCH: ${{ github.event.ref }}
+          BY_HAND: ${{ github.event_name == 'workflow_dispatch' }}
         run: |
           set -euo pipefail
           api="https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/pages/projects/open-poly/deployments"
           auth="Authorization: Bearer $CLOUDFLARE_API_TOKEN"
 
-          # Every drive-test deployment, newest first (the API's order), each
-          # as "<created_on> <id> <commit message>".
+          # Every drive-test deployment, newest first, each as "<created_on>
+          # <id> <message's first line>". Only the first line: a message of
+          # several would split its row, and a stray line could sort first.
           rows=""
           page=1
           while :; do
             body=$(curl -fsS -H "$auth" "$api?env=preview&page=$page")
             rows="$rows$(jq -r '.result[]
               | select(.environment == "preview" and .deployment_trigger.metadata.branch == "drive-test")
-              | "\(.created_on) \(.id) \(.deployment_trigger.metadata.commit_message // "")"' <<<"$body")
+              | "\(.created_on) \(.id) \(.deployment_trigger.metadata.commit_message // "" | split("\n")[0])"' <<<"$body")
           "
             total=$(jq '.result_info.total_pages // 1' <<<"$body")
             [ "$(jq '.result | length' <<<"$body")" -eq 0 ] || [ "$page" -ge "$total" ] && break
@@ -78,7 +85,9 @@ jobs:
           rows=$(grep -v '^[[:space:]]*$' <<<"$rows" | sort -r || true)
 
           current=$(head -n1 <<<"$rows" | cut -d' ' -f3-)
-          if [ "$current" != "from:$BRANCH" ]; then
+          if [ "$BY_HAND" = true ]; then
+            BRANCH="${current#from:}"
+          elif [ "$current" != "from:$BRANCH" ]; then
             echo "drive-test runs ${current:-nothing}, not $BRANCH: left alone."
             exit 0
           fi
