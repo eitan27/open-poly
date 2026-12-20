@@ -85,6 +85,67 @@ check(
   say(r),
 );
 
+// What's in the way is judged over the whole profile, not down its middle.
+for (const [label, rod, shapes, blocked] of [
+  ["a rod off to one side", { x: 7, z: 20 }, [{ shape: "rect", center: [0, 0], w: 20, h: 20 }], true],
+  ["a rod clear of the profile", { x: 14, z: 20 }, [{ shape: "rect", center: [0, 0], w: 20, h: 20 }], false],
+  ["a rod behind the plate", { x: 0, z: 70 }, [{ shape: "rect", center: [0, 0], w: 20, h: 20 }], false],
+  [
+    "a rod down the middle of a ring",
+    { x: 0, z: 20 },
+    [
+      { shape: "circle", c: [0, 0], r: 12 },
+      { shape: "circle", c: [0, 0], r: 8 },
+    ],
+    true,
+  ],
+]) {
+  await fresh();
+  await box(60, 60, 4, 0, 0, 50);
+  sk = await sketch({ datum: "front" }, { shape: "circle", c: [rod.x, rod.z], r: 3 });
+  await attempt({
+    op: "addExtrude",
+    profile: { sketchId: sk.id },
+    distance: 60,
+    extent: "symmetric",
+    mode: "new",
+  });
+  sk = await sketch({ datum: "top" }, ...shapes);
+  const region = [...sk.regions].sort((x, y) => x.area - y.area).at(-1);
+  await attempt({
+    op: "addExtrude",
+    profile: { sketchId: sk.id, regionId: region.id },
+    distance: 1,
+    extent: "upToNext",
+    mode: "new",
+  });
+  r = await build();
+  check(
+    `up to next, ${label}: ${blocked ? "refused" : "builds"}`,
+    blocked ? r.errors.some((e) => /curved/.test(e)) : !r.errors.length && r.bodies.length === 3,
+    say(r),
+  );
+}
+// A boss in a pocket of its own radius runs along the pocket's wall.
+await fresh();
+await box(40, 40, 20, 0, 0, 0);
+const block = (await op.bodies())[0];
+await op.applySettled({ op: "addPlane", base: { datum: "top" }, offset: block.bbox.max[2] });
+let top = (await op.doc()).features.find((f) => f.type === "plane");
+sk = await sketch({ planeId: top.id }, { shape: "circle", c: [0, 0], r: 5 });
+await attempt({ op: "addExtrude", profile: { sketchId: sk.id }, distance: 8, mode: "remove", targetId: block.id });
+sk = await sketch({ planeId: top.id }, { shape: "circle", c: [0, 0], r: 5 });
+await attempt({
+  op: "addExtrude",
+  profile: { sketchId: sk.id },
+  distance: 1,
+  extent: "upToNext",
+  mode: "new",
+  flip: true,
+});
+r = await build();
+check("up to next fills a pocket to its floor", !r.errors.length && near(r.bodies.at(-1)?.volume, PI * 25 * 8), say(r));
+
 // --- Up to a round face --------------------------------------------------------
 await fresh();
 await op.applySettled({ op: "addPrimitive", kind: "cylinder", params: { radius: 10, height: 40 } });
@@ -180,6 +241,27 @@ for (const sign of [1, -1]) {
   check("…and cuts what it should", !r.errors.length && near(r.bodies[0]?.volume, 72000 - ring), say(r));
 }
 
+// --- A revolve about a round wall ------------------------------------------------------
+await fresh();
+await op.applySettled({ op: "addPrimitive", kind: "cylinder", params: { radius: 10, height: 40 } });
+cyl = (await op.bodies())[0];
+const level = (cyl.bbox.min[2] + cyl.bbox.max[2]) / 2;
+sk = await sketch({ datum: "front" }, { shape: "rect", center: [30, level], w: 4, h: 4 });
+await attempt({
+  op: "addRevolve",
+  profile: { sketchId: sk.id },
+  axis: { bodyId: cyl.id, faceName: cyl.faces.find((n) => /f0$|side/.test(n)) },
+});
+r = await build();
+check("a revolve about a cylinder turns about its axis", near(r.bodies.at(-1)?.volume, 2 * PI * 30 * 16), say(r));
+r = await build(`const f = doc.features.at(-1); const key = Object.keys(f).find((k) => f[k]?.face);
+  f[key].face = { ...f[key].face, center: [10, 0, ${level}], normal: [1, 0, 0] };`);
+check(
+  "…and one saved about a strip of it still turns about that strip",
+  !r.errors.length && near(r.bodies.at(-1)?.volume, 2 * PI * 20 * 16),
+  say(r),
+);
+
 // --- Walls that all but coincide ---------------------------------------------------
 for (const [label, dr] of [
   ["the same", 0],
@@ -267,6 +349,51 @@ for (const [i, reg] of [...sk.regions].sort((a, b) => a.area - b.area).entries()
     say(r),
   );
 }
+
+// --- A rim projected when it was 96 chords -----------------------------------------------
+await fresh();
+sk = await sketch({ datum: "top" }, { shape: "circle", c: [0, 0], r: 10 });
+await op.applySettled({ op: "addExtrude", profile: { sketchId: sk.id }, distance: 20, mode: "new" });
+await sketch({ datum: "top" }, { shape: "point", p: [40, 40] });
+await op.settle();
+await page.evaluate(async () => {
+  const db = await import(/* @vite-ignore */ "/src/storage/db.ts");
+  const id = db.getActiveDocId();
+  let rec;
+  do {
+    await new Promise((ok) => setTimeout(ok, 100));
+    rec = await db.loadDoc(id);
+  } while (rec?.doc.features.length !== 3);
+  const [, boss, sketch] = rec.doc.features;
+  const refs = Array.from({ length: 96 }, (_, i) => ({
+    kind: "edge",
+    featureId: boss.id,
+    edgeId: 100000 + i,
+    edgeName: `${boss.id}/end∩${boss.id}/side${i}`,
+  }));
+  sketch.derived = [{ id: "rim", kind: "project", refs }];
+  await db.putDoc({ ...rec, updatedAt: Date.now() });
+});
+await page.reload();
+await page.waitForFunction(() => window.__openpoly);
+await op.settle();
+const projected = async () =>
+  (await op.doc()).features
+    .at(-1)
+    .entities.filter((e) => e.derivedFrom === "rim")
+    .map((e) => [e.type, e.r]);
+let rims = [];
+for (let i = 0; i < 100 && rims.length === 0; i++) {
+  await page.waitForTimeout(100);
+  rims = await projected();
+}
+await op.settle();
+rims = await projected();
+check(
+  "an old rim projects as one circle",
+  rims.length === 1 && rims[0][0] === "circle" && near(rims[0][1], 10, 0.001),
+  JSON.stringify(rims),
+);
 
 await close();
 done();

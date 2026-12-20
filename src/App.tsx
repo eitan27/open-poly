@@ -2870,7 +2870,7 @@ export default function App() {
           // Chords of one old rim are one circle now: project it once.
           const source = rawMeshes.find((m) => m.id === ref.featureId)?.mesh;
           const edgeName = ref.edgeName && nameToday(source?.retired, ref.edgeName);
-          if (edgeName && edgeName !== ref.edgeName) {
+          if (edgeName) {
             if (edgesSeen.has(`${ref.featureId}:${edgeName}`)) return;
             edgesSeen.add(`${ref.featureId}:${edgeName}`);
           }

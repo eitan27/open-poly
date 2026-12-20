@@ -1308,7 +1308,8 @@ function intersectPlanes(o1: V3, n1: V3, o2: V3, n2: V3): { origin: V3; dir: V3 
 
 /** Resolve a body face armed as a revolve axis to a world line (origin + dir):
  *  a planar face → the line where its plane meets the profile plane; a
- *  cylindrical/conical face → that surface's own central axis. */
+ *  cylindrical/conical face → that surface's own central axis. A reference saved
+ *  to a flat strip of such a wall keeps turning about that strip's line. */
 function faceRevolveAxis(
   body: Body,
   faceName: string | undefined,
@@ -1318,6 +1319,9 @@ function faceRevolveAxis(
   warn?: Warn,
 ): { origin: V3; dir: V3 } {
   const { face } = bodyProfileFace(body, faceName, center, refNormal, warn, "revolve axis face");
+  const strip = savedStrip(face, { center, normal: refNormal });
+  const stripLine = strip && intersectPlanes(strip.point, strip.normal, profileFrame.origin, profileFrame.normal);
+  if (stripLine) return stripLine;
   const gt = face.geomType;
   if (gt === "CYLINDRE" || gt === "CONE") {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -1480,6 +1484,60 @@ function makeClipPlane(
   return { point: facePoint, normal, boxSize: reach * 2 };
 }
 
+/** Whether sweeping a profile along `n`, up to a plane if there is one, runs into
+ *  any of these curved faces. One it only runs alongside (the bore a boss is in)
+ *  doesn't count: no part of that faces the sweep. */
+function sweepMeets(
+  profileFace: Face,
+  n: Vec3,
+  stop: { point: Vec3; normal: Vec3 } | null,
+  reach: number,
+  faces: Face[],
+): boolean {
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const oc = getOC() as any;
+  const dir = new Vector(n);
+  let path = prismFromFace(profileFace, dir, reach, "path");
+  if (stop) {
+    const clip = makeClipPlane(stop.point, stop.normal, dir, 1, reach);
+    const box = halfSpaceBox(clip.point, clip.normal, clip.boxSize);
+    const trimmed = booleanNamed("cut", path, { shape: box, names: new Map() });
+    path.shape.delete();
+    box.delete();
+    path = trimmed;
+  }
+  try {
+    return faces.some((face) => {
+      const [reg, gc] = localGC();
+      try {
+        const args = reg(new oc.NCollection_List_TopoDS_Shape());
+        args.Append(face.wrapped);
+        const tools = reg(new oc.NCollection_List_TopoDS_Shape());
+        tools.Append(path.shape.wrapped);
+        const builder = reg(new oc.BRepAlgoAPI_Common());
+        builder.SetArguments(args);
+        builder.SetTools(tools);
+        builder.SetFuzzyValue(ROUND_FUZZY);
+        builder.SetNonDestructive(true);
+        builder.Build(reg(new oc.Message_ProgressRange()));
+        const inside = reg(castAndDelete(builder.Shape()) as Shape3D);
+        return inside.faces.some((piece) => {
+          const props = reg(new oc.GProp_GProps());
+          oc.BRepGProp.SurfaceProperties(piece.wrapped, props, false, false);
+          if (Math.abs(props.Mass()) < 1e-4) return false;
+          return piece.edges
+            .flatMap((e) => sampleEdgePoints(e))
+            .some((q) => Math.abs(vdot(vunit(face.normalAt(q).toTuple() as V3), n)) > 1e-3);
+        });
+      } finally {
+        gc();
+      }
+    });
+  } finally {
+    path.shape.delete();
+  }
+}
+
 /** The plane (a point + normal) of the NEAREST face of the model (`scan` = every
  *  existing body) that `profileFace` meets travelling in the flip-adjusted
  *  direction (`normal` × `sign`) — the "up to next" target. Directional (like
@@ -1533,20 +1591,19 @@ function upToNextFace(profileFace: Face, normal: Vector, sign: number, scan: Bod
     }
   }
   // A curved face has no plane to stop at, but one in the way is still the next.
-  // Walls that run alongside (a bore the boss is in) aren't in the way.
-  for (const f of curved) {
+  const square = bestFace !== null && Math.abs(vdot(n, bestFace.normal)) > 0.9999;
+  const ahead = curved.filter((f) => {
     const fB = f.boundingBox.bounds;
     const [fu0, fu1] = projectBounds(fB, u);
     const [fv0, fv1] = projectBounds(fB, v);
     const [near, far] = projectBounds(fB, n).map((x) => x - vdot(p, n));
-    if (far <= EPS || near >= best - TOL) continue;
-    if (!overlaps(pu0, pu1, fu0, fu1) || !overlaps(pv0, pv1, fv0, fv1)) continue;
-    const hit = lineMeets(f, p, n, far + 1);
-    if (hit && hit.t > EPS && hit.t < best - TOL && Math.abs(vdot(hit.normal, n)) > 1e-7) {
-      throw new Error(
-        'up to next: the next face is curved, so there is no plane to stop at. Use extent "up to face" to stop where the extrude meets it, or a blind distance.',
-      );
-    }
+    if (far <= EPS || (square && near >= best - TOL)) return false;
+    return overlaps(pu0, pu1, fu0, fu1) && overlaps(pv0, pv1, fv0, fv1);
+  });
+  if (ahead.length > 0 && sweepMeets(profileFace, n, bestFace, bigReach(profileFace, scan), ahead)) {
+    throw new Error(
+      'up to next: the next face is curved, so there is no plane to stop at. Use extent "up to face" to stop where the extrude meets it, or a blind distance.',
+    );
   }
   if (!bestFace) {
     throw new Error("up to next: no body face lies ahead of the profile in this direction — try Flip direction");
@@ -1964,6 +2021,19 @@ function lineMeets(face: Face, p: V3, dir: V3, reach: number): { t: number; poin
   }
 }
 
+/** The plane a saved reference meant, when it was to one flat strip of what is
+ *  now a round wall: it lies on the wall, with the wall's normal there. Null for
+ *  any other reference (a round face's own centre is off its surface). */
+function savedStrip(face: Face, ref: { center: V3; normal?: V3 }): { point: V3; normal: V3 } | null {
+  if (face.geomType === "PLANE" || !ref.normal || Math.hypot(...ref.normal) < 0.5) return null;
+  const n = vunit(ref.normal);
+  const [lo, hi] = face.boundingBox.bounds;
+  const bow = 1e-3 + 6e-4 * Math.hypot(hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]);
+  if (distanceTo(face.wrapped, ref.center) > bow) return null;
+  const there = vunit(face.normalAt(ref.center).toTuple() as V3);
+  return Math.abs(vdot(there, n)) > 0.995 ? { point: ref.center, normal: n } : null;
+}
+
 /** The plane an extrude up to this face stops at. A flat face is its own. A round
  *  wall's is the one touching it where the extrude's axis meets it — or, for a
  *  reference saved when the wall was flat strips, that strip's, as it was. */
@@ -1977,15 +2047,8 @@ function stopPlane(
 ) {
   if (face.geomType === "PLANE")
     return { point: face.center.toTuple() as V3, normal: normal.normalized().toTuple() as V3 };
-  if (ref.normal && Math.hypot(...ref.normal) > 0.5) {
-    const n = vunit(ref.normal);
-    const [lo, hi] = face.boundingBox.bounds;
-    const bow = 1e-3 + 6e-4 * Math.hypot(hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]);
-    if (distanceTo(face.wrapped, ref.center) <= bow) {
-      const there = vunit(face.normalAt(ref.center).toTuple() as V3);
-      if (Math.abs(vdot(there, n)) > 0.995) return { point: ref.center, normal: n };
-    }
-  }
+  const strip = savedStrip(face, ref);
+  if (strip) return strip;
   const hit = lineMeets(face, from.center.toTuple() as V3, vunit(dir.toTuple() as V3), reach);
   if (!hit) throw new Error("up to face: the extrude doesn't meet this curved face — pick one straight ahead of it");
   return hit;
