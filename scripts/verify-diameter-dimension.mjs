@@ -179,11 +179,8 @@ check(
     await page.waitForTimeout(400);
     await page.locator(".settings-btn").click();
     await page.waitForTimeout(400);
-    const select = page.locator(".settings-dialog .set-select").first();
-    const isCircleChoice = (await page.locator(".settings-dialog .set-toggle-label").first().textContent())?.includes(
-      "circles",
-    );
-    check("Settings offers the circle-dimension choice", isCircleChoice === true);
+    const select = page.locator(".settings-dialog .set-toggle", { hasText: "Dimension circles as" }).locator("select");
+    check("Settings offers the circle-dimension choice", (await select.count()) === 1);
     check(
       "and it starts on Diameter",
       (await select.inputValue()) === "diameter",
@@ -228,11 +225,8 @@ check(
     await settle();
     await page.locator(".settings-btn").click();
     await page.waitForTimeout(400);
-    check(
-      "the choice survives a reload",
-      (await page.locator(".settings-dialog .set-select").first().inputValue()) === "radius",
-    );
-    await page.locator(".settings-dialog .set-select").first().selectOption("diameter");
+    check("the choice survives a reload", (await select.inputValue()) === "radius");
+    await select.selectOption("diameter");
     await page.waitForTimeout(200);
     await page.locator(".settings-dialog").press("Escape");
     await page.waitForTimeout(300);

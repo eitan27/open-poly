@@ -108,7 +108,7 @@ await page.locator(".confirm-dialog").waitFor({ timeout: 5000 });
 const msg = await page.locator(".confirm-message").textContent();
 check(
   "typing the planar's angle asks to clear `angle`, naming where it is",
-  /To set the Angle of Planar 1 .* to 40°, the expression `angle` on the Angle of Revolute 1 .* will be cleared/.test(
+  /To set the Angle of Planar 1 .* to 40°, the expression angle on the Angle of Revolute 1 .* will be cleared/.test(
     msg,
   ),
   msg,
@@ -164,7 +164,7 @@ await typeAngle("25");
 await page.locator(".confirm-dialog").waitFor({ timeout: 5000 });
 check(
   "turning the arm asks to clear `angle` too",
-  /To move Arm there, the expression `angle` on the Angle of Revolute 1/.test(
+  /To move Arm there, the expression angle on the Angle of Revolute 1/.test(
     await page.locator(".confirm-message").textContent(),
   ),
 );

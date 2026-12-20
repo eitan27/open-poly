@@ -74,9 +74,10 @@ done(); // prints the tally, exits non-zero on failure
 
 ## Current state
 
-Some scripts are red on `main` for reasons of their own: the app moved on, or
-they need something a plain dev server lacks (the Drive ones). So a red script
-means little until you've run it on the code you started from.
+Some scripts need more than a plain dev server, and say so at the top: the Drive
+and share-link ones need `npm run dev:api` beside it, and `verify-whats-new` and
+`verify-drive-sw` a production build (`npm run build && npx vite preview --port
+4173`). Run a red script on the code you started from before blaming your change.
 
 Two things to expect when you run it:
 

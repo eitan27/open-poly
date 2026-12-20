@@ -36,7 +36,7 @@ const cyl = async () => {
 
 // Extrude the cylinder's flat circular cap in every mode.
 for (const [label, extra] of [
-  ["cut into cylinder (remove)", (id) => ({ mode: "remove", targetId: id, flip: true })],
+  ["cut into cylinder (remove)", (id) => ({ mode: "remove", targetId: id })],
   ["boss on cylinder (add)", (id) => ({ mode: "add", targetId: id })],
   ["new body", () => ({ mode: "new" })],
 ]) {
@@ -77,7 +77,7 @@ const sub = await apply({ op: "boolean", kind: "subtract", operands: [c, bore] }
 await waitIdle();
 check("cylinder − box (bore)", sub.ok === true, sub.ok ? "" : JSON.stringify(sub).slice(0, 140));
 
-// Cutting a round hole into a planar body (the extruded tool is faceted too).
+// Cutting a round hole into a planar body.
 await apply({ op: "newDocument" });
 await waitIdle();
 const slab = (await apply({ op: "addPrimitive", kind: "box", params: { width: 60, depth: 60, height: 10 } })).createdId;
@@ -95,14 +95,12 @@ if (skc) {
     distance: "20",
     mode: "remove",
     targetId: slab,
-    flip: true,
   }).catch((e) => ({ ok: false, threw: String(e).slice(0, 120) }));
   await waitIdle();
   check("round hole cut into a slab", hole.ok === true, hole.ok ? "" : JSON.stringify(hole).slice(0, 140));
 }
 
-// A revolve is now a faceted (loft) body too, so extruding/cutting one of its
-// faces works — it used to fail because MakeRevol emits analytic surfaces.
+// Cutting into a flat face of a revolve: its base, from the profile's bottom edge.
 for (const angle of ["360", "90"]) {
   await apply({ op: "newDocument" });
   await waitIdle();
@@ -130,11 +128,10 @@ for (const angle of ["360", "90"]) {
     const rid = rev.createdId ?? rev.id;
     const cut = await apply({
       op: "addExtrude",
-      profile: { bodyId: rid, faceName: `${rid}/f0` },
+      profile: { bodyId: rid, faceName: `${rid}/${angle === "360" ? "ring0" : "wall0"}` },
       distance: "8",
       mode: "remove",
       targetId: rid,
-      flip: true,
     }).catch((e) => ({ ok: false, threw: String(e).slice(0, 120) }));
     await waitIdle();
     check(`cut a face of the ${angle}° revolve`, cut.ok === true, cut.ok ? "" : JSON.stringify(cut).slice(0, 140));
