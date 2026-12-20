@@ -80,7 +80,9 @@ export async function buildBundle(
       continue;
     }
     docs[id] = docFileOf(rec.name, rec.doc, rec.assembly);
-    if (rec.meshes?.length && !rec.assembly) built[id] = rec.meshes;
+    // Not meshes saved before the part's latest edit finished rebuilding: the
+    // viewer builds that part from its document instead.
+    if (rec.meshes?.length && !rec.assembly && !rec.meshesStale) built[id] = rec.meshes;
     latestEdit = Math.max(latestEdit, rec.updatedAt);
   }
   return {

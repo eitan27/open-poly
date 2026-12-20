@@ -228,6 +228,14 @@ describe("putMeshesIfUnchanged", () => {
     expect(meta.unbuilt).toBeUndefined();
   });
 
+  it("a build replaces meshes that were stale, and clears the mark", async () => {
+    await putDoc(record("p", "Part", { updatedAt: 5, meshes: [{ id: "old", mesh }], meshesStale: true }));
+    expect(await putMeshesIfUnchanged("p", 5, [{ id: "b", mesh }])).toBe(true);
+    const rec = await loadDoc("p");
+    expect(rec?.meshes?.map((m) => m.id)).toEqual(["b"]);
+    expect(rec?.meshesStale).toBeUndefined();
+  });
+
   it("writes nothing when the document was saved since it was read", async () => {
     await putDoc(record("p", "Part", { updatedAt: 9 }));
     expect(await putMeshesIfUnchanged("p", 5, [{ id: "b", mesh }])).toBe(false);

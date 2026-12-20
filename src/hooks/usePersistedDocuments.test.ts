@@ -51,6 +51,7 @@ function params(over: Partial<UsePersistedDocumentsParams> = {}) {
     resetAssembly: vi.fn(),
     rawMeshes: [] as UsePersistedDocumentsParams["rawMeshes"],
     setRawMeshes: vi.fn(),
+    meshesBuiltFor: { current: null } as UsePersistedDocumentsParams["meshesBuiltFor"],
     regenSettledSeq: 0,
     sectionView: { enabled: false } as UsePersistedDocumentsParams["sectionView"],
     setSectionView: vi.fn(),
@@ -207,6 +208,20 @@ describe("autosave", () => {
       vi.advanceTimersByTime(700);
     });
     await waitFor(async () => expect(await loadDoc(id)).toBeTruthy());
+  });
+
+  it("marks the saved meshes stale unless they were built from the doc it saves", async () => {
+    const mesh = { name: "b", faces: { vertices: [], triangles: [] }, edges: { lines: [] } };
+    const rawMeshes = [{ id: "b", mesh }] as UsePersistedDocumentsParams["rawMeshes"];
+    const doc = createDocument();
+    const meshesBuiltFor: UsePersistedDocumentsParams["meshesBuiltFor"] = { current: null };
+    const { result } = await boot({ doc, rawMeshes, meshesBuiltFor });
+    const id = result.current.docIdRef.current!;
+    await act(() => result.current.flushSave());
+    expect((await loadDoc(id))?.meshesStale).toBe(true);
+    meshesBuiltFor.current = doc;
+    await act(() => result.current.flushSave());
+    expect((await loadDoc(id))?.meshesStale).toBeUndefined();
   });
 
   it("persists a rename through the same path", async () => {

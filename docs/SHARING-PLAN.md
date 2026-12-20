@@ -25,12 +25,15 @@ their own documents. Nobody can edit anything through a link.
 - **A link shows what its owner built.** The bundle carries each part's meshes,
   packed (`src/share/meshPack.ts`), so a viewer draws an assembly without
   building any part; opening one part builds that one, over its mesh. Sharing
-  first builds any part with no current build. The viewer keeps the meshes it
-  was sent even after the engine moves on. They are the bundle's last key, so
-  the server can cut them off unparsed (`bundleHead`), and the page has the
-  viewer fetch such a bundle instead of inlining it, so a view of one is two
-  Function runs. A bundle without meshes (an older link), or whose meshes can't
-  be read, is built by the viewer.
+  first builds any part with no current build, including one whose meshes were
+  saved before its latest edit finished rebuilding (`meshesStale`); closing the
+  dialog meanwhile makes no link. The viewer keeps the meshes it was sent even
+  after the engine moves on. They are the bundle's last key, so the server reads
+  a bundle's download only as far as them and cancels the rest
+  (`readBundleHead`), and the page has the viewer fetch such a bundle instead of
+  inlining it, so a view of one is two Function runs. A bundle without meshes
+  (an older link), or whose meshes can't be read or would inflate past a cap,
+  is built by the viewer.
 - **The bundle lives in its own Drive folder**, "Open Poly shared links",
   tagged `openpolyKind=share`. That is NOT `doc`, so sync never lists a bundle
   as a document, and the folder sits outside the synced "Open Poly" tree.

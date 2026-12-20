@@ -2110,6 +2110,10 @@ export default function App() {
   // live on the feature and are overlaid in `meshes` below so tweaking them
   // doesn't require re-running the (expensive) kernel regen.
   const [rawMeshes, setRawMeshes] = useState<{ id: string; mesh: FeatureMesh["mesh"] }[]>([]);
+  // The document `rawMeshes` are the whole build of: set when a regen lands,
+  // or to a loaded record's doc when its saved meshes were current. Saved
+  // beside another doc, they're marked stale (see usePersistedDocuments).
+  const meshesBuiltForRef = useRef<Document | null>(null);
   // Bumped once per regen when the FINAL (complete) result lands — not on the
   // progressive per-body updates. Effects that must see the whole rebuilt scene
   // (the associative Project reproject) key off this instead of `rawMeshes`, so
@@ -2169,6 +2173,7 @@ export default function App() {
     resetAssembly,
     rawMeshes,
     setRawMeshes,
+    meshesBuiltFor: meshesBuiltForRef,
     regenSettledSeq: paintSeq,
     sectionView,
     setSectionView,
@@ -2728,6 +2733,8 @@ export default function App() {
     const kernel = kernelRef.current;
     if (!ready || !kernel) return;
     let cancelled = false;
+    // The document this regen builds (`resolved` is made from it).
+    const builtFor = docRef.current;
 
     const timer = setTimeout(() => {
       setBusy(true);
@@ -2779,6 +2786,7 @@ export default function App() {
               console.error(`[open-poly] feature "${name}" (${r.id}) failed:`, r.error);
             }
           }
+          meshesBuiltForRef.current = builtFor;
           setRawMeshes(nextMeshes);
           setRegenSettledSeq((s) => s + 1);
           setErrors(regenErrors);

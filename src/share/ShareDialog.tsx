@@ -1,6 +1,6 @@
 // Share: a public, read-only link to the open document (docs/SHARING-PLAN.md).
 // Make the link, copy it, push a newer version to it, or stop it.
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Modal } from "../ui/Modal";
 import type { DriveSync } from "../sync/useDriveSync";
 import type { RemoteShare } from "../sync/driveApi";
@@ -79,6 +79,16 @@ export function ShareDialog({
     void refresh();
   }, [refresh]);
 
+  // Closed while it builds the parts: the link isn't wanted any more, so none
+  // is made or updated after it.
+  const closed = useRef(false);
+  useEffect(() => {
+    closed.current = false;
+    return () => {
+      closed.current = true;
+    };
+  }, []);
+
   /** Write the current version to the link (a new link if there is none). */
   const publish = async (allowMissing: boolean) => {
     if (!api) return;
@@ -92,10 +102,12 @@ export function ShareDialog({
       const root = await loadDoc(docId);
       const parts = root?.assembly ? shareMembers(root).slice(1) : [];
       for (const [i, id] of parts.entries()) {
+        if (closed.current) return;
         await readSource(id, build, (name) =>
           setState({ kind: "busy", what: `Building part ${i + 1} of ${parts.length}: ${name}…` }),
         );
       }
+      if (closed.current) return;
       setState({ kind: "busy", what });
       const built = await prepareShare(docId);
       if (!built) throw new Error("This document couldn't be read.");
@@ -105,6 +117,7 @@ export function ShareDialog({
       }
       const thumbnail = SHARE_PREVIEW_THUMBNAIL ? await captureThumbnail().catch(() => null) : null;
       if (thumbnail) built.bundle.thumbnail = thumbnail;
+      if (closed.current) return;
       const share = await publishShare(api, built.bundle, docName, existing ?? (await findShare(api, docId)));
       setState({ kind: "shared", share, latestEdit: built.latestEdit });
     } catch (e) {

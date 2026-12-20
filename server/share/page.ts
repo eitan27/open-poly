@@ -11,7 +11,7 @@
 // previewConfig.ts has pictures on.
 //
 // Both read the bundle through handleViewRequest, so they share its cache.
-import { bundleHead } from "../../src/share/bundleHead";
+import { bundleHead, readBundleHead } from "../../src/share/bundleHead";
 import { SHARE_PREVIEW_THUMBNAIL, THUMBNAIL_MAX_CHARS } from "../../src/share/previewConfig";
 import { SHARE_ID_RE } from "./share";
 import { handleViewRequest, type ViewDeps, type ViewEnv } from "./view";
@@ -40,7 +40,7 @@ interface Preview {
 }
 
 /** What a card needs from a bundle, or null if it isn't one. */
-export function previewOf(text: string): Preview | null {
+export function previewOf(text: string, meshesCut = false): Preview | null {
   let b: {
     format?: unknown;
     root?: unknown;
@@ -48,7 +48,10 @@ export function previewOf(text: string): Preview | null {
     docs?: Record<string, { name?: unknown; assembly?: { instances?: unknown[] } }>;
     thumbnail?: unknown;
   };
-  const { head, hasMeshes } = bundleHead(text);
+  const cut = bundleHead(text);
+  const head = cut.head;
+  // `text` may be a head already (loadPreview): its meshes were cut off before.
+  const hasMeshes = cut.hasMeshes || meshesCut;
   try {
     b = JSON.parse(head);
   } catch {
@@ -141,10 +144,13 @@ const pageHeaders = {
   "x-content-type-options": "nosniff",
 };
 
-/** The bundle behind a link, through /api/view's cache; null if it's gone. */
-async function loadBundle(origin: string, id: string, env: ViewEnv, deps: ViewDeps): Promise<string | null> {
+/** What a card needs from the bundle behind a link, through /api/view's cache:
+ *  read only as far as its meshes. Null if it's gone or isn't a bundle. */
+async function loadPreview(origin: string, id: string, env: ViewEnv, deps: ViewDeps): Promise<Preview | null> {
   const res = await handleViewRequest(new Request(`${origin}/api/view/${id}`), env, deps);
-  return res.ok ? res.text() : null;
+  if (!res.ok) return null;
+  const { head, hasMeshes } = await readBundleHead(res.body);
+  return previewOf(head, hasMeshes);
 }
 
 export async function handleViewPage(request: Request, env: PageEnv, deps: ViewDeps = {}): Promise<Response> {
@@ -155,8 +161,7 @@ export async function handleViewPage(request: Request, env: PageEnv, deps: ViewD
   const id = url.pathname.replace(/^\/view\/?/, "").replace(/\/$/, "");
   let preview: Preview | null = null;
   if (SHARE_ID_RE.test(id)) {
-    const text = await loadBundle(url.origin, id, env, deps).catch(() => null);
-    preview = text ? previewOf(text) : null;
+    preview = await loadPreview(url.origin, id, env, deps).catch(() => null);
   }
   return new Response(renderViewPage(html, preview, { origin: url.origin, id }), { headers: pageHeaders });
 }
@@ -167,8 +172,7 @@ export async function handlePreviewImage(request: Request, env: ViewEnv, deps: V
   const url = new URL(request.url);
   const id = url.pathname.replace(/^\/api\/preview\//, "").replace(/\.jpg$/, "");
   if (!SHARE_ID_RE.test(id)) return notFound();
-  const text = await loadBundle(url.origin, id, env, deps).catch(() => null);
-  const data = text ? previewOf(text)?.thumbnail : null;
+  const data = (await loadPreview(url.origin, id, env, deps).catch(() => null))?.thumbnail;
   const m =
     data && data.length <= THUMBNAIL_MAX_CHARS ? /^data:image\/jpeg;base64,([A-Za-z0-9+/=]+)$/.exec(data) : null;
   if (!m) return notFound();

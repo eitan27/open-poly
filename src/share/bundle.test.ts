@@ -4,7 +4,7 @@ import { createAssembly } from "../assembly/assembly";
 import type { StoredDoc } from "../storage/db";
 import type { AssemblyDoc } from "../assembly/types";
 import { buildBundle, keptMeshes, parseBundle, remapBundle, serializeBundle, latestMemberEdit } from "./bundle";
-import { bundleHead } from "./bundleHead";
+import { bundleHead, readBundleHead } from "./bundleHead";
 import { packMeshes } from "./meshPack";
 
 const IDENTITY = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
@@ -139,6 +139,47 @@ describe("meshes in a share bundle", () => {
     expect(JSON.parse(head)).toEqual({ ...bundle, thumbnail: "data:,", meshes: undefined });
     const { meshes: _m, ...plain } = bundle;
     expect(bundleHead(serializeBundle(plain))).toEqual({ head: JSON.stringify(plain), hasMeshes: false });
+  });
+
+  it("are not sent when saved before the part's latest edit finished rebuilding", async () => {
+    const stale: StoredDoc = { ...built("p1"), meshesStale: true };
+    const out = await buildBundle("a", store(assemblyOf("a", ["p1", "p2"]), stale, built("p2")));
+    const parsed = parseBundle(serializeBundle(out!.bundle));
+    expect(parsed.docs.get("p1")!.meshes).toBeUndefined();
+    expect(parsed.docs.get("p2")!.meshes).toHaveLength(1);
+  });
+
+  it("are cut off by the server as the bundle downloads, without reading the rest", async () => {
+    const { bundle } = (await buildBundle("p1", store(built("p1")), 42))!;
+    const text = serializeBundle({ ...bundle, thumbnail: "data:," });
+    const bytes = new TextEncoder().encode(text);
+    let sent = 0;
+    let cancelled = false;
+    // Seven bytes at a time, so the key arrives split across chunks.
+    const stream = new ReadableStream<Uint8Array>({
+      pull(c) {
+        if (sent >= bytes.length) return c.close();
+        c.enqueue(bytes.subarray(sent, sent + 7));
+        sent += 7;
+      },
+      cancel() {
+        cancelled = true;
+      },
+    });
+    expect(await readBundleHead(stream)).toEqual(bundleHead(text));
+    expect(cancelled).toBe(true);
+    expect(sent).toBeLessThan(bytes.length);
+    const { meshes: _m, ...plain } = bundle;
+    const whole = new Blob([serializeBundle(plain)]).stream();
+    expect(await readBundleHead(whole)).toEqual({ head: JSON.stringify(plain), hasMeshes: false });
+  });
+
+  it("are refused, not inflated, when the pack claims to be far larger than it is", async () => {
+    const { bundle } = (await buildBundle("p1", store(built("p1"))))!;
+    const gz = Uint8Array.from(atob(bundle.meshes!), (c) => c.charCodeAt(0));
+    new DataView(gz.buffer).setUint32(gz.length - 4, 0xfffffff0, true);
+    const meshes = btoa(String.fromCharCode(...gz));
+    expect(parseBundle(serializeBundle({ ...bundle, meshes })).docs.get("p1")!.meshes).toBeUndefined();
   });
 
   it("are left out when damaged, and the documents still open", async () => {

@@ -108,8 +108,10 @@ export async function readSource(
   const saved: SourceState | null = rec.meshes
     ? { status: "ready", name: rec.name, updatedAt: rec.updatedAt, parts: sourceParts(doc, rec.meshes) }
     : null;
-  // A share link shows its parts as they were built when it was made.
-  if (saved && (READ_ONLY || !isOldBuild(rec.meshes!))) return saved;
+  // A share link shows its parts as they were built when it was made. Else a
+  // build an earlier engine made, or one saved before the part's latest edit
+  // finished rebuilding, is made again.
+  if (saved && (READ_ONLY || (!isOldBuild(rec.meshes!) && !rec.meshesStale))) return saved;
   if (!build) return saved ? { ...saved, old: true } : { status: "building", name: rec.name };
   // A part that stopped the page last time isn't built into the same crash
   // again: it fails alone, and the rest of the assembly still opens.

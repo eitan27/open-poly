@@ -47,6 +47,10 @@ export interface StoredDoc {
    *  meshes are replaced the moment regen settles. Optional (older records and
    *  documents that never regenerated have none). */
   meshes?: { id: string; mesh: ShapeMeshPayload }[];
+  /** Set when `meshes` were saved before the latest edit finished rebuilding:
+   *  fine to paint meanwhile, but not this version's build, so an assembly
+   *  builds the part again and a share link doesn't carry them. */
+  meshesStale?: true;
   /** Section-view UI state (plane ref, offset, flip, on/off) — pure view state,
    *  never part of `doc`/undo (see document/sectionView.ts), but persisted here
    *  so reopening a document restores it. Absent on records written before this
@@ -262,7 +266,8 @@ export async function putMeshesIfUnchanged(
     get.onsuccess = () => {
       const rec = get.result as StoredDoc | undefined;
       if (!rec || rec.updatedAt !== updatedAt || rec.assembly) return;
-      const next = { ...rec, meshes };
+      const { meshesStale: _stale, ...built } = rec;
+      const next = { ...built, meshes };
       docs.put(next);
       const getMeta = meta.get(id);
       getMeta.onsuccess = () => {

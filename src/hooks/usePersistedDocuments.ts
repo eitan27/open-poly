@@ -67,6 +67,9 @@ export interface UsePersistedDocumentsParams {
   resetAssembly: (assembly: AssemblyDoc | null) => void;
   rawMeshes: RawMesh[];
   setRawMeshes: (meshes: RawMesh[]) => void;
+  /** The document `rawMeshes` were built from (null: none, or not known). A
+   *  save whose doc isn't this one marks its meshes stale (StoredDoc). */
+  meshesBuiltFor: RefObject<Document | null>;
   /** Bumped each time a kernel regen settles; drives the thumbnail refresh. */
   regenSettledSeq: number;
   sectionView: SectionViewState;
@@ -124,6 +127,7 @@ export function usePersistedDocuments({
   resetAssembly,
   rawMeshes,
   setRawMeshes,
+  meshesBuiltFor,
   regenSettledSeq,
   sectionView,
   setSectionView,
@@ -145,6 +149,13 @@ export function usePersistedDocuments({
   resetAssemblyRef.current = resetAssembly;
   const setRawMeshesRef = useRef(setRawMeshes);
   setRawMeshesRef.current = setRawMeshes;
+  /** Meshes from a record go up with the doc they were saved beside, unless
+   *  they were stale then too. */
+  const adoptMeshes = (record: StoredDoc, doc: Document) => {
+    meshesBuiltFor.current = record.meshes?.length && !record.meshesStale ? doc : null;
+  };
+  const adoptMeshesRef = useRef(adoptMeshes);
+  adoptMeshesRef.current = adoptMeshes;
   const setSectionViewRef = useRef(setSectionView);
   setSectionViewRef.current = setSectionView;
   const setSelectionRef = useRef(setSelection);
@@ -228,6 +239,7 @@ export function usePersistedDocuments({
             // then swaps in fresh meshes when it settles. Without this the
             // viewport stays blank until that full rebuild finishes.
             if (record.meshes?.length) setRawMeshesRef.current(record.meshes);
+            adoptMeshesRef.current(record, migrated);
             resetDoc(migrated);
             resetAssemblyRef.current(migratedAssembly);
             setSectionViewRef.current(record.sectionView ?? DEFAULT_SECTION_VIEW);
@@ -264,7 +276,9 @@ export function usePersistedDocuments({
     if (!persistLoaded) return;
     const t = setTimeout(() => {
       putDoc(
-        workingRecord(docIdRef.current!, docName, doc, assembly, docCreatedAtRef.current, rawMeshes, sectionView),
+        workingRecord(docIdRef.current!, docName, doc, assembly, docCreatedAtRef.current, rawMeshes, sectionView, {
+          stale: meshesBuiltFor.current !== doc,
+        }),
       ).catch((err) => console.warn("autosave failed:", err));
     }, 600);
     return () => clearTimeout(t);
@@ -288,7 +302,9 @@ export function usePersistedDocuments({
     if (!persistLoaded) return Promise.resolve();
     lastFlushedRef.current = { doc, assembly, name: docName };
     return putDoc(
-      workingRecord(docIdRef.current!, docName, doc, assembly, docCreatedAtRef.current, rawMeshes, sectionView),
+      workingRecord(docIdRef.current!, docName, doc, assembly, docCreatedAtRef.current, rawMeshes, sectionView, {
+        stale: meshesBuiltFor.current !== doc,
+      }),
     ).catch((err) => console.warn("flush save failed:", err));
   }, [doc, assembly, docName, rawMeshes, persistLoaded, sectionView]);
 
@@ -415,6 +431,7 @@ export function usePersistedDocuments({
       setActiveDocId(record.id);
       setSelectionRef.current([]);
       setRawMeshesRef.current(record.meshes ?? []);
+      adoptMeshesRef.current(record, migrated);
       resetDoc(migrated); // clears undo history — a document boundary
       resetAssemblyRef.current(migratedAssembly);
       fitOnSettleRef.current = true;
@@ -787,12 +804,13 @@ function workingRecord(
   createdAt: number,
   meshes: RawMesh[],
   sectionView: SectionViewState,
+  { stale }: { stale: boolean },
 ): StoredDoc {
   return {
     id,
     name,
     doc,
-    ...(assembly ? { assembly } : { meshes }),
+    ...(assembly ? { assembly } : { meshes, ...(stale && meshes.length ? { meshesStale: true as const } : {}) }),
     updatedAt: Date.now(),
     createdAt,
     sectionView,

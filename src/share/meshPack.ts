@@ -129,10 +129,21 @@ export function packMeshes(docs: Record<string, BodyMeshes>): string {
 const groupsFit = (groups: { start: number; count: number }[] | undefined, n: number) =>
   groups === undefined || groups.every((g) => g.start >= 0 && g.count >= 0 && g.start + g.count <= n);
 
+/** The most a pack may inflate to: well past what mesh data compresses from,
+ *  and never past an amount a phone can hold. */
+const inflatedLimit = (packedBytes: number) => Math.min(packedBytes * 50, 512 * 1024 * 1024);
+
 /** Each document's meshes, or null if the pack can't be read whole. */
 export function unpackMeshes(packed: string): Map<string, BodyMeshes> | null {
   try {
-    const all = gunzipSync(Uint8Array.from(atob(packed), (c) => c.charCodeAt(0)));
+    const gz = Uint8Array.from(atob(packed), (c) => c.charCodeAt(0));
+    // A link's pack is anyone's to write. gunzip makes its output the size
+    // gzip's last four bytes give and never grows it, so refusing a large one
+    // here caps the memory (a size that lies only cuts the data short, and the
+    // checks below then refuse it).
+    const size = gz.length >= 4 ? new DataView(gz.buffer).getUint32(gz.length - 4, true) : 0;
+    if (size > inflatedLimit(gz.length)) return null;
+    const all = gunzipSync(gz);
     const headLength = new DataView(all.buffer, all.byteOffset).getUint32(0, true);
     const header = JSON.parse(strFromU8(all.subarray(4, 4 + headLength))) as Record<string, Packed>;
     const data = all.subarray(4 + headLength);
