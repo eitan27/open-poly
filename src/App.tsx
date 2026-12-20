@@ -8526,6 +8526,7 @@ export default function App() {
               docName={docName}
               isAssembly={isAssembly}
               drive={drive}
+              build={buildDocument}
               flushSave={flushSave}
               captureThumbnail={async () => makeThumbnail(viewApiRef.current)}
               onClose={() => {

@@ -19,6 +19,7 @@ import { DEFAULT_SOLID_COLOR } from "../document/colors";
 import type { Document } from "../document/types";
 import { isOldBuild, type ShapeMeshPayload } from "../kernel/types";
 import { listMeta, loadDoc, putMeshesIfUnchanged } from "../storage/db";
+import { READ_ONLY } from "../share/viewMode";
 import { buildKey, CRASHED_BEFORE, partBuildGuard } from "../kernel/buildGuard";
 
 export interface SourcePart {
@@ -73,6 +74,18 @@ export function sourceParts(doc: Document, meshes: { id: string; mesh: ShapeMesh
   });
 }
 
+/** Builds under way, by the version they build (buildKey): the open assembly and
+ *  a share link being made can want the same part at once. */
+const building = new Map<string, ReturnType<BuildDocument>>();
+
+function buildOnce(key: string, start: () => ReturnType<BuildDocument>): ReturnType<BuildDocument> {
+  const running = building.get(key);
+  if (running) return running;
+  const b = start().finally(() => building.delete(key));
+  building.set(key, b);
+  return b;
+}
+
 /** Read one document as a source, building it first if it never was, or if an
  *  earlier engine did. `onBuilding` hears its name as that build starts (for the
  *  progress card); `onOld` gets the earlier build, to show meanwhile. */
@@ -95,7 +108,8 @@ export async function readSource(
   const saved: SourceState | null = rec.meshes
     ? { status: "ready", name: rec.name, updatedAt: rec.updatedAt, parts: sourceParts(doc, rec.meshes) }
     : null;
-  if (saved && !isOldBuild(rec.meshes!)) return saved;
+  // A share link shows its parts as they were built when it was made.
+  if (saved && (READ_ONLY || !isOldBuild(rec.meshes!))) return saved;
   if (!build) return saved ? { ...saved, old: true } : { status: "building", name: rec.name };
   // A part that stopped the page last time isn't built into the same crash
   // again: it fails alone, and the rest of the assembly still opens.
@@ -106,7 +120,7 @@ export async function readSource(
   if (saved) onOld?.({ ...saved, old: true });
   onBuilding?.(rec.name);
   try {
-    const built = await build(doc, key);
+    const built = await buildOnce(key, () => build(doc, key));
     // The earlier build is whole, as far as anyone knows; this one isn't.
     if (built.failed && saved) return saved;
     meshes = built.meshes;

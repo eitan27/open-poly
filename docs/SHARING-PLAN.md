@@ -19,9 +19,18 @@ their own documents. Nobody can edit anything through a link.
   links anonymous.
 - **One bundle file per link**, never "make every part public". The bundle is
   `{ format: "openpoly-share", root, docs: { [docId]: DocFile } }`: the shared
-  document plus, for an assembly, every part document it places. The parts'
-  own Drive files stay private. There is one Drive permission to grant and
+  document plus, for an assembly, every part document it places, and the parts'
+  built meshes (below). The parts' own Drive files stay private. There is one Drive permission to grant and
   revoke, and no reference counting across links that share a part.
+- **A link shows what its owner built.** The bundle carries each part's meshes,
+  packed (`src/share/meshPack.ts`), so a viewer draws an assembly without
+  building any part; opening one part builds that one, over its mesh. Sharing
+  first builds any part with no current build. The viewer keeps the meshes it
+  was sent even after the engine moves on. They are the bundle's last key, so
+  the server can cut them off unparsed (`bundleHead`), and the page has the
+  viewer fetch such a bundle instead of inlining it, so a view of one is two
+  Function runs. A bundle without meshes (an older link), or whose meshes can't
+  be read, is built by the viewer.
 - **The bundle lives in its own Drive folder**, "Open Poly shared links",
   tagged `openpolyKind=share`. That is NOT `doc`, so sync never lists a bundle
   as a document, and the folder sits outside the synced "Open Poly" tree.
@@ -60,7 +69,7 @@ their own documents. Nobody can edit anything through a link.
 | Stop sharing                                                         | The server deletes the permission and both KV records and clears this colo's cache entry. The client trashes the bundle file. Other colos may serve the old copy for up to 60 s.                 |
 | Owner removes Open Poly from their Google account                    | Public files stay public, and the link keeps working until it's stopped from Drive. The Share dialog says so.                                                                                    |
 | Viewer is the owner                                                  | Nothing special: the viewer is anonymous. Copying makes new documents.                                                                                                                           |
-| Heavy documents                                                      | Bundles carry no meshes, so the viewer rebuilds them in its kernel. This is slow for STEP-heavy models. Later: a preview mesh in the bundle.                                                     |
+| Heavy documents                                                      | The bundle carries the parts' meshes, so nothing is built to show them. Checking interference and opening a part still build what they need.                                                     |
 | Viral link vs the free tier                                          | Each view runs a Function (100k/day for the whole account, shared with Drive sync). Mitigations: Cache API (saves KV reads and Drive calls) and a per-link rate limit (TODO). Then Workers Paid. |
 | Search engines                                                       | `X-Robots-Tag: noindex` and `<meta name="robots">` on `/view/*`, `noindex` on `/api/view`. Not disallowed in `robots.txt`, so link previewers that obey it still fetch cards.                    |
 
@@ -224,8 +233,8 @@ their own documents. Nobody can edit anything through a link.
       use up sync's allowance. First check that the view cache really hits
       on the deployed site.
 - [x] Link preview cards: `/view/<id>` is a Function that names the
-      document in the page's `og:`/`twitter:` tags and inlines the bundle (so a
-      view is still one Function run). The picture is a 1200×630 JPEG of the
+      document in the page's `og:`/`twitter:` tags and inlines a bundle that has
+      no meshes. The picture is a 1200×630 JPEG of the
       model alone (no grid, axes or datum planes), from the owner's current
       angle but framed tightly on its geometry (Viewport `captureCard`), taken
       on Create/Update and kept in the bundle
@@ -234,7 +243,7 @@ their own documents. Nobody can edit anything through a link.
       `/og.png` on every card). `robots.txt` no longer disallows `/view/`
       (`noindex` does that job, and X skips cards for disallowed pages).
       Checked on WhatsApp (drive-test); Slack, X and iMessage untried.
-- [ ] Preview mesh in the bundle for an instant first paint
+- [x] The parts' meshes in the bundle, so a link opens without building them
 - [x] One pass against REAL Google (drive-test): `permissions.create` under
       `drive.file`, the API-key read of a public file (the viewer only ever
       reads that way), no resource keys on files we create, and a stopped

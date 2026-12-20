@@ -4,6 +4,8 @@ import { createAssembly } from "../assembly/assembly";
 import type { StoredDoc } from "../storage/db";
 import type { AssemblyDoc } from "../assembly/types";
 import { buildBundle, keptMeshes, parseBundle, remapBundle, serializeBundle, latestMemberEdit } from "./bundle";
+import { bundleHead } from "./bundleHead";
+import { packMeshes } from "./meshPack";
 
 const IDENTITY = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
 
@@ -94,5 +96,57 @@ describe("keptMeshes", () => {
   });
   it("never applies to an assembly", () => {
     expect(keptMeshes({ ...assemblyOf("x", ["a"]), meshes }, assemblyOf("x", ["a"]))).toBeUndefined();
+  });
+});
+
+describe("meshes in a share bundle", () => {
+  const mesh = {
+    name: "p",
+    build: 1,
+    faces: {
+      vertices: new Float32Array([0.1, 0, 0, 10.123456, 0, 0, 0, 7.7, 0, 0, 0, -3]),
+      triangles: new Uint32Array([0, 1, 2, 3, 1, 0]),
+      normals: new Float32Array([0, 0, 1, 0, 0, 1, 0.6, 0.8, 0, -1, 0, 0]),
+      faceGroups: [
+        { start: 0, count: 6, faceId: 4, name: "p/side0", surface: { kind: "cylinder" as const, radius: 5 } },
+      ],
+    },
+    edges: { lines: new Float32Array([0, 0, 0, 1, 2, 3]), edgeGroups: [{ start: 0, count: 2, edgeId: 9, name: "e" }] },
+  };
+  const built = (id: string): StoredDoc => ({ ...part(id), meshes: [{ id: "ext1", mesh }] });
+
+  it("come back as they were built", async () => {
+    const out = await buildBundle("a", store(assemblyOf("a", ["p1", "p2"]), built("p1"), part("p2")));
+    const parsed = parseBundle(serializeBundle(out!.bundle));
+    const got = parsed.docs.get("p1")!.meshes![0];
+    expect(got.id).toBe("ext1");
+    expect({ ...got.mesh, faces: { ...got.mesh.faces, normals: null } }).toEqual({
+      ...mesh,
+      faces: { ...mesh.faces, normals: null },
+    });
+    got.mesh.faces.normals!.forEach((n, i) => expect(n).toBeCloseTo(mesh.faces.normals[i], 4));
+    expect(parsed.docs.get("p2")!.meshes).toBeUndefined();
+    const copy = remapBundle(parsed, () => crypto.randomUUID());
+    expect(copy.docs.filter((d) => d.doc.meshes).map((d) => d.sourceId)).toEqual(["p1"]);
+  });
+
+  it("are cut off without parsing them, whatever the documents say", async () => {
+    const rec = { ...built("p1"), name: 'x","meshes":"y' };
+    const { bundle } = (await buildBundle("p1", store(rec), 42))!;
+    const text = serializeBundle({ ...bundle, thumbnail: "data:," });
+    const { head, hasMeshes } = bundleHead(text);
+    expect(hasMeshes).toBe(true);
+    expect(JSON.parse(head)).toEqual({ ...bundle, thumbnail: "data:,", meshes: undefined });
+    const { meshes: _m, ...plain } = bundle;
+    expect(bundleHead(serializeBundle(plain))).toEqual({ head: JSON.stringify(plain), hasMeshes: false });
+  });
+
+  it("are left out when damaged, and the documents still open", async () => {
+    const { bundle } = (await buildBundle("p1", store(built("p1"))))!;
+    const bad = { ...mesh, faces: { ...mesh.faces, triangles: new Uint32Array([0, 1, 99]) } };
+    for (const meshes of ["nope", bundle.meshes!.slice(0, -40), packMeshes({ p1: [{ id: "ext1", mesh: bad }] })]) {
+      const parsed = parseBundle(serializeBundle({ ...bundle, meshes }));
+      expect(parsed.docs.get("p1")!.meshes).toBeUndefined();
+    }
   });
 });

@@ -85,6 +85,14 @@ describe("share link page", () => {
     expect(inline.thumbnail).toBeUndefined();
   });
 
+  it("leaves a bundle with meshes for the viewer to fetch, and starts that fetch", async () => {
+    const { env, deps } = served(bundle({ meshes: "AAAA" }));
+    const html = await (await handleViewPage(new Request(`${ORIGIN}/view/${ID}`), env, deps)).text();
+    expect(html).toContain(`<link rel="preload" as="fetch" href="/api/view/${ID}" crossorigin />`);
+    expect(html).not.toContain('id="openpoly-share"');
+    expect(metas(html, "og:title")[0]).toContain("Rover");
+  });
+
   it("falls back to the stock picture when the bundle has none", async () => {
     const { env, deps } = served(bundle({ thumbnail: undefined }));
     const html = await (await handleViewPage(new Request(`${ORIGIN}/view/${ID}`), env, deps)).text();

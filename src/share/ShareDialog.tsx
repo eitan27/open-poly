@@ -5,7 +5,8 @@ import { Modal } from "../ui/Modal";
 import type { DriveSync } from "../sync/useDriveSync";
 import type { RemoteShare } from "../sync/driveApi";
 import { loadDoc } from "../storage/db";
-import { latestMemberEdit } from "./bundle";
+import { readSource, type BuildDocument } from "../assembly/useAssemblySources";
+import { latestMemberEdit, shareMembers } from "./bundle";
 import { SHARE_PREVIEW_THUMBNAIL } from "./previewConfig";
 import { findShare, prepareShare, publishShare, shareUrl, stopShare } from "./shareClient";
 import "../ui/DocumentsDialog.css";
@@ -19,6 +20,8 @@ interface Props {
   drive: DriveSync;
   /** Persist the open document, so the bundle has its latest edits. */
   flushSave: () => Promise<void>;
+  /** Builds a part that has no current build here, so the link carries one. */
+  build: BuildDocument | null;
   /** The link preview picture of the current view (thumbnail.ts), or null. */
   captureThumbnail: () => Promise<string | null>;
   onClose: () => void;
@@ -41,6 +44,7 @@ export function ShareDialog({
   isAssembly,
   drive,
   flushSave,
+  build,
   captureThumbnail,
   onClose,
   onManage,
@@ -80,9 +84,19 @@ export function ShareDialog({
     if (!api) return;
     const existing = state.kind === "shared" ? state.share : null;
     setError(null);
-    setState({ kind: "busy", what: existing ? "Updating the shared version…" : "Creating the link…" });
+    const what = existing ? "Updating the shared version…" : "Creating the link…";
+    setState({ kind: "busy", what });
     try {
       await flushSave();
+      // A part that can't be built is shared without a build, not held back.
+      const root = await loadDoc(docId);
+      const parts = root?.assembly ? shareMembers(root).slice(1) : [];
+      for (const [i, id] of parts.entries()) {
+        await readSource(id, build, (name) =>
+          setState({ kind: "busy", what: `Building part ${i + 1} of ${parts.length}: ${name}…` }),
+        );
+      }
+      setState({ kind: "busy", what });
       const built = await prepareShare(docId);
       if (!built) throw new Error("This document couldn't be read.");
       if (built.missing.length && !allowMissing) {

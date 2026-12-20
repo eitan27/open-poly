@@ -2,13 +2,15 @@
 // JSON file holding the shared document and, for an assembly, every part
 // document it places, so a link never depends on the parts' own Drive files
 // being public. Each entry is the ordinary `.openpoly.json` envelope
-// (storage/docFile.ts): no meshes, no folders, nothing device-local.
+// (storage/docFile.ts): no folders, nothing device-local. Beside them go the
+// parts' built meshes (meshPack.ts), so a viewer shows the model unbuilt.
 //
 // Pure code (no DOM/IDB): building takes a loader, so it's Node-testable.
 import type { Document } from "../document/types";
 import type { AssemblyDoc } from "../assembly/types";
 import type { StoredDoc } from "../storage/db";
 import { docFileOf, validateDocFile, type DocFile } from "../storage/docFile";
+import { packMeshes, unpackMeshes, type BodyMeshes } from "./meshPack";
 
 export const SHARE_FORMAT = "openpoly-share";
 export const SHARE_VERSION = 1;
@@ -25,12 +27,18 @@ export interface ShareBundle {
    *  when it was shared (previewConfig.ts). Absent when that's switched off
    *  or the capture failed; the viewer ignores it. */
   thumbnail?: string;
+  /** Each part document's built meshes, packed (meshPack.ts). Absent from links
+   *  made before they were sent: the viewer builds those. Must stay the LAST
+   *  key: the server cuts it off without parsing it (bundleHead.ts). */
+  meshes?: string;
 }
 
 export interface BundleDoc {
   name: string;
   doc: Document;
   assembly?: AssemblyDoc;
+  /** A part's built meshes, if the link carries them. */
+  meshes?: BodyMeshes;
 }
 
 export interface ParsedBundle {
@@ -63,6 +71,7 @@ export async function buildBundle(
   if (!root) return null;
   const docs: Record<string, DocFile> = {};
   const missing: string[] = [];
+  const built: Record<string, BodyMeshes> = {};
   let latestEdit = 0;
   for (const id of shareMembers(root)) {
     const rec = id === rootId ? root : await load(id);
@@ -71,10 +80,18 @@ export async function buildBundle(
       continue;
     }
     docs[id] = docFileOf(rec.name, rec.doc, rec.assembly);
+    if (rec.meshes?.length && !rec.assembly) built[id] = rec.meshes;
     latestEdit = Math.max(latestEdit, rec.updatedAt);
   }
   return {
-    bundle: { format: SHARE_FORMAT, version: SHARE_VERSION, root: rootId, sharedAt: now, docs },
+    bundle: {
+      format: SHARE_FORMAT,
+      version: SHARE_VERSION,
+      root: rootId,
+      sharedAt: now,
+      docs,
+      ...(Object.keys(built).length ? { meshes: packMeshes(built) } : {}),
+    },
     missing,
     latestEdit,
   };
@@ -94,7 +111,8 @@ export async function latestMemberEdit(
 }
 
 export function serializeBundle(bundle: ShareBundle): string {
-  return JSON.stringify(bundle);
+  const { meshes, ...rest } = bundle;
+  return JSON.stringify(meshes ? { ...rest, meshes } : rest);
 }
 
 /** Parse + validate. Throws a readable error; never returns a bundle whose
@@ -117,7 +135,12 @@ export function parseBundle(text: string): ParsedBundle {
     throw new Error("This shared document is missing or corrupt.");
   }
   const docs = new Map<string, BundleDoc>();
-  for (const [id, file] of Object.entries(b.docs)) docs.set(id, validateDocFile(file));
+  const built = typeof b.meshes === "string" ? unpackMeshes(b.meshes) : null;
+  for (const [id, file] of Object.entries(b.docs)) {
+    const doc = validateDocFile(file);
+    const meshes = doc.assembly ? undefined : built?.get(id);
+    docs.set(id, meshes ? { ...doc, meshes } : doc);
+  }
   return { root: b.root, sharedAt: typeof b.sharedAt === "number" ? b.sharedAt : 0, docs };
 }
 

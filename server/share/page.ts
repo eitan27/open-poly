@@ -2,14 +2,16 @@
 //
 // GET /view/<id> → the app's index.html, with the link's own preview card
 // (title, description, picture) in place of the site-wide one, because link
-// previewers read the HTML and never run the app. The bundle rides along
-// inline, so the viewer needn't fetch /api/view itself: one Function run per
-// view, as before there was a page Function.
+// previewers read the HTML and never run the app. A bundle without meshes rides
+// along inline, so the viewer needn't fetch /api/view itself. One with them is
+// too big to hold the page up for: the page only tells the browser to start
+// fetching it, and the app shows that it's loading.
 //
 // GET /api/preview/<id>.jpg → the picture saved in the bundle, when
 // previewConfig.ts has pictures on.
 //
 // Both read the bundle through handleViewRequest, so they share its cache.
+import { bundleHead } from "../../src/share/bundleHead";
 import { SHARE_PREVIEW_THUMBNAIL, THUMBNAIL_MAX_CHARS } from "../../src/share/previewConfig";
 import { SHARE_ID_RE } from "./share";
 import { handleViewRequest, type ViewDeps, type ViewEnv } from "./view";
@@ -32,8 +34,9 @@ interface Preview {
   parts: number;
   sharedAt: number;
   thumbnail: string | null;
-  /** The bundle as served to the viewer, without the picture. */
-  inline: string;
+  /** The bundle as served to the viewer, without the picture. Null when it
+   *  carries meshes: the viewer fetches it. */
+  inline: string | null;
 }
 
 /** What a card needs from a bundle, or null if it isn't one. */
@@ -45,8 +48,9 @@ export function previewOf(text: string): Preview | null {
     docs?: Record<string, { name?: unknown; assembly?: { instances?: unknown[] } }>;
     thumbnail?: unknown;
   };
+  const { head, hasMeshes } = bundleHead(text);
   try {
-    b = JSON.parse(text);
+    b = JSON.parse(head);
   } catch {
     return null;
   }
@@ -60,7 +64,7 @@ export function previewOf(text: string): Preview | null {
     parts: Array.isArray(root.assembly?.instances) ? root.assembly.instances.length : 0,
     sharedAt: typeof b.sharedAt === "number" ? b.sharedAt : 0,
     thumbnail,
-    inline: thumbnail ? JSON.stringify(rest) : text,
+    inline: hasMeshes ? null : thumbnail ? JSON.stringify(rest) : text,
   };
 }
 
@@ -111,7 +115,10 @@ export function renderViewPage(html: string, preview: Preview | null, opts: { or
     tag("property", "og:image:height", "630"),
     tag("property", "og:image:alt", picture.alt),
     tag("name", "twitter:card", "summary_large_image"),
-    preview
+    preview?.inline === null
+      ? `<link rel="preload" as="fetch" href="/api/view/${escapeAttr(opts.id)}" crossorigin />`
+      : "",
+    preview?.inline
       ? `<script type="application/json" id="${INLINE_BUNDLE_ID}" data-id="${escapeAttr(opts.id)}">${scriptSafe(preview.inline)}</script>`
       : "",
   ]
