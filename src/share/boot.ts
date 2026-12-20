@@ -33,9 +33,10 @@ export async function loadShareIntoViewer(id: string): Promise<{ name: string }>
       createdAt: at,
       updatedAt: at,
     };
-    // A reload of the link: a part already built here keeps its build, so
-    // only parts that are new or changed since then are built again.
-    const meshes = keptMeshes(await loadDoc(docId).catch(() => undefined), record);
+    // Built when it was shared. From a link that doesn't carry its meshes, a
+    // part built here before keeps that build, so a reload builds only parts
+    // that are new or changed since.
+    const meshes = d.meshes ?? keptMeshes(await loadDoc(docId).catch(() => undefined), record);
     await putDoc(meshes ? { ...record, meshes } : record);
   }
   setActiveDocId(parsed.root);
@@ -93,6 +94,7 @@ export async function copyBundleIntoWorkspace(
       name,
       doc,
       ...(d.assembly ? { assembly: d.assembly } : {}),
+      ...(d.meshes ? { meshes: d.meshes } : {}),
       createdAt: now,
       updatedAt: now,
     });

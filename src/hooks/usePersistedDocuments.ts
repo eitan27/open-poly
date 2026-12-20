@@ -67,6 +67,9 @@ export interface UsePersistedDocumentsParams {
   resetAssembly: (assembly: AssemblyDoc | null) => void;
   rawMeshes: RawMesh[];
   setRawMeshes: (meshes: RawMesh[]) => void;
+  /** The document `rawMeshes` were built from (null: none, or not known). A
+   *  save whose doc isn't this one marks its meshes stale (StoredDoc). */
+  meshesBuiltFor: RefObject<Document | null>;
   /** Bumped each time a kernel regen settles; drives the thumbnail refresh. */
   regenSettledSeq: number;
   sectionView: SectionViewState;
@@ -124,6 +127,7 @@ export function usePersistedDocuments({
   resetAssembly,
   rawMeshes,
   setRawMeshes,
+  meshesBuiltFor,
   regenSettledSeq,
   sectionView,
   setSectionView,
@@ -145,6 +149,13 @@ export function usePersistedDocuments({
   resetAssemblyRef.current = resetAssembly;
   const setRawMeshesRef = useRef(setRawMeshes);
   setRawMeshesRef.current = setRawMeshes;
+  /** Meshes from a record go up with the doc they were saved beside, unless
+   *  they were stale then too. */
+  const adoptMeshes = (record: StoredDoc, doc: Document) => {
+    meshesBuiltFor.current = record.meshes?.length && !record.meshesStale ? doc : null;
+  };
+  const adoptMeshesRef = useRef(adoptMeshes);
+  adoptMeshesRef.current = adoptMeshes;
   const setSectionViewRef = useRef(setSectionView);
   setSectionViewRef.current = setSectionView;
   const setSelectionRef = useRef(setSelection);
@@ -228,6 +239,7 @@ export function usePersistedDocuments({
             // then swaps in fresh meshes when it settles. Without this the
             // viewport stays blank until that full rebuild finishes.
             if (record.meshes?.length) setRawMeshesRef.current(record.meshes);
+            adoptMeshesRef.current(record, migrated);
             resetDoc(migrated);
             resetAssemblyRef.current(migratedAssembly);
             setSectionViewRef.current(record.sectionView ?? DEFAULT_SECTION_VIEW);
@@ -264,7 +276,9 @@ export function usePersistedDocuments({
     if (!persistLoaded) return;
     const t = setTimeout(() => {
       putDoc(
-        workingRecord(docIdRef.current!, docName, doc, assembly, docCreatedAtRef.current, rawMeshes, sectionView),
+        workingRecord(docIdRef.current!, docName, doc, assembly, docCreatedAtRef.current, rawMeshes, sectionView, {
+          stale: meshesBuiltFor.current !== doc,
+        }),
       ).catch((err) => console.warn("autosave failed:", err));
     }, 600);
     return () => clearTimeout(t);
@@ -288,7 +302,9 @@ export function usePersistedDocuments({
     if (!persistLoaded) return Promise.resolve();
     lastFlushedRef.current = { doc, assembly, name: docName };
     return putDoc(
-      workingRecord(docIdRef.current!, docName, doc, assembly, docCreatedAtRef.current, rawMeshes, sectionView),
+      workingRecord(docIdRef.current!, docName, doc, assembly, docCreatedAtRef.current, rawMeshes, sectionView, {
+        stale: meshesBuiltFor.current !== doc,
+      }),
     ).catch((err) => console.warn("flush save failed:", err));
   }, [doc, assembly, docName, rawMeshes, persistLoaded, sectionView]);
 
@@ -346,14 +362,13 @@ export function usePersistedDocuments({
   // Refresh the thumbnail when a regen settles, at most once per 30 s per
   // document (never per keystroke — regens can settle several times a second
   // while dragging a dimension). Switch-away also captures (see openDocument).
-  // Set when a document is switched in: its first settle frames it (Home view),
-  // so the model starts in view and so does its thumbnail — the camera would
-  // otherwise keep the previous document's framing. Not on boot (the default
-  // camera is what it was), and not when sync swaps in a new version of the
-  // open document (the camera stays where the user left it). A share link's
-  // viewer does frame on boot: a visitor has no camera of their own to keep,
-  // and should open on the model as Home (H) shows it.
-  const fitOnSettleRef = useRef(READ_ONLY);
+  // Set when a document is loaded or switched in: its first settle frames it
+  // (Home view), so the model starts in view and so does its thumbnail. On boot
+  // too: the camera isn't saved, so it would start at the default view about
+  // the origin, where a large or off-centre model is out of frame. Not when
+  // sync swaps in a new version of the open document (the camera stays where
+  // the user left it).
+  const fitOnSettleRef = useRef(true);
   useEffect(() => {
     if (!persistLoaded || regenSettledSeq === 0) return;
     const id = docIdRef.current!;
@@ -416,6 +431,7 @@ export function usePersistedDocuments({
       setActiveDocId(record.id);
       setSelectionRef.current([]);
       setRawMeshesRef.current(record.meshes ?? []);
+      adoptMeshesRef.current(record, migrated);
       resetDoc(migrated); // clears undo history — a document boundary
       resetAssemblyRef.current(migratedAssembly);
       fitOnSettleRef.current = true;
@@ -788,12 +804,13 @@ function workingRecord(
   createdAt: number,
   meshes: RawMesh[],
   sectionView: SectionViewState,
+  { stale }: { stale: boolean },
 ): StoredDoc {
   return {
     id,
     name,
     doc,
-    ...(assembly ? { assembly } : { meshes }),
+    ...(assembly ? { assembly } : { meshes, ...(stale && meshes.length ? { meshesStale: true as const } : {}) }),
     updatedAt: Date.now(),
     createdAt,
     sectionView,

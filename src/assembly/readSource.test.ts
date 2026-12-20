@@ -52,6 +52,23 @@ describe("readSource", () => {
     expect((await loadDoc("p"))?.meshes?.[0].mesh.name).toBe("saved");
   });
 
+  it("builds a part once for two that want it at the same time", async () => {
+    await save();
+    let finish = () => {};
+    const slow = vi.fn(async () => {
+      await new Promise<void>((done) => (finish = done));
+      return build();
+    });
+    const first = readSource("p", slow);
+    await vi.waitFor(() => expect(slow).toHaveBeenCalled());
+    const building = vi.fn();
+    const second = readSource("p", slow, building);
+    await vi.waitFor(() => expect(building).toHaveBeenCalled());
+    finish();
+    expect([shown(await first), shown(await second)]).toEqual([["new"], ["new"]]);
+    expect(slow).toHaveBeenCalledTimes(1);
+  });
+
   it("reports a part that was never built and can't be", async () => {
     await save();
     expect(await readSource("p", null)).toMatchObject({ status: "building" });

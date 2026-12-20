@@ -4,6 +4,7 @@
 // Every view runs this Function, cached or not: Pages has no cache in front of
 // Functions. The Cache API still saves the KV read and the Drive call, and
 // browsers keep the answer for 60 s, so a refresh costs nothing.
+import { readBundleHead } from "../../src/share/bundleHead";
 import type { KVLike } from "../drive/kv";
 import { handleMockDrive } from "../drive/mockDrive";
 import { blockedKey, isDriveBusy, SHARE_ID_RE, viewCacheKey, type ShareRecord } from "./share";
@@ -59,7 +60,7 @@ export async function handleViewRequest(request: Request, env: ViewEnv, deps: Vi
   // Drive call when the bundle is cached, and the browser downloads bytes.
   if (url.searchParams.has("version")) {
     try {
-      const { sharedAt } = (await bundle.json()) as { sharedAt?: unknown };
+      const { sharedAt } = JSON.parse((await readBundleHead(bundle.body)).head) as { sharedAt?: unknown };
       return json(200, { sharedAt: typeof sharedAt === "number" ? sharedAt : 0 });
     } catch {
       return json(502, { error: "upstream" });

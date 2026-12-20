@@ -37,8 +37,12 @@ async function person(label, path = "") {
   });
   const page = await context.newPage();
   page.on("pageerror", (e) => console.log(`[${label} pageerror] ${e.message}`));
+  const who = { label, context, page, partBuilds: 0 };
+  page.on("console", (m) => {
+    if (/built a part in its own worker/.test(m.text())) who.partBuilds++;
+  });
   await page.goto(new globalThis.URL(path, URL).toString(), { waitUntil: "domcontentloaded" });
-  return { label, context, page };
+  return who;
 }
 
 async function ready(page) {
@@ -290,26 +294,18 @@ check(
     (await third.page.locator(".build-progress").count()) === 0,
 );
 check("the assembly opens in the viewer", (await title(third.page)) === "Rig");
+check("…from the meshes in the link: no part is built", third.partBuilds === 0, `${third.partBuilds} part builds`);
 const rows = await third.page.locator(".asm-row, [class*='asm-'] .row-name, .asm-instance").count();
 const warn = await third.page.getByText("⚠").count();
 check("…its instance resolves (no missing-part warning)", warn === 0, `rows=${rows} warnings=${warn}`);
-// Reloading the link keeps what this viewer built (share/bundle.ts keptMeshes):
-// the parts aren't built again.
 {
-  let rebuilt = 0;
-  const count = (m) => {
-    if (/built a part in its own worker/.test(m.text())) rebuilt++;
-  };
-  await third.page.waitForTimeout(1000); // the first load's builds saved
-  third.page.on("console", count);
   await third.page.reload({ waitUntil: "domcontentloaded" });
   await ready(third.page);
   await third.page.waitForTimeout(1500);
-  third.page.off("console", count);
   check(
-    "reloading the link doesn't build its parts again",
-    rebuilt === 0 && (await title(third.page)) === "Rig" && (await third.page.getByText("⚠").count()) === 0,
-    `${rebuilt} part builds`,
+    "reloading the link builds no part either",
+    third.partBuilds === 0 && (await title(third.page)) === "Rig" && (await third.page.getByText("⚠").count()) === 0,
+    `${third.partBuilds} part builds`,
   );
 }
 check(

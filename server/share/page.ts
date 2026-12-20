@@ -2,14 +2,16 @@
 //
 // GET /view/<id> → the app's index.html, with the link's own preview card
 // (title, description, picture) in place of the site-wide one, because link
-// previewers read the HTML and never run the app. The bundle rides along
-// inline, so the viewer needn't fetch /api/view itself: one Function run per
-// view, as before there was a page Function.
+// previewers read the HTML and never run the app. A bundle without meshes rides
+// along inline, so the viewer needn't fetch /api/view itself. One with them is
+// too big to hold the page up for: the page only tells the browser to start
+// fetching it, and the app shows that it's loading.
 //
 // GET /api/preview/<id>.jpg → the picture saved in the bundle, when
 // previewConfig.ts has pictures on.
 //
 // Both read the bundle through handleViewRequest, so they share its cache.
+import { bundleHead, readBundleHead } from "../../src/share/bundleHead";
 import { SHARE_PREVIEW_THUMBNAIL, THUMBNAIL_MAX_CHARS } from "../../src/share/previewConfig";
 import { SHARE_ID_RE } from "./share";
 import { handleViewRequest, type ViewDeps, type ViewEnv } from "./view";
@@ -32,35 +34,51 @@ interface Preview {
   parts: number;
   sharedAt: number;
   thumbnail: string | null;
-  /** The bundle as served to the viewer, without the picture. */
-  inline: string;
+  /** The bundle as served to the viewer, without the picture. Null when it
+   *  carries meshes: the viewer fetches it. */
+  inline: string | null;
 }
 
 /** What a card needs from a bundle, or null if it isn't one. */
-export function previewOf(text: string): Preview | null {
+export function previewOf(text: string, meshesCut = false): Preview | null {
   let b: {
     format?: unknown;
     root?: unknown;
     sharedAt?: unknown;
+    card?: { name?: unknown; isAssembly?: unknown; parts?: unknown };
     docs?: Record<string, { name?: unknown; assembly?: { instances?: unknown[] } }>;
     thumbnail?: unknown;
   };
+  const cut = bundleHead(text);
+  const head = cut.head;
+  // `text` may be a head already (loadPreview): its meshes were cut off before.
+  const hasMeshes = cut.hasMeshes || meshesCut;
   try {
-    b = JSON.parse(text);
+    b = JSON.parse(head);
   } catch {
     return null;
   }
-  if (!b || b.format !== "openpoly-share" || typeof b.root !== "string" || !b.docs?.[b.root]) return null;
-  const root = b.docs[b.root];
+  if (!b || b.format !== "openpoly-share" || typeof b.root !== "string") return null;
   const thumbnail = typeof b.thumbnail === "string" ? b.thumbnail : null;
+  const sharedAt = typeof b.sharedAt === "number" ? b.sharedAt : 0;
+  const nameOf = (n: unknown) => (typeof n === "string" && n.trim() ? n.trim() : "Untitled");
+  // A link with a card: the head stops before the documents, and the viewer
+  // fetches the bundle itself.
+  const card = b.card;
+  if (card && typeof card === "object") {
+    const parts = typeof card.parts === "number" && card.parts >= 0 ? Math.floor(card.parts) : 0;
+    return { name: nameOf(card.name), isAssembly: card.isAssembly === true, parts, sharedAt, thumbnail, inline: null };
+  }
+  if (!b.docs?.[b.root]) return null;
+  const root = b.docs[b.root];
   const { thumbnail: _omit, ...rest } = b;
   return {
-    name: typeof root.name === "string" && root.name.trim() ? root.name.trim() : "Untitled",
+    name: nameOf(root.name),
     isAssembly: !!root.assembly,
     parts: Array.isArray(root.assembly?.instances) ? root.assembly.instances.length : 0,
-    sharedAt: typeof b.sharedAt === "number" ? b.sharedAt : 0,
+    sharedAt,
     thumbnail,
-    inline: thumbnail ? JSON.stringify(rest) : text,
+    inline: hasMeshes ? null : thumbnail ? JSON.stringify(rest) : text,
   };
 }
 
@@ -111,7 +129,10 @@ export function renderViewPage(html: string, preview: Preview | null, opts: { or
     tag("property", "og:image:height", "630"),
     tag("property", "og:image:alt", picture.alt),
     tag("name", "twitter:card", "summary_large_image"),
-    preview
+    preview?.inline === null
+      ? `<link rel="preload" as="fetch" href="/api/view/${escapeAttr(opts.id)}" crossorigin />`
+      : "",
+    preview?.inline
       ? `<script type="application/json" id="${INLINE_BUNDLE_ID}" data-id="${escapeAttr(opts.id)}">${scriptSafe(preview.inline)}</script>`
       : "",
   ]
@@ -134,10 +155,13 @@ const pageHeaders = {
   "x-content-type-options": "nosniff",
 };
 
-/** The bundle behind a link, through /api/view's cache; null if it's gone. */
-async function loadBundle(origin: string, id: string, env: ViewEnv, deps: ViewDeps): Promise<string | null> {
+/** What a card needs from the bundle behind a link, through /api/view's cache:
+ *  read only as far as its meshes. Null if it's gone or isn't a bundle. */
+async function loadPreview(origin: string, id: string, env: ViewEnv, deps: ViewDeps): Promise<Preview | null> {
   const res = await handleViewRequest(new Request(`${origin}/api/view/${id}`), env, deps);
-  return res.ok ? res.text() : null;
+  if (!res.ok) return null;
+  const { head, hasMeshes } = await readBundleHead(res.body);
+  return previewOf(head, hasMeshes);
 }
 
 export async function handleViewPage(request: Request, env: PageEnv, deps: ViewDeps = {}): Promise<Response> {
@@ -148,8 +172,7 @@ export async function handleViewPage(request: Request, env: PageEnv, deps: ViewD
   const id = url.pathname.replace(/^\/view\/?/, "").replace(/\/$/, "");
   let preview: Preview | null = null;
   if (SHARE_ID_RE.test(id)) {
-    const text = await loadBundle(url.origin, id, env, deps).catch(() => null);
-    preview = text ? previewOf(text) : null;
+    preview = await loadPreview(url.origin, id, env, deps).catch(() => null);
   }
   return new Response(renderViewPage(html, preview, { origin: url.origin, id }), { headers: pageHeaders });
 }
@@ -160,8 +183,7 @@ export async function handlePreviewImage(request: Request, env: ViewEnv, deps: V
   const url = new URL(request.url);
   const id = url.pathname.replace(/^\/api\/preview\//, "").replace(/\.jpg$/, "");
   if (!SHARE_ID_RE.test(id)) return notFound();
-  const text = await loadBundle(url.origin, id, env, deps).catch(() => null);
-  const data = text ? previewOf(text)?.thumbnail : null;
+  const data = (await loadPreview(url.origin, id, env, deps).catch(() => null))?.thumbnail;
   const m =
     data && data.length <= THUMBNAIL_MAX_CHARS ? /^data:image\/jpeg;base64,([A-Za-z0-9+/=]+)$/.exec(data) : null;
   if (!m) return notFound();

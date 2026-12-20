@@ -85,6 +85,14 @@ describe("share link page", () => {
     expect(inline.thumbnail).toBeUndefined();
   });
 
+  it("leaves a bundle with meshes for the viewer to fetch, and starts that fetch", async () => {
+    const { env, deps } = served(bundle({ meshes: "AAAA" }));
+    const html = await (await handleViewPage(new Request(`${ORIGIN}/view/${ID}`), env, deps)).text();
+    expect(html).toContain(`<link rel="preload" as="fetch" href="/api/view/${ID}" crossorigin />`);
+    expect(html).not.toContain('id="openpoly-share"');
+    expect(metas(html, "og:title")[0]).toContain("Rover");
+  });
+
   it("falls back to the stock picture when the bundle has none", async () => {
     const { env, deps } = served(bundle({ thumbnail: undefined }));
     const html = await (await handleViewPage(new Request(`${ORIGIN}/view/${ID}`), env, deps)).text();
@@ -99,6 +107,21 @@ describe("share link page", () => {
       expect(html).not.toContain('id="openpoly-share"');
       expect(html).toContain('<div id="root"></div>');
     }
+  });
+
+  it("reads a link's card, not its documents, and leaves the bundle for the viewer", () => {
+    const p = previewOf(
+      JSON.stringify({
+        format: "openpoly-share",
+        root: "a",
+        sharedAt: 7,
+        card: { name: " Rig ", isAssembly: true, parts: 12 },
+      }),
+    )!;
+    expect(p).toMatchObject({ name: "Rig", isAssembly: true, parts: 12, sharedAt: 7, inline: null });
+    const html = renderViewPage(HTML, p, { origin: ORIGIN, id: ID });
+    expect(metas(html, "og:description")[0]).toMatch(/^A 3D assembly of 12 parts/);
+    expect(html).not.toContain('id="openpoly-share"');
   });
 
   it("names a single part as a part", () => {
