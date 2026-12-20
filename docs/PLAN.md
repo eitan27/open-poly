@@ -8,15 +8,15 @@ what shipped when.
 
 ## Stack
 
-| Layer       | Choice                                                                  |
-| ----------- | ----------------------------------------------------------------------- |
-| Kernel      | OCCT via `opencascade.js`, accelerated by `replicad`, behind our facade |
-| Render      | three.js (plain, not r3f — direct control of picking)                   |
-| Constraints | `planegcs` (FreeCAD's GCS, WASM)                                        |
-| UI          | React + TypeScript, Vite                                                |
-| State       | `useState` + a custom `useHistory` (document is one immutable value)    |
-| Storage     | IndexedDB directly (`src/storage/db.ts`), no Dexie                      |
-| Concurrency | Kernel + solver in a Web Worker; transfer ArrayBuffers, don't copy      |
+| Layer       | Choice                                                                |
+| ----------- | --------------------------------------------------------------------- |
+| Kernel      | OCCT 8 (`replicad-opencascadejs`), with `replicad`, behind our facade |
+| Render      | three.js (plain, not r3f — direct control of picking)                 |
+| Constraints | `planegcs` (FreeCAD's GCS, WASM)                                      |
+| UI          | React + TypeScript, Vite                                              |
+| State       | `useState` + a custom `useHistory` (document is one immutable value)  |
+| Storage     | IndexedDB directly (`src/storage/db.ts`), no Dexie                    |
+| Concurrency | Kernel + solver in a Web Worker; transfer ArrayBuffers, don't copy    |
 
 **Why a B-rep kernel:** faces/edges/vertices must be first-class selectable
 topology — "click this face, fillet that edge" is the whole UX, and mesh/CSG
@@ -102,128 +102,14 @@ manifest file was rejected: every device would conflict on it). Left:
 - Project: vertex projection is best-effort (re-projects a stored world point,
   doesn't track the source body); no agent op.
 
-**Mechanical features** (branch `feat/clearance-holes-screws`, 2026-11-15). In
-order; each is its own commit:
-
-1. **Clearance offset** — DONE. Boolean subtract takes `offset` (each tool is
-   grown by it before cutting, via `MakeOffsetShape` with an INTERSECTION join
-   so planar tools stay planar; freeform lofted tools fail with a clear message)
-   and `keepTools`. Extrude Remove takes `offset` (the tool prism is offset in
-   3D, then trimmed back flush with both cap planes, so the cut widens but its
-   depth stays exact). Not added to Union/Intersect/Shell/Pattern/Mirror/
-   Transform: none of them cut a fitted cavity.
-2. **Hole** — DONE. Simple / counterbore / countersink / tapped (cosmetic
-   thread), ISO metric M2–M12 table (`geom/metricFasteners.ts`) with Close /
-   Normal / Loose clearance fits or a custom size, blind (with a drill point,
-   0° = flat) or through all. Placed at every point entity and circle centre of
-   a chosen sketch, drilled against the sketch normal into a chosen body.
-   Kernel: one faceted solid of revolution per centre (planar quads between
-   rings on the shared circle stations, cones as triangles), welded and cut.
-   Dialog has a to-scale cross-section diagram; focusing a field (or hovering
-   it) lights its dimension, clicking a dimension focuses its field. Agent op
-   `addHole`. Shortcut D. Not done: up-to-next extent, picking a subset of the
-   sketch's points, inch sizes.
-3. **Gear diagram** — DONE. The Gear dialog draws the whole gear as built
-   and one tooth zoomed (turned tip-up) with tip / pitch / base / root circles
-   and the pressure angle at the pitch point; same highlight/click-to-focus
-   contract as Hole (a click on an Advanced dimension opens Advanced). Shared
-   primitives in `ui/diagram/Dims.tsx`.
-4. **Screw** — DONE. ISO metric socket cap (4762), button (7380), countersunk
-   (10642) and hex (4017) heads, M2–M12, length under the head (overall for
-   countersunk), modelled or cosmetic thread (item 5). Placed either in a Hole feature (one screw per
-   hole, a metric hole's size wins, seated on a counterbore floor / flush in a
-   countersink, follows the hole's direction) or on a plane at a centre X/Y.
-   New body per feature (sub-parts keep the feature's colour). Kernel reuses
-   Hole's faceted solid of revolution; hex head is a prism fused on, the socket
-   is cut. Dialog with a to-scale side view. Agent op `addScrew`. Shortcut U.
-   Not done: nuts/washers, auto length (to fit the stack), inch sizes.
-5. **Modelled threads** — DONE. Screws and metric tapped holes get a real ISO
-   68-1 thread by default (`thread: "modelled"`; old documents stay cosmetic).
-   Built the way the printable-thread libraries do it (OpenSCAD threads.scad,
-   BOSL2): not a helical sweep (B-spline faces this OCCT can't boolean) but a
-   polyhedron of planar facets (`geom/thread.ts`): the basic trapezoid (P/8
-   crest flat, P/4 root flat, 60° flanks) swept as a helical strip of four
-   bands, 32–64 facets a turn (a multiple of 16), clipped flat at both ends,
-   with a 45° lead-in chamfer at a screw's tip. The worker turns it into a
-   solid from SHARED vertices/edges (`meshSolid`, TopoDS_Builder — no sewing)
-   on planes carrying the mesh's own normals. Clearance (`params.clearance`,
-   default 0.1 mm per part) shifts the profile radially: −c for a screw, +c for
-   a hole's cavity, same phase, so a screw in a tapped hole nests with an even
-   0.2 mm radial gap (verified: their intersection is empty; a cosmetic shank's
-   isn't). A modelled tapped hole's drill is capped at the cavity's minor
-   diameter so the crests stay whole. Hard-won details:
-   - Thread booleans run at fuzzy 1e-5, not BOOL_FUZZY (0.01): vertex rows sit
-     P/64 from the head floor, right at the fuzz, which snapped them into
-     two-edged slivers the mesher dropped and made M4/M5 miss the fuse.
-   - The helix starts half a station past θ = 0 so no vertex lies ON z = 0
-     (the head floor / the hole's mouth).
-   - Every thread boolean is checked (one solid after a fuse; material removed
-     after a cut) and retried at 48 then 64 facets a turn.
-   - Speed: socket/hex booleaned on the small head BEFORE the thread is fused;
-     no face-merging pass after it (2 s of 10); screws cached by builder key,
-     hole cuts cached like dress-ups; a feature's screws/cavities are built
-     once and translated. ~1–2 s per new screw or hole set.
-   - Printing guidance in the dialog tooltips / modeling guide: print screws
-     standing on the head; 0.15–0.2 clearance for a tight printer; prefer M5+.
-     Not done: thread on custom-size holes (needs a pitch field), partial-length
-     threads (a plain shank under the head), nut feature.
-   - SUPERSEDED (item 6): the head/socket/thread booleans and the 1e-5 fuzz
-     for the screw — a screw is now one mesh. Holes still cut their cavity
-     with a boolean.
-6. **Screw as one mesh; set screw / no head; cosmetic default** — DONE. A
-   screw (head, socket and thread) is stitched together in JS as ONE closed
-   polygon mesh (`geom/screwMesh.ts`, `geom/polyMesh.ts`), no booleans: the
-   thread is clipped where the head ends and its start-cap outline is a HOLE
-   in the head's underside face; the socket is a hex hole in the top face.
-   `meshSolid` builds faces with holes (wires run each loop in order, edges
-   reversed as needed). Thread ends snap to the station grid. Heads `set`
-   (ISO 4026, socket in the thread's end) and `none` (a stud). The button
-   head is flat across the top where its socket goes. Screws and tapped holes
-   default to a COSMETIC thread (fast; ISO pitches under ~M8 don't print well
-   anyway). Speed work that helps every document: cached screws / hole cuts /
-   thread cuts are shared handles, not deep copies (`sharedNamed`; was ~100 ms
-   per threaded body per regen); `splitLumps` counts solids before copying
-   (it copied every body every regen); planar faces take their normal from
-   the plane in the crease pass; large meshes are packed as typed arrays.
-   Modelled M5 socket screw: regen 1.8 s → 0.58 s; unchanged screws 0 ms.
-   Headless Playwright frames take ~450 ms with a few threaded screws
-   (SwiftShader), so harness wall times overstate the cost.
-7. **Thread feature** — DONE. Any diameter/pitch at a sketch's points
-   (`document/threadFeature.ts`): external = a threaded rod as a new body (out
-   of the plane), internal = the matching thread cut into a body (verified cut,
-   cached like a hole's). Profiles: **printable** (default; 45° flanks, 0.2P
-   flats, 0.3P deep — prints upright without supports), ISO 60°, trapezoid
-   (≈14°, 0.5P deep). Starts 1–8 (one strip per start, start k a pitch above
-   k−1), left-hand (mirrored mesh), lead-in (a chamfer at the rod's tip; a 45°
-   countersink cut at the internal mouth — warns rather than fails if that cut
-   misses). Clearance per part (default 0.15). Profile breakpoints are on a
-   per-profile grid (P/16 or P/20) and facets per turn a multiple of
-   grid × starts, so PHASE still keeps every vertex off the cut planes.
-   Dialog (shortcut J) with a magnified tooth diagram; agent op `addThread`;
-   `scripts/verify-thread.mjs` (all profiles build; a rod in its internal
-   thread doesn't touch it; an oversized one does). Not done: threading an
-   EXISTING cylindrical face (pick the face; needs axis recovery from a
-   faceted cluster), an internal lead-in by clamping, a tapered (pipe) thread.
+**Holes, screws, threads.** Not done: picking a subset of a hole sketch's points;
+inch sizes; nuts and washers; a screw length that fits the stack; partly threaded
+shanks; tapered (pipe) threads.
 
 **More gear types.** Gear has spur, ring (internal) and rack. In rough order of
 usefulness:
 
-- **Rack** — DONE (2026-11-23). `gearType: "rack"` in the same Gear feature:
-  basic-rack profile (straight flanks at the pressure angle, root fillets,
-  `geom/gearProfile.ts rackOutline`), length = teeth × π × module with the ends
-  mid-space (racks laid end to end keep the pitch) plus an `endMargin` of plain
-  bar; `rackHeight` = back face to pitch line; faces `back`, `end0`, `end1`
-  named. Meshes with a spur only (sized from it); Place beside puts its pitch
-  line on the pinion's pitch circle (+ the pinion's profile shift × m) toward
-  `placeAngle`, slid into phase (`gearAlign.ts rackMesh`), then `slide` whole
-  pitches. The dialog warns when the pinion has too few teeth for its shift
-  (rack tips meet its flanks below the base circle) and names the shift that
-  clears it. Assembly: a Rack relation between a pinion's revolute and a
-  rack's translation fills the radius, measures Reverse and Aligns teeth
-  (`gearMesh.ts rackRelationValue / alignRackRelation`). Agent: `addGear`
-  `gearType: "rack"`. Checked by `scripts/verify-rack.mjs` (kernel ∩ empty in
-  mesh, a body half a tooth off) and `scripts/verify-rack-relation.mjs`. Not
-  done: a spur choosing a rack as its partner (the rack picks its pinion).
+- **A spur choosing a rack as its partner.** Today only the rack picks its pinion.
 - **Helical** — spur with a helix angle (and hand). No twisted-extrude in the
   kernel: build as a loft through N rotated copies of the profile, or a sweep
   with an auxiliary twist. Meshing pair needs opposite hands; the normal module
@@ -286,23 +172,13 @@ included, has since been done:
 
 **Kernel / geometry**
 
-- Sphere booleans fail — `makeSphere` stays analytic (see Gotchas).
-- True round holes/bosses. The blocker is the analytic `gp_Cyl`, not curvature, so
-  building an extruded circle as a **B-spline** wall (pipe/sweep-style rather than a
-  prism of an analytic circle) may be smooth _and_ booleanable, the way the swept
-  tube already is. Not attempted. `BOOL_FUZZY` does not help — it is an algorithm
-  failure, not a tolerance one. A newer OCCT would also solve it, but there is **no
-  drop-in**: we are on the latest replicad (`0.23.1`, OCCT ~7.7–7.8) and 7.9.x means
-  a custom `opencascade.js` build, with no certainty it helps — stock OCCT booleans
-  cylinder−box fine, and so does this build _in isolation_.
-- **Smooth gear teeth — depends on the B-spline wall above.** Gear teeth are
-  polylines (`geom/gearProfile.ts`: 7 chords per involute flank, ~10 µm off at
-  module 2) because exact arcs in an extrude make `gp_Cyl` walls, which can't be
-  cut. That costs ~25 faces a tooth, which bloats the mesh, STEP files and the
-  agent's scene summary. Once a B-spline extruded wall is shown to boolean in the
-  full pipeline, give each flank one spline (or 3 arcs, if analytic walls ever
-  work: 1.4 µm, ~10 faces a tooth) and the bore a true circle. Check boolean
-  speed on a many-toothed gear too: B-spline booleans have been slow here.
+- **Round walls still made of flats.** Sweeps follow their own path (smooth tubes,
+  a circle swept as two half-arcs), a loft is exact only when every section is a
+  circle, and modelled threads and racks are polygons by nature.
+- **Smooth gear flanks.** Tips, roots, fillets, bores and rims are true arcs; an
+  involute flank is still 7 chords (`geom/gearProfile.ts`, ~10 µm off at module
+  2), about 20 faces a tooth. One spline a flank, or 3 arcs (1.4 µm), would cut
+  that. Check boolean speed on a many-toothed gear first.
 - Tessellation LOD — no distance/zoom mesh simplification.
 
 **Measuring is passive and shared** (`selection/measure.ts`, `measurePair.ts`,
@@ -310,7 +186,7 @@ included, has since been done:
 right, in a part document and in an assembly alike (an assembly's picks on its
 placed meshes, so in assembly space; it has no part document, so sketch picks
 measure only in a part). One pick: area and diameter (a face), length or
-diameter (an edge), coordinates (a vertex). A faceted round face's diameter is
+diameter (an edge), coordinates (a vertex). The diameter of a round face made of flats is
 fitted from its outline's corners — the boundary edges across its cluster, so
 a fan's hub, points a mesher adds inside and a seam corner's float32 twin
 don't skew it — or, in a part, traced to the sketch circle an extrude was
@@ -343,7 +219,7 @@ blocking, or persisting the import's built body across reloads, over deferring.
 
 - **Extrude:** taper/draft angle and thin/shell walls — `prismFromFace` builds a
   straight `MakePrism`, so both need new OCCT calls and new params; trim
-  up-to-face to a non-planar surface rather than its plane; client-side
+  up-to-face to a round wall itself rather than the plane touching it; client-side
   face-eligibility check.
 - **Transform:** arbitrary point+direction axis; a pivot that re-derives when the
   body changes upstream (baked at creation today).
@@ -429,26 +305,47 @@ Things that cost real time to learn and are not obvious from the code.
 
 **Kernel**
 
-- **This OCCT wasm build cannot boolean an ANALYTIC primitive surface against a
-  plane** (`gp_Cyl`, sphere) — `StdFail_NotDone`. Not curvature in general:
-  B-spline swept surfaces boolean fine. So cylinders are faceted 48-gon prisms,
-  curved body-face profiles are re-faceted before prisming, and revolve is a
-  faceted ruled loft. **Spheres are the exception and still fail.** Confirmed by
-  table: box−box and faceted-cylinder−box pass; primitive `gp_Cyl`−box, sphere−box
-  and coaxial-cylinder subtract all throw; a B-spline swept solid − box passes. So
-  it is the surface REPRESENTATION, not curvature. Making extrude smooth by passing
-  the exact `segments` was tried and reverted: it turns the wall into a `gp_Cyl`,
-  which is precisely the surface that cannot be cut. Re-verified by a spike in
-  2026-07.
-- **The failure only reproduces in the full pipeline.** The same booleans pass in
-  isolation, in Node and in-browser. Never judge this by an isolated probe.
-- Faceted bodies are **smoothed for display only** (`smoothMeshNormals` within a
-  crease group + `filterSmoothEdges`); picking, measurement and booleans use the
-  untouched faceted solid. `CREASE_DOT` ≈ 22°, `CIRCLE_FACETS` = 96.
-- Extrude/revolve build faces from the **faceted polyline**; sweep/loft rebuild
-  from **exact curve segments**, so a swept circle is a smooth tube.
+- **A round wall is one face, with no plane.** Its centre is off its surface and its
+  "normal" is only the normal somewhere, so code that takes a face must check
+  `geomType` first. An extrude up to one stops at the plane touching it where the
+  axis meets it (`stopPlane`); up-to-next, sketch planes and extrude profiles
+  refuse it. `scripts/verify-round-references.mjs` covers these.
+- **Curves come from provenance, never from fitting.** Region detection tags each
+  flattened edge with its sketch entity; `geom/exactLoops.ts` turns a run off one
+  circle back into that arc. A polygon somebody drew stays a polygon. Chords lie
+  inside their circle, so a line can end between the two: it is then ended on
+  the circle (`endPassed`).
+- **A stored name may be an older document's.** Those number a round wall's faces
+  `side0`…`side95`; all of them mean `side0`. Look a STORED name up through
+  `kernel/legacyNames.ts` (worker) or `geom/namedIn.ts` (page), not by comparing
+  strings.
+- **A saved build says which engine drew it** (`BUILD_VERSION`, stamped on every
+  mesh by the worker). An assembly shows an older one at once and builds it again
+  behind (`readSource`), unless a feature fails in the new one. Raise the number when the same model would be drawn
+  differently.
+- **Booleans on round walls need a tight tolerance** (`ROUND_FUZZY`, 1e-4 mm).
+  Two curved walls can run microns apart over an area: an elbow butted 0.5 mm into
+  a collar differs from it by 0.003 mm. At the 0.01 mm that suits flats, OCCT
+  calls them one wall and returns nothing, or one body of the two. Such a union is
+  also checked by volume, and refused rather than kept if material is missing.
+  Use `booleanRetrying`: one attempt can come back empty.
+- **Threads are polygon meshes** (`geom/thread.ts`, `geom/screwMesh.ts`), because
+  OCCT can't boolean a helical sweep. A screw is one mesh with no booleans; a
+  thread cut into a body is one at fuzzy 1e-5, checked, and retried with more
+  facets. No vertex may lie on a cutting plane (`PHASE`), or OCCT makes slivers.
+- **OCCT writes to its inputs.** Booleans run non-destructively for that reason,
+  and merging faces can leave a round face with one edge a full turn off in (u, v):
+  right volume, invalid solid, drawn as the rest of the cylinder. `mendRoundFaces`
+  repairs it. When a result looks wrong, check `BRepCheck_Analyzer` first.
+- **Mesh round walls finely, freeform ones not** (`meshSmoothly`). The 2π/96 step
+  that keeps a cylinder smooth took two minutes on one splined part.
+- **Some failures only reproduce in the full pipeline**, because of what earlier
+  steps did to a shape. A probe on a shape read back from a file can pass.
+- Bodies still made of flats (threads, imports) are **smoothed for display only**
+  (`smoothMeshNormals` within a crease group + `filterSmoothEdges`); picking,
+  measurement and booleans use the solid as it is. `CREASE_DOT` ≈ 22°.
 - Up-to-face and up-to-next **conform** to the target: a long prism cut by an
-  oriented half-space box at the face's plane. Planar targets only.
+  oriented half-space box at the face's plane.
 - A spline's drawn curve and its swept spine share one definition
   (`splineBeziers`), so the solid follows the drawing exactly.
 

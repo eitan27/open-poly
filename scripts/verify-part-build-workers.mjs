@@ -20,7 +20,7 @@ import { chromium } from "playwright";
 const URL = process.env.URL ?? "http://localhost:5173/";
 const SHOTS = process.env.SHOTS ?? ".";
 const PARTS = 4;
-const LOOSE = 30;
+const LOOSE = 4;
 const browser = await chromium.launch(process.env.PW_EXE ? { executablePath: process.env.PW_EXE } : {});
 const context = await browser.newContext({ viewport: { width: 1660, height: 920 }, deviceScaleFactor: 2 });
 const page = await context.newPage();
@@ -33,12 +33,14 @@ page.on("console", (m) => {
   const main = /\[kernel\] main worker: (\d+) MB/.exec(m.text());
   if (main) mainHeaps.push(Number(main[1]));
 });
-// Workers alive right now, and the most at once (the main kernel is one).
+// Workers alive right now, and the most at once (the main kernel is one). Counted
+// a moment after each one starts: the browser reports an ended worker a little
+// late, so the last one can still seem to be there when the next begins.
 const live = new Set();
 let maxLive = 0;
 page.on("worker", (w) => {
   live.add(w);
-  maxLive = Math.max(maxLive, live.size);
+  setTimeout(() => (maxLive = Math.max(maxLive, live.size)), 1500);
   w.on("close", () => live.delete(w));
 });
 // ?memdebug: the app logs the engine's heap after each build.
@@ -69,14 +71,13 @@ const rename = async (name) => {
   await page.locator(".doc-title").press("Enter");
 };
 const switchedFrom = async (was) => {
-  await page.waitForFunction((t) => document.querySelector(".doc-title")?.value !== t, was, { timeout: 15000 });
+  await page.waitForFunction((t) => document.querySelector(".doc-title")?.value !== t, was, { timeout: 90000 });
   await waitIdle();
 };
 const rows = () => page.locator(".asm-row .solid-name").evaluateAll((els) => els.map((e) => e.value));
 
 // --- Equal part documents, each heavy enough to grow the engine's heap ----
-// Spheres tessellate densely; a box with every sphere cut from it makes the
-// build itself do real boolean work too.
+// A box with spheres cut from it, so the build does real boolean work too.
 const names = Array.from({ length: PARTS }, (_, i) => `Heavy ${i + 1}`);
 const doc0 = await page.evaluate(() => window.__openpoly.read({ read: "document" }));
 for (const f of [...doc0.features].reverse()) await apply({ op: "delete", featureId: f.id });
@@ -92,17 +93,20 @@ for (const [i, name] of names.entries()) {
     kind: "box",
     params: { width: "400", depth: "60", height: "60" },
   });
-  for (let k = 0; k < 8; k++) {
+  for (let k = 0; k < 2; k++) {
     const s = await apply({ op: "addPrimitive", kind: "sphere", params: { radius: "20", x: String(-160 + 45 * k) } });
     // A boolean makes a new body: cut the next sphere from that.
     body = await apply({ op: "boolean", kind: "subtract", operands: [body.createdId, s.createdId] });
   }
-  // Loose spheres too: dense meshes, so the build needs real memory.
+  // Screws with modelled threads too: the engine starts out with 100 MB, and
+  // it takes thousands of faces to need more. Every length is different, so no
+  // part finds another's screw already built, but each part's add up to the same.
   for (let k = 0; k < LOOSE; k++)
     await apply({
-      op: "addPrimitive",
-      kind: "sphere",
-      params: { radius: "15", x: String(-180 + 40 * (k % 10)), y: String(100 + 40 * Math.floor(k / 10)) },
+      op: "addScrew",
+      size: "M3",
+      thread: "modelled",
+      params: { length: String(20 + k * PARTS + ((i + k) % PARTS)) },
     });
   await waitIdle();
   const sum = await page.evaluate(() => window.__openpoly.read({ read: "sceneSummary" }));
@@ -196,7 +200,7 @@ await page.waitForFunction((n) => document.querySelectorAll(".asm-row").length =
   timeout: 120000,
 });
 await waitIdle();
-for (let i = 0; i < 100 && heaps.length < PARTS; i++) await page.waitForTimeout(300);
+for (let i = 0; i < 400 && heaps.length < PARTS; i++) await page.waitForTimeout(300);
 const seconds = ((Date.now() - t0) / 1000).toFixed(1);
 await page.screenshot({ path: `${SHOTS}/part-build-workers.png` });
 
@@ -461,7 +465,8 @@ slow.on("worker", (w) => {
   w.on("close", () => (rec.closedAt = Date.now()));
 });
 await slow.addInitScript(() => {
-  // Hold each export's answer for 3 s on its way to the app.
+  // Hold each export's answer for 20 s on its way to the app: leaving a heavy
+  // part takes several.
   const Real = window.Worker;
   window.Worker = class extends Real {
     constructor(url, opts) {
@@ -470,7 +475,7 @@ await slow.addInitScript(() => {
       let handler = null;
       Object.defineProperty(this, "onmessage", { set: (h) => (handler = h), get: () => handler });
       this.addEventListener("message", (e) => {
-        if (e.data?.ok && e.data.op === "export") setTimeout(() => handler?.({ data: e.data }), 3000);
+        if (e.data?.ok && e.data.op === "export") setTimeout(() => handler?.({ data: e.data }), 20000);
         else handler?.({ data: e.data });
       });
     }
@@ -500,7 +505,7 @@ check(
   ),
   await slow.locator(".memory-badge").textContent(),
 );
-const download = slow.waitForEvent("download", { timeout: 30000 });
+const download = slow.waitForEvent("download", { timeout: 90000 });
 await slow.locator('.export-btn[title="Export STL"]').first().click();
 await slow.waitForTimeout(300); // the export is under way in the main worker
 await slowApply({ op: "openDocument", id: asmId });

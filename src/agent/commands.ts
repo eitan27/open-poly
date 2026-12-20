@@ -61,6 +61,7 @@ import {
 } from "../document/document";
 import { expandPickToChains } from "../geom/edgeChains";
 import { edgeLine } from "../geom/meshQuery";
+import { nameToday, refsToday } from "../geom/namedIn";
 import { applyExtend, applyTrim, planExtend, planTrim } from "../document/trimOps";
 import { detectSketchRegions } from "../document/regions";
 import { DEFAULT_SOLID_COLOR } from "../document/colors";
@@ -239,6 +240,8 @@ interface FaceGeom {
   faceId: number;
   center: [number, number, number];
   normal: [number, number, number];
+  /** Its normal is the same all over, so the two above describe a plane. */
+  flat: boolean;
 }
 
 /** Centroid + averaged normal of a named face, from its tessellated group. */
@@ -269,7 +272,12 @@ function faceGeomByName(faces: MeshedFaces, name: string): FaceGeom | null {
   const center: [number, number, number] = [cx / n, cy / n, cz / n];
   const len = Math.hypot(nx, ny, nz);
   const normal: [number, number, number] = len > 1e-9 ? [nx / len, ny / len, nz / len] : [0, 0, 1];
-  return { faceId: g.faceId, center, normal };
+  let flat = true;
+  for (let k = g.start; normals && flat && k < g.start + g.count; k++) {
+    const i = triangles[k] * 3;
+    flat = normals[i] * normal[0] + normals[i + 1] * normal[1] + normals[i + 2] * normal[2] > 0.9999;
+  }
+  return { faceId: g.faceId, center, normal, flat };
 }
 
 /** Geometric fingerprint of a named edge from its tessellated polyline — the
@@ -341,6 +349,30 @@ function bboxCenter(faces: MeshedFaces): [number, number, number] {
 
 // --- Reference resolution -------------------------------------------------
 
+/** The operation with its face and edge names as the bodies have them today, so
+ *  a name an agent noted when round walls were 96 strips still finds its wall.
+ *  The strips of one wall come back as that wall, once. */
+function withNamesToday(ctx: AgentContext, op: Operation): Operation {
+  const rulesOf = (id: unknown) => ctx.getMeshes().find((m) => m.id === id)?.mesh.retired;
+  const visit = (value: unknown): unknown => {
+    if (Array.isArray(value)) return value.map(visit);
+    if (!value || typeof value !== "object") return value;
+    const out: Record<string, unknown> = Object.fromEntries(Object.entries(value).map(([k, v]) => [k, visit(v)]));
+    const retired = rulesOf(out.bodyId);
+    for (const key of ["faceName", "edgeName"]) {
+      if (retired && typeof out[key] === "string") out[key] = nameToday(retired, out[key]);
+    }
+    return out;
+  };
+  const next = visit(op) as Operation;
+  if (next.op !== "dressUp" && next.op !== "shell") return next;
+  const retired = rulesOf(next.targetId);
+  if (!retired) return next;
+  const today = (names: string[]) => refsToday(retired, names, undefined).names;
+  if (next.op === "dressUp") return { ...next, edges: today(next.edges), faces: next.faces && today(next.faces) };
+  return { ...next, faces: next.faces && today(next.faces) };
+}
+
 function resolvePlaneRef(ctx: AgentContext, spec: PlaneRefSpec): SketchPlaneRef {
   if ("datum" in spec) return { kind: "datum", id: DATUM_ID[spec.datum] };
   if ("planeId" in spec) return { kind: "plane", planeId: spec.planeId };
@@ -349,6 +381,11 @@ function resolvePlaneRef(ctx: AgentContext, spec: PlaneRefSpec): SketchPlaneRef 
   if (!mesh) throw new OpError("not_found", `No body "${spec.bodyId}" (it may not be regenerated yet).`);
   const fg = faceGeomByName(mesh.mesh.faces, spec.faceName);
   if (!fg) throw new OpError("not_found", `Face "${spec.faceName}" not found on body "${spec.bodyId}".`);
+  if (!fg.flat)
+    throw new OpError(
+      "invalid_op",
+      `Face "${spec.faceName}" is curved, so it has no plane — use a flat face, or add_plane where you need one.`,
+    );
   return { kind: "face", featureId: spec.bodyId, frame: deriveFaceFrame(fg.center, fg.normal) };
 }
 
@@ -817,8 +854,9 @@ async function applyAssemblyOp(ctx: AgentContext, state: AssemblyAgentState, op:
   return { ok: true, ...(createdId ? { createdId } : {}), ...multi, ...extra };
 }
 
-export async function applyOperation(ctx: AgentContext, op: Operation): Promise<OpResult> {
+export async function applyOperation(ctx: AgentContext, given: Operation): Promise<OpResult> {
   try {
+    const op = withNamesToday(ctx, given);
     const asm = ctx.documents.info().kind === "assembly" ? ctx.getAssembly() : null;
     if (asm && ASSEMBLY_OPS.has(op.op)) return await applyAssemblyOp(ctx, asm, op);
     if (ctx.documents.info().kind === "assembly" && !DOCUMENT_OPS.has(op.op)) {

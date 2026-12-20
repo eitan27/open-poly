@@ -9,11 +9,12 @@
 // enumerated are the most granular subregions: a box with interior edge-to-edge
 // lines yields each cell as its own selectable region. Outlines are in 2D (uv);
 // used both for the clickable fill and for area display. Curved boundaries are
-// emitted as fine polylines (the kernel builds faceted faces, same as it
-// already does for circles).
+// emitted as fine polylines, each edge tagged with the curve it came from so the
+// kernel can build the true one (geom/exactLoops).
 import type { SketchEntity, Vec2 } from "./types";
 import type { ProfileSegment } from "../kernel/types";
 import { sampleArc, sampleCircle, sampleSpline } from "./sketchTools";
+import { exactLoop, type LoopCurve } from "../geom/exactLoops";
 import { clamp } from "../lib/clamp";
 import { dist2 } from "../lib/vec2";
 
@@ -26,6 +27,12 @@ export interface SketchRegion {
    *  outer face is the frame/annulus and the inner loop is its own region. Empty
    *  or absent when the region is simply connected (the common case). */
   holes?: Vec2[][];
+  /** Which entity each outline edge (point i → i+1, wrapping) is a piece of,
+   *  and likewise for each hole. The outline flattens circles and arcs to
+   *  chords; this is what lets the kernel get the true curves back exactly,
+   *  with no fitting (see exactLoops). */
+  edgeEntities: string[];
+  holeEdgeEntities?: string[][];
   /** Ids of the sketch entities (lines/arcs/splines/circle) that bound this
    *  region, so a selection of those entities can stand in for a direct pick of
    *  the region (see `regionsEnclosedBy`). */
@@ -147,6 +154,58 @@ function segIntersect(p1: Vec2, p2: Vec2, q1: Vec2, q2: Vec2): { point: Vec2; t:
   return { point: [p1[0] + t * rx, p1[1] + t * ry], t, u };
 }
 
+/** Move a crossing found between two polylines onto the true curves they stand
+ *  for. A circle's chords sit inside it by up to the sagitta, so the raw point
+ *  is off the circle; an exact arc has to start ON it, and the neighbouring
+ *  line has to end at that same point. Newton on the two curves' implicit
+ *  equations, from the polyline's answer. Where they only touch (a tangent
+ *  line), that system is singular, so the point is dropped onto the circle
+ *  instead. Falls back to the polyline's point rather than move it further
+ *  than the flattening could have put it out. */
+export function refineCrossing(p: Vec2, a: SketchEntity | undefined, b: SketchEntity | undefined): Vec2 {
+  const round = [a, b].filter((e) => e?.type === "circle" || e?.type === "arc") as { c: Vec2; r: number }[];
+  if (round.length === 0) return p;
+  const limit = Math.max(...round.map((e) => e.r)) * 0.02 + EPS;
+  type Implicit = (q: Vec2) => { f: number; g: Vec2 };
+  const implicit = (e: SketchEntity | undefined): Implicit | null => {
+    if (e?.type === "circle" || e?.type === "arc") {
+      const { c, r } = e;
+      return (q) => {
+        const d = Math.hypot(q[0] - c[0], q[1] - c[1]);
+        return d < 1e-12 ? { f: -r, g: [1, 0] } : { f: d - r, g: [(q[0] - c[0]) / d, (q[1] - c[1]) / d] };
+      };
+    }
+    if (e?.type === "line") {
+      const l = Math.hypot(e.b[0] - e.a[0], e.b[1] - e.a[1]);
+      if (l < 1e-12) return null;
+      const n: Vec2 = [-(e.b[1] - e.a[1]) / l, (e.b[0] - e.a[0]) / l];
+      return (q) => ({ f: (q[0] - e.a[0]) * n[0] + (q[1] - e.a[1]) * n[1], g: n });
+    }
+    return null;
+  };
+  const onto = (q: Vec2, { c, r }: { c: Vec2; r: number }): Vec2 => {
+    const d = Math.hypot(q[0] - c[0], q[1] - c[1]);
+    return d < 1e-12 ? q : [c[0] + ((q[0] - c[0]) * r) / d, c[1] + ((q[1] - c[1]) * r) / d];
+  };
+  const near = (q: Vec2) => Number.isFinite(q[0]) && Number.isFinite(q[1]) && dist2(p, q) <= limit;
+  const F = implicit(a);
+  const G = implicit(b);
+  if (F && G) {
+    let q: Vec2 = p;
+    for (let i = 0; i < 30; i++) {
+      const u = F(q);
+      const v = G(q);
+      const det = u.g[0] * v.g[1] - u.g[1] * v.g[0];
+      if (Math.abs(det) < 1e-3) break;
+      q = [q[0] - (u.f * v.g[1] - v.f * u.g[1]) / det, q[1] - (u.g[0] * v.f - v.g[0] * u.f) / det];
+      if (!near(q)) break;
+      if (Math.abs(F(q).f) + Math.abs(G(q).f) < 1e-11) return q;
+    }
+  }
+  const q = onto(p, round[0]);
+  return near(q) ? q : p;
+}
+
 /** A boundary entity flattened to a polyline. `closed` marks circles and
  *  self-closed curves (poly[0] === poly[last]). `cuts` collects the parameter
  *  positions (segment index + fraction, i.e. param `i` is vertex `i`) where
@@ -156,6 +215,9 @@ interface BoundaryPoly {
   poly: Vec2[];
   closed: boolean;
   cuts: { t: number; p: Vec2 }[];
+  /** Where an open polyline's end was moved to (see endPassed); a cut too. */
+  start?: Vec2;
+  finish?: Vec2;
 }
 
 /** The sub-polyline from param `ta` to `tb` (ta < tb), using the exact cut
@@ -167,6 +229,22 @@ function polySlice(poly: Vec2[], ta: number, pa: Vec2, tb: number, pb: Vec2): Ve
   }
   pts.push(pb);
   return pts;
+}
+
+/** The end of an open polyline that `p` lies beyond, if it does. */
+function endPassed({ poly, closed }: BoundaryPoly, p: Vec2): { end: "start" | "finish"; p: Vec2 } | null {
+  if (closed) return null;
+  const n = poly.length - 1;
+  for (const [end, tip, before] of [
+    ["start", poly[0], poly[1]],
+    ["finish", poly[n], poly[n - 1]],
+  ] as const) {
+    const along = [tip[0] - before[0], tip[1] - before[1]];
+    const past = (p[0] - tip[0]) * along[0] + (p[1] - tip[1]) * along[1];
+    if (past > EPS * Math.hypot(along[0], along[1]) && dist2(p, tip) < Math.hypot(along[0], along[1]))
+      return { end, p: tip };
+  }
+  return null;
 }
 
 export function detectSketchRegions(entities: SketchEntity[]): SketchRegion[] {
@@ -197,6 +275,7 @@ export function detectSketchRegions(entities: SketchEntity[]): SketchRegion[] {
   // endpoints are dropped — those are already graph vertices. Bounding-box
   // rejection (per polyline pair, then per segment pair) keeps the quadratic
   // sweep cheap on curve-heavy sketches.
+  const entityOf = new Map(entities.map((e) => [e.id, e]));
   const bbox = polys.map((bp) => {
     let x0 = Infinity,
       y0 = Infinity,
@@ -210,6 +289,11 @@ export function detectSketchRegions(entities: SketchEntity[]): SketchRegion[] {
     }
     return { x0, y0, x1, y1 };
   });
+  const endUses = new Map<string, number>();
+  for (const bp of polys) {
+    if (bp.closed) continue;
+    for (const p of [bp.poly[0], bp.poly[bp.poly.length - 1]]) endUses.set(key(p), (endUses.get(key(p)) ?? 0) + 1);
+  }
   for (let i = 0; i < polys.length; i++) {
     for (let j = i + 1; j < polys.length; j++) {
       const P = polys[i],
@@ -231,8 +315,16 @@ export function detectSketchRegions(entities: SketchEntity[]): SketchRegion[] {
           if (Math.max(q1[1], q2[1]) < ay0 || Math.min(q1[1], q2[1]) > ay1) continue;
           const hit = segIntersect(p1, p2, q1, q2);
           if (!hit) continue;
-          P.cuts.push({ t: a + hit.t, p: hit.point });
-          Q.cuts.push({ t: b + hit.u, p: hit.point });
+          const on = refineCrossing(hit.point, entityOf.get(P.entityId), entityOf.get(Q.entityId));
+          // A curve that stops between the chord and the true circle: the crossing
+          // is past its end. There it ends at the crossing instead — or, where
+          // something else joins that end, the crossing stays on the chord.
+          const ends = [P, Q].map((bp) => endPassed(bp, on));
+          const joined = ends.some((e) => e !== null && (endUses.get(key(e.p)) ?? 0) > 1);
+          const at = joined ? hit.point : on;
+          if (!joined) [P, Q].forEach((bp, k) => ends[k] && (bp[ends[k].end] = on));
+          P.cuts.push({ t: a + hit.t, p: at });
+          Q.cuts.push({ t: b + hit.u, p: at });
         }
       }
     }
@@ -293,7 +385,13 @@ export function detectSketchRegions(entities: SketchEntity[]): SketchRegion[] {
       const ring = bp.poly.slice(0, -1);
       const e = entities.find((x) => x.id === bp.entityId);
       if (e?.type === "circle") {
-        regions.push({ id: `region-${e.id}`, outline: ring, area: Math.PI * e.r * e.r, entityIds: [e.id] });
+        regions.push({
+          id: `region-${e.id}`,
+          outline: ring,
+          area: Math.PI * e.r * e.r,
+          edgeEntities: ring.map(() => e.id),
+          entityIds: [e.id],
+        });
       } else {
         const ar = signedArea(ring);
         if (ring.length >= 3 && Math.abs(ar) > 1e-7) {
@@ -301,6 +399,7 @@ export function detectSketchRegions(entities: SketchEntity[]): SketchRegion[] {
             id: `region-${bp.entityId}`,
             outline: ar >= 0 ? ring : [...ring].reverse(),
             area: Math.abs(ar),
+            edgeEntities: ring.map(() => bp.entityId),
             entityIds: [bp.entityId],
           });
         }
@@ -325,7 +424,12 @@ export function detectSketchRegions(entities: SketchEntity[]): SketchRegion[] {
         pieces.push({ entityId: bp.entityId, poly });
       }
     } else {
-      const bounds = [{ t: 0, p: bp.poly[0] }, ...cuts, { t: N, p: bp.poly[N] }];
+      const isCut = (p?: Vec2) => !!p && cuts.some((c) => key(c.p) === key(p));
+      const bounds = [
+        ...(isCut(bp.start) ? [] : [{ t: 0, p: bp.poly[0] }]),
+        ...cuts,
+        ...(isCut(bp.finish) ? [] : [{ t: N, p: bp.poly[N] }]),
+      ];
       for (let c = 0; c < bounds.length - 1; c++) {
         pieces.push({
           entityId: bp.entityId,
@@ -383,6 +487,7 @@ export function detectSketchRegions(entities: SketchEntity[]): SketchRegion[] {
   for (let s = 0; s < he.length; s++) {
     if (visited[s]) continue;
     const loop: Vec2[] = [];
+    const edgeEntities: string[] = [];
     const entityIds = new Set<string>();
     let cur = s;
     for (let guard = 0; guard <= he.length; guard++) {
@@ -391,6 +496,7 @@ export function detectSketchRegions(entities: SketchEntity[]): SketchRegion[] {
       // Append this edge's geometry (its `from` point + any curve interior),
       // dropping the last point so the next edge's `from` isn't duplicated.
       loop.push(...he[cur].poly.slice(0, -1));
+      for (let k = 1; k < he[cur].poly.length; k++) edgeEntities.push(he[cur].entityId);
       entityIds.add(he[cur].entityId);
       cur = next(cur);
       if (cur === s) break;
@@ -400,7 +506,7 @@ export function detectSketchRegions(entities: SketchEntity[]): SketchRegion[] {
     const a = signedArea(loop);
     if (loop.length >= 3 && a > 1e-7) {
       const id = `region-loop-${[...entityIds].sort().join("_")}`;
-      regions.push({ id, outline: loop, area: a, entityIds: [...entityIds] });
+      regions.push({ id, outline: loop, area: a, edgeEntities, entityIds: [...entityIds] });
     }
   }
 
@@ -460,11 +566,29 @@ export function detectSketchRegions(entities: SketchEntity[]): SketchRegion[] {
       const p = parent[i];
       if (p < 0) continue;
       (regions[p].holes ??= []).push(regions[i].outline);
+      (regions[p].holeEdgeEntities ??= []).push(regions[i].edgeEntities);
       regions[p].area -= origArea[i]; // subtract from the ORIGINAL area (holes nest)
     }
   }
 
   return regions;
+}
+
+/** A region's boundary as exact lines, arcs and circles, for the kernel to build
+ *  from — or undefined when nothing in it is round, and the outline already is
+ *  exact (or is a spline's, which stays flattened). */
+export function regionCurves(
+  region: SketchRegion,
+  entities: SketchEntity[],
+): { outline: LoopCurve[]; holes: LoopCurve[][] } | undefined {
+  const byId = new Map(entities.map((e) => [e.id, e]));
+  const round = (id: string) => {
+    const e = byId.get(id);
+    return e?.type === "circle" || e?.type === "arc" ? { c: e.c, r: e.r } : null;
+  };
+  const outline = exactLoop(region.outline, region.edgeEntities, round);
+  const holes = (region.holes ?? []).map((h, i) => exactLoop(h, region.holeEdgeEntities?.[i], round));
+  return [outline, ...holes].some((l) => l.some((c) => c.kind !== "line")) ? { outline, holes } : undefined;
 }
 
 /** Rebuild a region's boundary as an ordered, oriented list of exact curve

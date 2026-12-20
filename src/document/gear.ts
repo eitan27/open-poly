@@ -6,6 +6,7 @@
 // thickness. Lowering it to the kernel's existing extrude means the ghost, the
 // face naming, booleans and STEP export are all the extrude's — the kernel has
 // no gear code at all.
+import { exactLoop } from "../geom/exactLoops";
 import { evaluateExpression, type Scope } from "./expression";
 import { frameOf, type PlaneFrameData } from "./planes";
 import type { Document, Feature, GearFeature, GearParams, GearType, HolePointRef } from "./types";
@@ -250,6 +251,7 @@ function bakeGearOnPlane(
     const shift = (pts: [number, number][]) => pts.map(([x, y]) => [x + cx, y + cy] as [number, number]);
     outline.outline = shift(outline.outline);
     outline.holes = outline.holes.map(shift);
+    for (const a of outline.arcs.circles.values()) a.c = [a.c[0] + cx, a.c[1] + cy];
   }
   return { outline, spec, frame, thickness, from, center: [cx, cy], rotation };
 }
@@ -458,6 +460,13 @@ export function resolveGear(
   planeFrames: Map<string, PlaneFrameData>,
 ): ResolvedFeature {
   const baked = bakeGear(doc, g, scope, planeFrames);
+  // A rack's teeth are straight; it has no arcs to speak of but its fillets.
+  const arcs = "arcs" in baked.outline ? baked.outline.arcs : null;
+  const circle = (key: string) => arcs?.circles.get(key) ?? null;
+  const curves = arcs && {
+    outline: exactLoop(baked.outline.outline, arcs.outline, circle),
+    holes: baked.outline.holes.map((h, i) => exactLoop(h, arcs.holes[i], circle)),
+  };
   return {
     id: g.id,
     type: "extrude",
@@ -467,6 +476,7 @@ export function resolveGear(
         outline: baked.outline.outline,
         holes: baked.outline.holes,
         edgeNames: baked.outline.edgeNames,
+        ...(curves ? { curves } : {}),
         frame: baked.frame,
       },
     ],

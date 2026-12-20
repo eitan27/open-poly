@@ -3,7 +3,7 @@
 // deciding what counts as a real edge or vertex on a tessellated body.
 //
 // Split out of Viewport.tsx because none of it closes over component state —
-// and because the rules here (a 96-gon rim exposes no vertices; a face boundary
+// and because the rules here (a rim made of chords exposes no vertices; a face boundary
 // is an edge whose every vertex sits on the face) are exactly the kind that go
 // quietly wrong and are cheap to pin down in a test.
 
@@ -120,8 +120,8 @@ type PickEdgeGroup = { start: number; count: number; edgeId: number; chainId?: n
  * Positions where a tangent chain merely turns the corner between two of its own
  * chords — the interior junctions of a faceted circle, keyed by rounded position.
  *
- * A round wall here is a 96-gon, so a rim is 96 *straight* edges and every chord
- * junction is a genuine OCCT vertex about a millimetre from its neighbours. They
+ * A round wall can be a polygon (a thread, an import, a mesh saved before round
+ * walls were true): its rim is many *straight* edges and every chord junction is a genuine OCCT vertex about a millimetre from its neighbours. They
  * are real topologically and meaningless to a user, so they must not be offered
  * as pickable vertices. Cached on the geometry (invalidated when the mesh hands
  * us new edgeGroups) because picking runs on every mouse move.

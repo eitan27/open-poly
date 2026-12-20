@@ -27,9 +27,8 @@ const check = (label, ok, detail = "") => {
   if (!ok) failures++;
 };
 
-// A boss on a box gives a genuine faceted rim: the ring where the two meet is a
-// tangent-continuous chain of ~96 chords, which is exactly the case that used to
-// be stored as a literal list.
+// A boss on a box: the ring where the two meet is one circular edge now. A saved
+// document may still hold it as the 96 chords it used to be, or some of them.
 async function build(label, take) {
   await apply({ op: "newDocument", name: label });
   await waitIdle();
@@ -62,32 +61,18 @@ const whole = await build("whole-ring", (r) => r);
 console.log(
   `whole ring: ${whole.chosen}/${whole.ring} segments -> faces=${whole.faces} edges=${whole.edges} ok=${whole.ok}`,
 );
-check("the joint ring is a real chain of many segments", whole.ring > 8, `${whole.ring} segments`);
+check("the joint ring is one edge", whole.ring === 1, `${whole.ring} segments`);
 check("dressing the whole ring builds", whole.ok && /up to date/.test(whole.status), whole.status);
 check("…and needs no expansion", whole.notice === null, String(whole.notice));
 
-const half = await build("half-ring", (r) => r.filter((_, i) => i % 2 === 0));
-console.log(
-  `half ring:  ${half.chosen}/${half.ring} segments -> faces=${half.faces} edges=${half.edges} ok=${half.ok}`,
+// Half of the old chords, named as they were when the boss's wall was 96 strips
+// (f1 … f96): read as the ring, dressed once, with nothing to repair.
+const half = await build("half-ring", (r) =>
+  Array.from({ length: 48 }, (_, i) => r[0].replace(/\/f1(?=∩|$)/, `/f${2 * i + 1}`)),
 );
-check("dressing half the ring builds", half.ok && /up to date/.test(half.status), half.status);
-// This used to assert the kernel's repair NOTICE fired here. It no longer can:
-// naming part of a chain no longer STORES part of a chain, because the viewport
-// pick and the agent both expand to the whole curve as the selection is made —
-// so the two builds above are now literally the same feature, and there is
-// nothing left to repair. That was the point: the notice existed for a list gone
-// stale after an upstream edit, and it was firing on every fresh pick.
-//
-// The repair itself is unchanged and still needed, for a document SAVED when the
-// wall was cut into 48 facets and opened when it is cut into 96 — which no fresh
-// selection can now produce, so it can't be staged from here. Its logic is
-// covered directly in geom/edgeChains.test.ts ("a partial rim becomes the whole
-// rim", "reports how many edges were added").
-check(
-  "…and needs no repair either, because it was stored whole",
-  half.notice === null && half.chosen * 2 <= half.ring,
-  `asked for ${half.chosen} of ${half.ring} segments, notice=${String(half.notice)}`,
-);
+console.log(`half ring:  ${half.chosen} old chords -> faces=${half.faces} edges=${half.edges} ok=${half.ok}`);
+check("dressing half the old chords builds", half.ok && /up to date/.test(half.status), half.status);
+check("…and needs no repair either", half.chosen === 48 && half.notice === null, `notice=${String(half.notice)}`);
 check(
   "half a stored ring produces the SAME body as the whole ring",
   half.faces === whole.faces && half.edges === whole.edges,

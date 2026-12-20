@@ -10,6 +10,7 @@ import {
   type PointerEvent,
   type ReactNode,
 } from "react";
+import { faceNamed, nameToday } from "./geom/namedIn";
 import { KernelClient } from "./kernel/KernelClient";
 import { formatMB, MEMORY_DEBUG, runIsolated } from "./kernel/partBuilds";
 import { isOutOfMemory, partBuildGuard, TOO_BIG } from "./kernel/buildGuard";
@@ -497,8 +498,8 @@ const constraintSelections = (sketchId: string, entities: SketchEntity[], c: Ske
 };
 
 /** True when this face is one facet of a FACETED round wall rather than a plain
- *  flat face. Round walls here are polygonal prisms (the kernel's
- *  facetedCylinderShape, and extruded circles), so what looks and picks like a
+ *  flat face. Some round walls are polygonal prisms (threads, imports, meshes
+ *  saved before round walls were true), so what looks and picks like a
  *  cylindrical face is a strip whose tessellation is perfectly planar. The mesh
  *  already groups the whole wall — `clusterId` is what makes one click select
  *  the surface instead of a slice — so the test is that the cluster has several
@@ -2307,6 +2308,7 @@ export default function App() {
       runIsolated(async (kernel) => {
         if (guardKey) partBuildGuard.begin(guardKey);
         try {
+          const t0 = performance.now();
           const { results, heapBytes } = await kernel.regenerate(
             resolveDocument(d).features,
             undefined,
@@ -2316,9 +2318,15 @@ export default function App() {
                 setRegenStep({ ...step, name: d.features.find((f) => f.id === step.featureId)?.name });
             },
           );
-          if (heapBytes !== undefined) console.info(`[kernel] built a part in its own worker: ${formatMB(heapBytes)}`);
+          if (heapBytes !== undefined)
+            console.info(
+              `[kernel] built a part in its own worker: ${formatMB(heapBytes)} in ${((performance.now() - t0) / 1000).toFixed(1)} s`,
+            );
           if (results.some((r) => !r.ok && isOutOfMemory(r.error))) throw new Error(TOO_BIG);
-          return results.flatMap((r) => (r.ok ? [{ id: r.id, mesh: r.mesh }] : []));
+          return {
+            meshes: results.flatMap((r) => (r.ok ? [{ id: r.id, mesh: r.mesh }] : [])),
+            failed: results.some((r) => !r.ok),
+          };
         } catch (e) {
           const message = String((e as Error)?.message ?? e);
           console.warn(`[kernel] a part failed to build in its own worker: ${message}`);
@@ -2583,6 +2591,7 @@ export default function App() {
     doc,
     setDoc,
     scope: resolved.scope,
+    retired: rawMeshes.find((m) => m.mesh.retired)?.mesh.retired,
     beginEdit,
     commitEdit,
     cancelEdit,
@@ -2847,6 +2856,7 @@ export default function App() {
       const fresh: SketchEntity[] = [];
       for (const op of projOps) {
         if (op.kind !== "project") continue;
+        const edgesSeen = new Set<string>();
         op.refs.forEach((ref, i) => {
           const id = `${op.id}:${i}`;
           if (ref.kind === "vertex") {
@@ -2857,8 +2867,15 @@ export default function App() {
           }
           // Resolve the edge by its persistent name (stable across rebuilds);
           // fall back to the build-local id for legacy/unnamed edges.
+          // Chords of one old rim are one circle now: project it once.
+          const source = rawMeshes.find((m) => m.id === ref.featureId)?.mesh;
+          const edgeName = ref.edgeName && nameToday(source?.retired, ref.edgeName);
+          if (edgeName) {
+            if (edgesSeen.has(`${ref.featureId}:${edgeName}`)) return;
+            edgesSeen.add(`${ref.featureId}:${edgeName}`);
+          }
           const poly =
-            (ref.edgeName ? view.getEdgeWorldPolylineByName(ref.featureId, ref.edgeName) : null) ??
+            (edgeName ? view.getEdgeWorldPolylineByName(ref.featureId, edgeName) : null) ??
             view.getEdgeWorldPolyline(ref.featureId, ref.edgeId);
           if (!poly || poly.length < 2) {
             dangling = true; // source edge gone / topology changed (a dangling projection)
@@ -3970,7 +3987,7 @@ export default function App() {
         picks.push({ kind: "sketchEntity", sketchId: p.sketchId, entityId: p.textId });
       } else {
         const m = rawMeshes.find((x) => x.id === p.featureId);
-        const faceId = p.faceName ? m?.mesh.faces.faceGroups?.find((g) => g.name === p.faceName)?.faceId : undefined;
+        const faceId = p.faceName && m ? faceNamed(m.mesh, p.faceName)?.faceId : undefined;
         // The face is gone (an Add extrude consumed it) — keep the profile as a
         // stored row instead of a live pick.
         if (faceId === undefined) stored.push(p);

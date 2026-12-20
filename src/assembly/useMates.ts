@@ -1,6 +1,7 @@
 // Everything mates need in the open assembly: finding connector frames on the
 // parts' meshes, solving the tree, the Mate dialog's session (with its live
 // preview), and dragging a mated part along what its mate leaves free.
+import { edgeNamed, faceNamed } from "../geom/namedIn";
 import { useMemo, useRef, useState } from "react";
 import type { GhostMesh } from "../viewport/types";
 import type { Selection } from "../selection/types";
@@ -543,10 +544,10 @@ export function useMates({
           if (shape?.kind === "point" && place)
             out.push({ kind: "vertex", featureId: c.instanceId, point: applyPoint(place, shape.origin) });
         } else if (ref.kind === "face") {
-          const g = mesh.faces.faceGroups?.find((x) => x.name === ref.name);
+          const g = faceNamed(mesh, ref.name);
           if (g) out.push({ kind: "face", featureId: c.instanceId, faceId: g.faceId });
         } else {
-          const g = mesh.edges.edgeGroups?.find((x) => x.name === ref.name);
+          const g = edgeNamed(mesh, ref.name);
           if (g) out.push({ kind: "edge", featureId: c.instanceId, edgeId: g.edgeId });
         }
       }

@@ -220,9 +220,10 @@ export const operationSchema = z.discriminatedUnion("op", [
      *  CONFORM to the target face — a tilted target gives an angled top, not a
      *  flat cut. Defaults to blind. */
     extent: z.enum(["blind", "symmetric", "throughAll", "upToFace", "upToNext"]).optional(),
-    /** Required when extent is "upToFace": the planar target face to reach, by
-     *  body (feature id) + persistent face name (from get_scene_summary). The
-     *  face must not be parallel to the extrude direction. */
+    /** Required when extent is "upToFace": the target face to reach, by body
+     *  (feature id) + persistent face name (from get_scene_summary). A round
+     *  wall stops it at the plane touching the wall where the profile's centre
+     *  meets it. The face must not be parallel to the extrude direction. */
     upTo: z.object({ bodyId: z.string(), faceName: z.string() }).optional(),
     mode: z.enum(["new", "add", "remove"]).optional(),
     /** For add/remove: the body (feature id) to fuse into / cut from. */
@@ -459,8 +460,7 @@ export const operationSchema = z.discriminatedUnion("op", [
     edges: z.array(z.string()),
     /** Persistent FACE names from the scene summary. Each stands for all the
      *  boundary edges of the smooth surface it belongs to — the practical way
-     *  to round a circular rim (name the cylinder's flat top instead of its 96
-     *  rim chords). Combines freely with `edges`. */
+     *  to dress everything around a face. Combines freely with `edges`. */
     faces: z.array(z.string()).optional(),
     size: expr.optional(),
     /** Chamfer only: bevel angle in degrees (0 < angle < 90), measured from the
@@ -503,7 +503,7 @@ export const operationSchema = z.discriminatedUnion("op", [
     /** The round face to cut the thread on: a rod's side (the grooves are cut
      *  in — make the rod at the thread's major diameter) or a hole's wall
      *  (cut outward — make the hole at the minor diameter). Which it is, is
-     *  read off the face. Any strip of a faceted round wall names the wall. */
+     *  read off the face. */
     face: z.object({ bodyId: z.string(), faceName: z.string() }),
     /** A Thread, tapped Hole or Screw feature id whose thread to copy (size,
      *  pitch, profile, starts, hand), so the two screw together. */

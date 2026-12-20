@@ -44,8 +44,8 @@ describe("worthRetiring", () => {
     expect(worthRetiring(50 * MB, 30 * MB)).toBe(false);
   });
   it("falls back to a typical fresh size when the worker couldn't say", () => {
-    expect(worthRetiring(80 * MB, undefined)).toBe(true);
-    expect(worthRetiring(40 * MB, undefined)).toBe(false);
+    expect(worthRetiring(220 * MB, undefined)).toBe(true);
+    expect(worthRetiring(150 * MB, undefined)).toBe(false);
   });
   it("never retires a worker that hasn't reported yet", () => expect(worthRetiring(undefined, 30 * MB)).toBe(false));
 });

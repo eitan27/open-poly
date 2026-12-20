@@ -234,19 +234,15 @@ await waitIdle();
 
 // The joint between the boss and the box top is concave — filleting it FILLS a
 // cove rather than cutting one, which is the "adds material" half of the design.
-// The kernel facets cylinders, so that joint is ~92 straight chords rather than
-// one circle: the whole ring has to be dressed, or the fillet is a sliver too
-// small to see. (Clicking it in the viewport picks the whole chain for you —
-// that's what edgeGroups' chainId is for — but the bridge takes edges by name.)
 const fusedScene = await read({ read: "sceneSummary" });
 const jointBody = fusedScene.bodies.find((b) => b.id === fused.createdId) ?? fusedScene.bodies[0];
 // Only the BASE joint — requiring the box's face name too excludes the boss's
 // own top rim, which shares the "+z" spelling. Dressing one ring is also what a
 // user does: a viewport click picks one tangent-continuous chain.
 const ring = (jointBody?.edges ?? []).filter((e) => e.includes(`${box.createdId}/+z`) && e.includes(post.createdId));
-check("the boss/box joint ring is named", ring.length > 8, `${ring.length} chords`);
+check("the boss/box joint ring is one named edge", ring.length === 1, `${ring.length} edges`);
 
-if (ring.length > 8) {
+if (ring.length) {
   const fil = await apply({ op: "dressUp", kind: "fillet", targetId: jointBody.id, edges: ring, size: "4" });
   check("concave fillet created", fil.ok, JSON.stringify(fil).slice(0, 200));
   await waitIdle();

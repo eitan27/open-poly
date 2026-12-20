@@ -195,3 +195,20 @@ export function maxSocketInThread(d: number, pitch: number, offset: number, wall
   // Corner radius = across / √3, and the root polygon's sides sit a little in.
   return Math.max(0, (root * Math.cos(Math.PI / 32) - wall) * Math.sqrt(3));
 }
+
+/** A hex prism along the axis between two depths, its corners where the screw's
+ *  hexes have theirs: `<name>/top` (at z0), `<name>/bottom`, `<name>/flat{k}`. */
+export function hexPrism(across: number, z0: number, z1: number, name: string): PolyMesh {
+  const R = across / Math.sqrt(3);
+  const ring = (z: number) =>
+    Array.from({ length: 6 }, (_, k): V3 => [R * Math.cos((k * Math.PI) / 3), R * Math.sin((k * Math.PI) / 3), z]);
+  const faces: PolyFace[] = [
+    { loop: [0, 1, 2, 3, 4, 5], name: `${name}/top` },
+    { loop: [6, 7, 8, 9, 10, 11], name: `${name}/bottom` },
+  ];
+  for (let k = 0; k < 6; k++)
+    faces.push({ loop: [k, (k + 1) % 6, ((k + 1) % 6) + 6, k + 6], name: `${name}/flat${k}` });
+  const mesh = { vertices: [...ring(z0), ...ring(z1)], faces };
+  orientPolyMesh(mesh);
+  return mesh;
+}

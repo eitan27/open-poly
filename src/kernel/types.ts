@@ -2,6 +2,8 @@
 // types — replicad / OpenCascade never leak past this boundary. This is the
 // swap-point that lets us replace the implementation with direct opencascade.js
 // calls later without touching the rest of the app.
+import type { LegacyNames } from "./legacyNames";
+import type { LoopCurve } from "../geom/exactLoops";
 import type { ThreadProfile } from "../geom/thread";
 
 // Mesh buffers are typed arrays (Float32Array positions/normals, Uint32Array
@@ -64,7 +66,20 @@ export interface ShapeMeshPayload {
   name: string;
   faces: MeshedFaces;
   edges: MeshedEdges;
+  /** Names older documents may hold for these faces (see geom/namedIn). */
+  retired?: LegacyNames;
+  /** Which BUILD_VERSION drew it. Absent on builds saved before there was one. */
+  build?: number;
 }
+
+/** Raised when the engine starts drawing the same model differently, so builds
+ *  saved before are made again (see isOldBuild). 1: round walls are true. */
+export const BUILD_VERSION = 1;
+
+/** Whether a saved build was drawn by an earlier version of the engine. The mesh
+ *  says so itself, so a save, a copy or a reload can't lose track of it. */
+export const isOldBuild = (meshes: readonly { mesh: ShapeMeshPayload }[]): boolean =>
+  meshes.some((m) => m.mesh.build !== BUILD_VERSION);
 
 /** Primitive solids the kernel knows how to build. */
 export type PrimitiveKind = "box" | "cylinder" | "sphere";
@@ -102,6 +117,10 @@ export type ResolvedProfile =
       segmentStart?: [number, number];
       segments?: ProfileSegment[];
       holes?: [number, number][][];
+      /** The same loops as exact lines, arcs and circles, when any part of them
+       *  is round (geom/exactLoops). The kernel builds from these; `outline` and
+       *  `holes` stay as the flattened form the numbering refers to. */
+      curves?: { outline: LoopCurve[]; holes: LoopCurve[][] };
       /** Fixed names for some of the polyline edges, so the wall each one
        *  extrudes into is `${id}/${name}` rather than `${id}/side${i}` (whose
        *  index moves whenever an earlier edge is added or removed — a gear's
@@ -450,6 +469,18 @@ export interface RegenOutcome {
   /** The worker's WASM heap size when the regen finished (it only grows, so
    *  this is its peak so far), when the worker reports it. */
   heapBytes?: number;
+  /** Where the worker's time went: the fold, then meshing each body. */
+  profile?: RegenProfile;
+}
+
+/** A regenerate's timings, measured in the worker. `features` is the fold's
+ *  cost per feature (cache reuse shows as near zero); `meshes` per body, with
+ *  `hit` when its mesh came from the cache. */
+export interface RegenProfile {
+  buildMs: number;
+  meshMs: number;
+  features: { id: string; type: string; ms: number }[];
+  meshes: { id: string; ms: number; hit: boolean }[];
 }
 
 export type ExportFormat = "step" | "stl";

@@ -5,7 +5,8 @@
 // — except for a document that has never been built on this device (it came
 // down from Drive and was never opened). That one is built here, through the
 // a worker of its own, and the meshes are written back to its record so the next
-// open is instant. The worker's caches are content-keyed, so building another
+// open is instant. A build saved by an earlier engine (isOldBuild) is shown at
+// once and replaced the same way. The worker's caches are content-keyed, so building another
 // document's features beside the open (empty) part model is safe.
 //
 // References are live: a source edited elsewhere is reloaded when this tab
@@ -16,7 +17,7 @@ import { migrateDocument } from "../document/document";
 import { partAppearance } from "../document/parts";
 import { DEFAULT_SOLID_COLOR } from "../document/colors";
 import type { Document } from "../document/types";
-import type { ShapeMeshPayload } from "../kernel/types";
+import { isOldBuild, type ShapeMeshPayload } from "../kernel/types";
 import { listMeta, loadDoc, putMeshesIfUnchanged } from "../storage/db";
 import { buildKey, CRASHED_BEFORE, partBuildGuard } from "../kernel/buildGuard";
 
@@ -38,12 +39,20 @@ export type SourceState =
   | { status: "missing" }
   /** `updatedAt`: the saved version that failed. A newer one is tried again. */
   | { status: "error"; name: string; message: string; updatedAt?: number }
-  | { status: "ready"; name: string; updatedAt: number; parts: SourcePart[] };
+  /** `old`: an earlier engine's build, to be made again once the kernel is up. */
+  | { status: "ready"; name: string; updatedAt: number; parts: SourcePart[]; old?: true };
 
 /** Builds a part document's bodies; null until the kernel is up. `guardKey`
  *  (kernel/buildGuard.ts) names the build, so one that stops the page is
  *  skipped the next time instead of crashing it again. */
-export type BuildDocument = (doc: Document, guardKey?: string) => Promise<{ id: string; mesh: ShapeMeshPayload }[]>;
+export type BuildDocument = (
+  doc: Document,
+  guardKey?: string,
+) => Promise<{
+  meshes: { id: string; mesh: ShapeMeshPayload }[];
+  /** A feature didn't build, so these may be missing a body, or a cut in one. */
+  failed?: boolean;
+}>;
 
 /** One document's parts, named and coloured as its own Parts list shows them. */
 export function sourceParts(doc: Document, meshes: { id: string; mesh: ShapeMeshPayload }[]): SourcePart[] {
@@ -64,12 +73,14 @@ export function sourceParts(doc: Document, meshes: { id: string; mesh: ShapeMesh
   });
 }
 
-/** Read one document as a source, building it first if it never was.
- *  `onBuilding` hears its name as that build starts (for the progress card). */
+/** Read one document as a source, building it first if it never was, or if an
+ *  earlier engine did. `onBuilding` hears its name as that build starts (for the
+ *  progress card); `onOld` gets the earlier build, to show meanwhile. */
 export async function readSource(
   docId: string,
   build: BuildDocument | null,
   onBuilding?: (name: string) => void,
+  onOld?: (source: SourceState) => void,
 ): Promise<SourceState> {
   const rec = await loadDoc(docId);
   if (!rec || rec.assembly) return { status: "missing" };
@@ -79,19 +90,28 @@ export async function readSource(
   } catch {
     return { status: "error", name: rec.name, message: "This document is corrupted.", updatedAt: rec.updatedAt };
   }
-  if (rec.meshes)
-    return { status: "ready", name: rec.name, updatedAt: rec.updatedAt, parts: sourceParts(doc, rec.meshes) };
-  if (!build) return { status: "building", name: rec.name };
+  // What's saved. An old build still beats none: it's what shows if a new one
+  // can't be made, and then it isn't marked old, so it's not tried on and on.
+  const saved: SourceState | null = rec.meshes
+    ? { status: "ready", name: rec.name, updatedAt: rec.updatedAt, parts: sourceParts(doc, rec.meshes) }
+    : null;
+  if (saved && !isOldBuild(rec.meshes!)) return saved;
+  if (!build) return saved ? { ...saved, old: true } : { status: "building", name: rec.name };
   // A part that stopped the page last time isn't built into the same crash
   // again: it fails alone, and the rest of the assembly still opens.
   const key = buildKey(docId, rec.updatedAt);
   if (await partBuildGuard.crashedBefore(key))
-    return { status: "error", name: rec.name, message: CRASHED_BEFORE, updatedAt: rec.updatedAt };
+    return saved ?? { status: "error", name: rec.name, message: CRASHED_BEFORE, updatedAt: rec.updatedAt };
   let meshes: { id: string; mesh: ShapeMeshPayload }[];
+  if (saved) onOld?.({ ...saved, old: true });
   onBuilding?.(rec.name);
   try {
-    meshes = await build(doc, key);
+    const built = await build(doc, key);
+    // The earlier build is whole, as far as anyone knows; this one isn't.
+    if (built.failed && saved) return saved;
+    meshes = built.meshes;
   } catch (e) {
+    if (saved) return saved;
     return {
       status: "error",
       name: rec.name,
@@ -173,6 +193,7 @@ export function useAssemblySources({
           !cur ||
           cur.status === "loading" ||
           (cur.status === "building" && buildReady) ||
+          (cur.status === "ready" && cur.old && buildReady) ||
           (cur.status === "ready" && (!meta || meta.updatedAt !== cur.updatedAt)) ||
           (cur.status === "missing" && !!meta) ||
           // A failed one: asked to try again, or a newer version arrived
@@ -183,13 +204,22 @@ export function useAssemblySources({
         if (!stale) continue;
         inFlight.current.add(id);
         if (!cur) update((m) => m.set(id, { status: "loading" }));
-        readSource(id, buildRef.current, (name) => {
-          // A part already on screen stays on screen, old geometry and all,
-          // until its rebuild lands: only a first load shows as building.
-          if (gen !== generation.current) return;
-          if (sourcesRef.current.get(id)?.status === "ready") return;
-          update((m) => m.set(id, { status: "building", name }));
-        })
+        readSource(
+          id,
+          buildRef.current,
+          (name) => {
+            // A part already on screen stays on screen, old geometry and all,
+            // until its rebuild lands: only a first load shows as building.
+            if (gen !== generation.current) return;
+            if (sourcesRef.current.get(id)?.status === "ready") return;
+            update((m) => m.set(id, { status: "building", name }));
+          },
+          (old) => {
+            if (gen !== generation.current) return;
+            if (sourcesRef.current.get(id)?.status === "ready") return;
+            update((m) => m.set(id, old));
+          },
+        )
           .then((s) => {
             if (gen === generation.current) update((m) => m.set(id, s));
           })

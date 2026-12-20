@@ -9,6 +9,7 @@
 //
 // Shape follows the other hooks: one explicit dependency object, no
 // `exhaustive-deps` disable.
+import { refsToday } from "../geom/namedIn";
 import { useEffect, useMemo, useState } from "react";
 import { addDressUp, resolveDocument, updateDressUp } from "../document/document";
 import { dressUpTargetsFromPicks, mergeDressUpTargets, type DressUpTarget } from "../document/dressUpTarget";
@@ -194,7 +195,13 @@ export function useDressUpDialog(deps: DressUpDialogDeps): DressUpDialogApi {
       // Editing starts from what the feature already dresses; picking adds to it
       // (a pick on a body it already dresses joins that body's list).
       picks: [],
-      stored: feature.targets,
+      // Read by today's names, so a rim saved as 96 chords is one edge in the list.
+      stored: feature.targets.map((t) => {
+        const retired = meshes.find((m) => m.mesh.retired)?.mesh.retired;
+        const e = refsToday(retired, t.edges, t.edgeRefs);
+        const f = refsToday(retired, t.faces ?? [], t.faceRefs);
+        return { ...t, edges: e.names, edgeRefs: e.refs, ...(t.faces ? { faces: f.names, faceRefs: f.refs } : {}) };
+      }),
       arming: false,
       ...DEFAULT_AT,
       editId: feature.id,

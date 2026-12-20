@@ -2,18 +2,23 @@
 // UI thread never blocks on geometry regeneration. It builds each feature in a
 // document and returns tessellated meshes (or a per-feature error).
 
-import opencascade from "replicad-opencascadejs/src/replicad_single.js";
-import opencascadeWasm from "replicad-opencascadejs/src/replicad_single.wasm?url";
+import opencascade from "replicad-opencascadejs";
+import opencascadeWasm from "replicad-opencascadejs/wasm?url";
 import {
   setOC,
   makeBaseBox,
+  makeCylinder,
   makeSphere,
   makeSolid,
   makePolygon,
   draw,
   drawPointsInterpolation,
+  assembleWire,
+  makeFace,
+  makeLine,
+  makeThreePointArc,
   Plane,
-  cast,
+  castAndDelete,
   getOC,
   localGC,
   Vector,
@@ -41,6 +46,7 @@ import type {
   MeshedEdges,
   MeshedFaces,
   RegenFeatureResult,
+  RegenProfile,
   RegenStep,
   ProfileSegment,
   ResolvedEdgeRef,
@@ -53,12 +59,15 @@ import type {
   InterferencePair,
   InterferenceResult,
 } from "./types";
-import { DRESSUP_DELTA_IDS, dressUpDeltaBase } from "./types";
+import { BUILD_VERSION, DRESSUP_DELTA_IDS, dressUpDeltaBase } from "./types";
 import { builderKey, contentKey } from "./cache";
-import { CIRCLE_FACETS, circleStations } from "../geom/circleFacets";
+import { installFastTopology } from "./fastTopology";
+import type { LoopCurve } from "../geom/exactLoops";
+import { currentName, isRoundLoft, legacyNamesOf, profileWalls, type LegacyNames } from "./legacyNames";
 import { segmentsStep, threadDepth, threadMesh, threadSegments } from "../geom/thread";
 import { newell, type PolyMesh } from "../geom/polyMesh";
-import { screwMesh } from "../geom/screwMesh";
+import { hexPrism, screwMesh } from "../geom/screwMesh";
+import { sealSlivers, type Sliver, type SliverMesh } from "../geom/sealSlivers";
 import { expandToChains, expansionCount } from "../geom/edgeChains";
 import { fitRing } from "../geom/ringFit";
 import { fitRoundWall, type RoundWall, type WallSample } from "../geom/roundWall";
@@ -74,6 +83,7 @@ import {
   wedgeRunOut,
 } from "../geom/chamferWedge";
 import {
+  stripNameSuffixes,
   matchEdges,
   matchFace,
   matchFaces,
@@ -131,6 +141,7 @@ function ensureOC(): Promise<void> {
       instantiateFailed,
     ]).then((OC) => {
       setOC(OC as Parameters<typeof setOC>[0]);
+      installFastTopology();
     });
   }
   return ocReady;
@@ -141,45 +152,31 @@ function ensureOC(): Promise<void> {
 function heapBytes(): number | undefined {
   try {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const heap: Uint8Array | undefined = (getOC() as any)?.HEAPU8;
-    return heap?.byteLength;
+    const memory: WebAssembly.Memory | undefined = (getOC() as any)?.wasmMemory;
+    return memory?.buffer.byteLength;
   } catch {
     return undefined;
   }
 }
 
-/** Turn a thrown value into a readable message. OCCT raises C++ exceptions that
- *  emscripten surfaces to JS as a raw *pointer number*, so `String(err)` yields
- *  a meaningless heap address (e.g. "241558136") and the real message is lost.
- *  `Standard_Failure` isn't exposed as an embind class in this build, so we can't
- *  call `Caught()`/`GetMessageString()`. Instead we recover the exception's C++
- *  *type name* straight from the Itanium ABI layout that emscripten's own
- *  `ExceptionInfo` walks: the thrown pointer's `__cxa_exception` header (24 bytes
- *  before it) holds the `std::type_info*` at +4, whose +4 is the length-prefixed
- *  mangled name (e.g. "20Standard_OutOfMemory"). That class alone tells OOM apart
- *  from a geometry/construction failure. This path must never throw — out-of-range
- *  typed-array reads yield `undefined` (falsy), and everything is guarded. */
+/** Turn a thrown value into a readable message. OCCT's C++ exceptions reach JS
+ *  as a `WebAssembly.Exception`, which says nothing by itself: the engine's
+ *  `getExceptionMessage` gives the C++ type ("Standard_OutOfMemory") and the
+ *  message, if any. The type alone tells running out of memory apart from a
+ *  geometry failure (buildGuard's isOutOfMemory). This must never throw. */
 function errorMessage(err: unknown): string {
-  if (typeof err !== "number") return err instanceof Error ? err.message : String(err);
+  // `WebAssembly.Exception` isn't in TypeScript's DOM types.
+  const WasmException = (WebAssembly as unknown as { Exception?: new (...args: never[]) => object }).Exception;
+  if (!WasmException || !(err instanceof WasmException)) return err instanceof Error ? err.message : String(err);
   try {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const oc = getOC() as any;
-    const HEAPU32: Uint32Array | undefined = oc?.HEAPU32;
-    const HEAPU8: Uint8Array | undefined = oc?.HEAPU8;
-    if (HEAPU32 && HEAPU8) {
-      const typeInfo = HEAPU32[(err - 24 + 4) >> 2]; // std::type_info* from the exception header
-      const namePtr = typeInfo ? HEAPU32[(typeInfo + 4) >> 2] : 0; // type_info::__type_name
-      if (namePtr) {
-        let raw = "";
-        for (let p = namePtr; HEAPU8[p] && raw.length < 128; p++) raw += String.fromCharCode(HEAPU8[p]);
-        const name = raw.replace(/^\d+/, ""); // drop the Itanium length prefix
-        if (name) return `OCCT ${name} (exception ${err})`;
-      }
-    }
+    const [type, message] = oc.getExceptionMessage(err) as [string, string | undefined];
+    oc.decrementExceptionRefcount(err); // frees the C++ exception object
+    return message ? `OCCT ${type}: ${message}` : `OCCT ${type}`;
   } catch {
-    /* fall through to the raw pointer so we still return *something* */
+    return "OCCT exception (undecoded)";
   }
-  return `OCCT exception (undecoded pointer ${err})`;
 }
 
 // The bundled sketch font, loaded into replicad's text system once (lazily, only
@@ -201,6 +198,14 @@ function ensureFont(): Promise<void> {
 }
 
 const MESH_OPTS = { tolerance: 0.05, angularTolerance: 30 };
+/** The most a cylinder or cone turns between two strips of its mesh: 2π/96, what
+ *  round walls looked like (and exported as) when they were 96-sided in the
+ *  model itself. For those two only — the same limit on a freeform surface took
+ *  one part two minutes to mesh. */
+const ROUND_STEP = (2 * Math.PI) / 96;
+/** A torus whose tube has at least this radius (mm) is a pipe's elbow, drawn like
+ *  the pipe. Below it is a fillet, where that many strips would be wasted. */
+const ELBOW_RADIUS = 10;
 
 // Fuzzy tolerance (mm) applied to every boolean. OCCT booleans on thin-walled
 // B-spline swept solids (this chute's tube∪scoop) are pathologically slow
@@ -223,6 +228,22 @@ const BOOL_FUZZY = 0.01;
 // fuzzy value larger than the thinnest wall collapses the cut, so raising it
 // would trade one silent failure for another.
 const BOOL_FUZZY_FALLBACKS = [BOOL_FUZZY, 1e-3, 1e-4, 0] as const;
+
+// The exception to "only step down", for unions. OCCT 8 returns an empty union
+// of a round wall and a faceted one of the same radius (a revolved taper meeting
+// a faceted bend) at 0.01 and at everything below it, where OCCT 7 managed at
+// 0.01; at 0.02 it comes out right. A union can't lose a wall the way a cut can,
+// and the result is kept only if its volume is one a union could have.
+const UNION_FUZZY_WIDE = 0.02;
+
+// Where a ROUND wall is involved, the tolerance has to be far tighter. Two such
+// walls can run side by side within a few microns for a good way and still be
+// different surfaces: a bent tube butted into a straight collar with 0.5 mm of
+// overlap has its torus and the collar's cylinder 0.003 mm apart. At 0.01 OCCT
+// takes them for one wall, and answers with nothing, or with just one of the two
+// bodies. (Walls made of flat strips never came that close over an area.)
+const ROUND_FUZZY = 1e-4;
+const ROUND_FUZZIES = [ROUND_FUZZY, 0, 1e-3, BOOL_FUZZY, UNION_FUZZY_WIDE] as const;
 
 // --- Topological naming (N2: OCCT construction history) ---
 // A body carries a name map (face hashCode -> persistent name) built at creation
@@ -270,13 +291,16 @@ type TemplateMesh = { faces: MeshedFaces; edges: MeshedEdges; faceIds: number[];
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Topo = any; // a raw OCCT TopoDS_Shape (opencascade.js binding)
-const hashOf = (t: Topo): number => t.HashCode(HASH_CODE_MAX);
+// OCCT 8 dropped TopoDS_Shape.HashCode; this is the hash replicad's own `hashCode`
+// and its mesh groups use, so the two always agree.
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+const hashOf = (t: Topo): number => (getOC() as any).ReplicadShapeHasher.HashCode(t, HASH_CODE_MAX);
 
 /** Drain a TopTools_ListOfShape into an array (destructive; safe to consume). */
 function drainList(list: Topo): Topo[] {
   const out: Topo[] = [];
   while (list.Size() > 0) {
-    out.push(list.First_1());
+    out.push(list.First());
     list.RemoveFirst();
   }
   return out;
@@ -297,26 +321,6 @@ function axisFaceName(f: Face): string | null {
   return (dom[1] >= 0 ? "+" : "-") + dom[0];
 }
 
-// How many facets a round wall gets, and the station angles they sit at, live in
-// geom/circleFacets — shared with the sketch layer on purpose. A primitive
-// cylinder and a sketch arc of the same radius have to produce the SAME polygon,
-// or the boolean between them slices one into slivers.
-
-/** A cylinder built as a FACETED prism (a 48-gon extruded along +Z), not an
- *  analytic `gp_Cyl`. This OCCT/wasm build can't boolean an analytic cylinder
- *  against a plane (see PLAN's Gotchas) — so cutting/fusing anything with an analytic
- *  cylinder throws StdFail_NotDone. A faceted wall booleans fine, exactly as
- *  extruded circles already do here (they're polygonal prisms for the same
- *  reason), so the two now behave — and look — identically. The diameter is
- *  recovered for the readout by tracing the face back to this feature's radius
- *  (measure.ts `extrudedCircleRadius`). */
-function facetedCylinderShape(radius: number, height: number): Shape3D {
-  const outline: [number, number][] = circleStations().map((a) => [radius * Math.cos(a), radius * Math.sin(a)]);
-  const frame: ResolvedFrame = { origin: [0, 0, 0], uAxis: [1, 0, 0], vAxis: [0, 1, 0], normal: [0, 0, 1] };
-  const face = regionFace({ kind: "sketchRegion", outline, frame }, planeOf(frame));
-  return prismFromFace(face, new Vector([0, 0, 1]), height, "cyl").shape;
-}
-
 /** Build a primitive solid and name its (axis-aligned) faces, scoped by id. */
 function buildPrimitive(feature: Extract<ResolvedFeature, { type: "primitive" }>): NamedShape {
   const p = feature.params;
@@ -326,7 +330,7 @@ function buildPrimitive(feature: Extract<ResolvedFeature, { type: "primitive" }>
       shape = makeBaseBox(p.width, p.depth, p.height);
       break;
     case "cylinder":
-      shape = facetedCylinderShape(p.radius, p.height);
+      shape = makeCylinder(p.radius, p.height);
       break;
     case "sphere":
       shape = makeSphere(p.radius);
@@ -365,14 +369,15 @@ function importStepNamed(source: string, id: string): NamedShape {
   const oc = getOC() as any;
   const fileName = `${id}.step`;
   oc.FS.writeFile(`/${fileName}`, new TextEncoder().encode(source));
-  const reader = new oc.STEPControl_Reader_1();
+  const reader = new oc.STEPControl_Reader();
   let shape: Shape3D;
   try {
-    if (!reader.ReadFile(fileName)) throw new Error("Could not read STEP file");
-    const progress = new oc.Message_ProgressRange_1();
+    if (reader.ReadFile(fileName) !== oc.IFSelect_ReturnStatus.IFSelect_RetDone)
+      throw new Error("Could not read STEP file");
+    const progress = new oc.Message_ProgressRange();
     reader.TransferRoots(progress);
     progress.delete();
-    shape = cast(reader.OneShape()) as Shape3D;
+    shape = castAndDelete(reader.OneShape()) as Shape3D;
   } finally {
     oc.FS.unlink("/" + fileName);
     reader.delete();
@@ -403,7 +408,7 @@ function compoundOf(pieces: NamedShape[]): NamedShape {
     builder.Add(comp, p.shape.wrapped);
     for (const [h, n] of p.names) names.set(h, n);
   }
-  return { shape: cast(comp) as Shape3D, names };
+  return { shape: castAndDelete(comp) as Shape3D, names };
 }
 
 /** The solid content of a shape that carries more than `minVolume` of material,
@@ -421,15 +426,15 @@ function solidsOnly(named: NamedShape, minVolume: number): NamedShape | null {
   const comp = new oc.TopoDS_Compound();
   const builder = new oc.TopoDS_Builder();
   builder.MakeCompound(comp);
-  const ex = new oc.TopExp_Explorer_2(
+  const ex = new oc.TopExp_Explorer(
     named.shape.wrapped,
     oc.TopAbs_ShapeEnum.TopAbs_SOLID,
     oc.TopAbs_ShapeEnum.TopAbs_SHAPE,
   );
   let n = 0;
   for (; ex.More(); ex.Next()) {
-    const props = new oc.GProp_GProps_1();
-    oc.BRepGProp.VolumeProperties_1(ex.Current(), props, false, false, false);
+    const props = new oc.GProp_GProps();
+    oc.BRepGProp.VolumeProperties(ex.Current(), props, false, false, false);
     const volume = Math.abs(props.Mass());
     props.delete();
     if (volume <= minVolume) continue;
@@ -440,7 +445,7 @@ function solidsOnly(named: NamedShape, minVolume: number): NamedShape | null {
   if (n === 0) return null;
   // The compound holds references INTO `named`; copy so it owns its geometry and
   // the caller's cleanup can't pull the ground out from under it.
-  const shared: NamedShape = { shape: cast(comp) as Shape3D, names: new Map() };
+  const shared: NamedShape = { shape: castAndDelete(comp) as Shape3D, names: new Map() };
   const owned = copyNamed(shared);
   shared.shape.delete();
   return owned;
@@ -461,13 +466,13 @@ function splitLumps(named: NamedShape): NamedShape[] | null {
   const out: NamedShape[] = [];
   // Each lump is copied inside the loop: TopExp_Explorer.Current() is a
   // reference into the explorer, invalid the moment Next() is called.
-  const ex = new oc.TopExp_Explorer_2(
+  const ex = new oc.TopExp_Explorer(
     named.shape.wrapped,
     oc.TopAbs_ShapeEnum.TopAbs_SOLID,
     oc.TopAbs_ShapeEnum.TopAbs_SHAPE,
   );
   for (; ex.More(); ex.Next()) {
-    const shape = cast(ex.Current()) as Shape3D;
+    const shape = castAndDelete(ex.Current()) as Shape3D;
     const names = new Map<number, string>();
     for (const f of shape.faces) {
       const nm = named.names.get(f.hashCode);
@@ -492,8 +497,8 @@ function splitLumps(named: NamedShape): NamedShape[] | null {
 function sampleEdgePoints(edge: Edge, tol = 0.05, angTol = 0.15): V3[] {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const oc = getOC() as any;
-  const adaptor = new oc.BRepAdaptor_Curve_2(edge.wrapped);
-  const d = new oc.GCPnts_TangentialDeflection_2(adaptor, tol, angTol, 2, 1e-9, 1e-7);
+  const adaptor = new oc.BRepAdaptor_Curve(edge.wrapped);
+  const d = new oc.GCPnts_TangentialDeflection(adaptor, tol, angTol);
   const pts: V3[] = [];
   for (let i = 1; i <= d.NbPoints(); i++) {
     const p = d.Value(i);
@@ -539,14 +544,6 @@ function chainWirePoints(edges: Edge[]): V3[] {
   return ring;
 }
 
-/** Replace a body-face profile that has CURVED boundary edges (a cylinder cap,
- *  a filleted face…) with a FACETED planar face of the same outline on the same
- *  plane. Prisming an analytic circle/arc face makes an analytic `gp_Cyl` side
- *  wall, and this OCCT build fails booleans of an analytic cylinder against a
- *  plane (see PLAN's Gotchas) — so cutting/fusing such an extrude throws StdFail_NotDone.
- *  A faceted (polygonal) wall booleans fine, matching how sketch-region extrudes
- *  already facet their profile. Straight-edged faces are returned unchanged
- *  (they prism to planar walls and stay exact). */
 /** A sketch-style frame for a PLANAR face: the face's own centroid + normal, with
  *  an arbitrary but well-conditioned u/v pair spanning its plane. Lets a body
  *  face stand in for a sketch plane wherever the kernel needs a profile frame —
@@ -565,8 +562,23 @@ function planarFaceFrame(origin: V3, normal: V3): ResolvedFrame {
   return { origin, uAxis, vAxis: vcross(n, uAxis), normal: n };
 }
 
-function facetedProfileFace(face: Face, normal: Vector): { face: Face; normal: Vector } {
-  if (!face.edges.some((e) => e.geomType !== "LINE")) return { face, normal };
+/** A body face as a profile to sweep. Straight and circular edges sweep to exact
+ *  planes, cylinders and tori, so such a face is used as it is. Any other curve
+ *  (a spline, where a round wall meets another) is flattened to a polyline:
+ *  booleans against a swept spline are slow and fragile, the polyline's aren't.
+ *  `sideName` names the walls of a face with round edges `wall{i}`: they used to
+ *  be flattened and numbered `side{i}`, and a saved `side7` mustn't find
+ *  whichever wall happens to be the seventh today. */
+function bodyProfile(
+  face: Face,
+  normal: Vector,
+): { face: Face; normal: Vector; sideName?: (edge: Edge) => string | undefined } {
+  const kinds = new Set(face.edges.map((e) => e.geomType));
+  if (kinds.size === 0 || (kinds.size === 1 && kinds.has("LINE"))) return { face, normal };
+  if ([...kinds].every((k) => k === "LINE" || k === "CIRCLE")) {
+    const index = new Map(face.edges.map((e, i) => [e.hashCode, i]));
+    return { face, normal, sideName: (e) => `wall${index.get(e.hashCode) ?? "x"}` };
+  }
   const frame = planarFaceFrame(face.center.toTuple() as V3, normal.toTuple() as V3);
   const { origin, uAxis, vAxis, normal: n } = frame;
   const toUv = (p: V3): [number, number] => {
@@ -574,13 +586,13 @@ function facetedProfileFace(face: Face, normal: Vector): { face: Face; normal: V
     return [d[0] * uAxis[0] + d[1] * uAxis[1] + d[2] * uAxis[2], d[0] * vAxis[0] + d[1] * vAxis[1] + d[2] * vAxis[2]];
   };
   const outer = chainWirePoints(face.clone().outerWire().edges).map(toUv);
-  if (outer.length < 3) return { face, normal }; // couldn't facet — keep the exact face
+  if (outer.length < 3) return { face, normal }; // couldn't flatten — keep the exact face
   const holes = face
     .innerWires()
     .map((w) => chainWirePoints(w.edges).map(toUv))
     .filter((r) => r.length >= 3);
-  const faceted = regionFace({ kind: "sketchRegion", outline: outer, holes, frame }, planeOf(frame));
-  return { face: faceted, normal: new Vector(n) };
+  const flat = regionFace({ kind: "sketchRegion", outline: outer, holes, frame }, planeOf(frame));
+  return { face: flat, normal: new Vector(n) };
 }
 
 /** Extrude a profile face along `dir` and name the result from MakePrism's
@@ -594,12 +606,12 @@ function prismFromFace(
 ): NamedShape {
   const oc = getOC();
   const vec = dir.normalized().multiply(signedDist);
-  const builder = new oc.BRepPrimAPI_MakePrism_1(profileFace.wrapped, vec.wrapped, false, true);
-  const shape = cast(builder.Shape()) as Shape3D;
+  const builder = new oc.BRepPrimAPI_MakePrism(profileFace.wrapped, vec.wrapped, false, true);
+  const shape = castAndDelete(builder.Shape()) as Shape3D;
 
   const capHashes = new Map<number, string>();
-  capHashes.set(hashOf(builder.FirstShape_1()), `${id}/start`);
-  capHashes.set(hashOf(builder.LastShape_1()), `${id}/end`);
+  capHashes.set(hashOf(builder.FirstShape()), `${id}/start`);
+  capHashes.set(hashOf(builder.LastShape()), `${id}/end`);
   const sideByHash = new Map<number, string>();
   profileFace.edges.forEach((e, i) => {
     const name = `${id}/${sideName?.(e) ?? `side${i}`}`;
@@ -613,122 +625,29 @@ function prismFromFace(
   return { shape, names };
 }
 
-/** A FACETED revolve: loft (ruled) through rotated copies of the profile's outer
- *  wire, so the surface of revolution is polygonal, not an analytic `gp_Cyl`/cone
- *  /torus — which this OCCT/wasm build can't boolean (see PLAN's Gotchas). Matches how
- *  cylinders + extruded circles are already faceted, so a revolve can be cut/fused
- *  like any other body. Returns null (→ analytic fallback) for cases the ruled
- *  loft can't handle: a profile with holes (ThruSections lofts a single wire per
- *  section) or one touching the axis (degenerate sections at the pole). */
-function facetedRevolveFromFace(
-  profileFace: Face,
-  axisOrigin: number[],
-  axisDir: number[],
-  angleRad: number,
-  symmetric: boolean,
-  id: string,
-): NamedShape | null {
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const oc = getOC() as any;
-  // NB: replicad's outerWire()/innerWires() DELETE their receiver, so always call
-  // them on clones — `profileFace` must stay valid for the analytic fallback.
-  if (profileFace.clone().innerWires().length > 0) return null; // holed cross-section → analytic
-  const outer = profileFace.clone().outerWire();
-  // Reject a profile that reaches the axis: any boundary point on the axis line
-  // makes a pole where the rotated sections collapse (ThruSections fails/degenerates).
-  const [ox, oy, oz] = axisOrigin;
+/** Whether a profile's outer boundary touches the axis line. */
+function touchesAxis(profileFace: Face, axisOrigin: number[], axisDir: number[]): boolean {
   const ad = vunit(axisDir as V3);
-  const distToAxis = (pt: number[]) => {
-    const d: V3 = [pt[0] - ox, pt[1] - oy, pt[2] - oz];
-    const t = d[0] * ad[0] + d[1] * ad[1] + d[2] * ad[2];
-    const perp: V3 = [d[0] - t * ad[0], d[1] - t * ad[1], d[2] - t * ad[2]];
-    return Math.hypot(perp[0], perp[1], perp[2]);
+  const off = (p: V3) => {
+    const d: V3 = [p[0] - axisOrigin[0], p[1] - axisOrigin[1], p[2] - axisOrigin[2]];
+    const k = vdot(d, ad);
+    return Math.hypot(d[0] - k * ad[0], d[1] - k * ad[1], d[2] - k * ad[2]);
   };
-  for (const e of outer.edges) {
-    for (const p of sampleEdgePoints(e))
-      if (distToAxis(p) < 1e-4) {
-        outer.delete();
-        return null;
-      }
-  }
-
-  const full = angleRad >= 2 * Math.PI - 1e-6;
-  const start = symmetric ? -angleRad / 2 : 0;
-  const steps = Math.max(3, Math.round((CIRCLE_FACETS * Math.min(angleRad, 2 * Math.PI)) / (2 * Math.PI)));
-  const pnt = new oc.gp_Pnt_3(ox, oy, oz);
-  const dir = new oc.gp_Dir_4(ad[0], ad[1], ad[2]);
-  const ax1 = new oc.gp_Ax1_2(pnt, dir);
-  // A FULL revolve closes the loop (section at 2π coincides with 0), so the loft
-  // must NOT cap its ends — isSolid=true would cap first AND last at the seam
-  // plane, leaving a double-walled membrane there. Build a ruled SHELL and weld
-  // it into a solid instead. A PARTIAL revolve genuinely needs the end caps, so
-  // it lofts as a solid (isSolid=true) and the first/last profile faces cap it.
-  const builder = new oc.BRepOffsetAPI_ThruSections(!full, true, 1e-6);
-  for (let k = 0; k <= steps; k++) {
-    const a = start + (angleRad * k) / steps;
-    const trsf = new oc.gp_Trsf_1();
-    trsf.SetRotation_1(ax1, a);
-    const xf = new oc.BRepBuilderAPI_Transform_2(outer.wrapped, trsf, true);
-    const w = cast(xf.Shape());
-    builder.AddWire(w.wrapped);
-    // NB: do NOT delete the section wire `w` — the built loft references it (as
-    // loftBody's wires are likewise never deleted). Only the transient transform
-    // helpers are freed.
-    trsf.delete();
-    xf.delete();
-  }
-  let result: NamedShape | null = null;
-  try {
-    const progress = new oc.Message_ProgressRange_1();
-    builder.Build(progress);
-    progress.delete();
-    if (builder.IsDone()) {
-      const lofted = cast(builder.Shape()) as Shape3D;
-      // Full: the ruled result is a closed shell → weld to a solid; partial: it's
-      // already a solid. Bail to the analytic path if it comes out empty.
-      let shape = full ? (makeSolid([lofted]) as unknown as Shape3D) : lofted;
-      // Clean the closing seam: UnifySameDomain merges the coplanar cap segments
-      // into single annulus faces and unifies the duplicate seam edges the weld
-      // leaves behind, so the seam reads as a smooth (hideable) edge, not a crack.
-      try {
-        const unifier = new oc.ShapeUpgrade_UnifySameDomain_2(shape.wrapped, true, true, false);
-        unifier.Build();
-        shape = cast(unifier.Shape()) as Shape3D;
-        unifier.delete();
-      } catch {
-        /* keep the un-unified shape if the pass isn't available */
-      }
-      if (shape.faces.length > 0) {
-        const caps = new Map<number, string>();
-        if (!full) {
-          try {
-            caps.set(hashOf(builder.FirstShape()), `${id}/start`);
-          } catch {
-            /* none */
-          }
-          try {
-            caps.set(hashOf(builder.LastShape()), `${id}/end`);
-          } catch {
-            /* none */
-          }
-        }
-        result = namesFromHistory(shape, id, caps, new Map());
-      }
-    }
-  } catch {
-    result = null;
-  }
-  builder.delete();
-  ax1.delete();
-  dir.delete();
-  pnt.delete();
-  return result;
+  // NB: outerWire() deletes its receiver, so it gets a clone.
+  return profileFace
+    .clone()
+    .outerWire()
+    .edges.some((e) => sampleEdgePoints(e).some((p) => off(p) < 1e-4));
 }
 
 /** Revolve a profile face around an axis by `angleRad`, naming the result from
  *  MakeRevol's history: the swept side faces (one per profile edge) and, for a
- *  partial revolve, the two caps. Prefers a FACETED loft (booleanable); falls
- *  back to this analytic MakeRevol when the profile has holes / touches the axis. */
+ *  partial revolve, the two caps.
+ *
+ *  A profile clear of the axis and without holes used to be built as a faceted
+ *  loft whose faces were numbered `f{n}` in no meaningful order, and saved names
+ *  hold those. Its faces are `wall{i}`/`ring{n}` now, so an old `f12` can't land
+ *  on an unrelated face; it is found again by position (see resolveRefs). */
 function revolveFromFace(
   profileFace: Face,
   axisOrigin: number[],
@@ -736,14 +655,110 @@ function revolveFromFace(
   angleRad: number,
   symmetric: boolean,
   id: string,
+  sideName?: (edge: Edge) => string | undefined,
 ): NamedShape {
-  const faceted = facetedRevolveFromFace(profileFace, axisOrigin, axisDir, angleRad, symmetric, id);
-  if (faceted) return faceted;
+  const pieces = splitAtAxis(profileFace, axisOrigin, axisDir, sideName);
+  if (pieces) {
+    // Each side of the axis is a sound solid of its own; together they are the
+    // whole. The first keeps the plain names, so nothing is named twice.
+    const solids = pieces.map(({ face, nameOf }, i) => {
+      const part = spinFace(face, axisOrigin, axisDir, angleRad, symmetric, id, face.edges.map(nameOf), "ring");
+      if (i > 0) for (const [h, name] of part.names) part.names.set(h, `${name}-part${i + 1}`);
+      return part;
+    });
+    const whole = solids.reduce((a, b) => {
+      const sum = booleanRetrying("fuse", a, b);
+      a.shape.delete();
+      b.shape.delete();
+      return sum;
+    });
+    return unifyBody(whole);
+  }
+  const wasFaceted = profileFace.wires.length === 1 && !touchesAxis(profileFace, axisOrigin, axisDir);
+  // Named on the profile as drawn: a symmetric revolve sweeps a rotated copy,
+  // whose edges keep their order but not their place.
+  const edgeNames = profileFace.edges.map((e, i) => (wasFaceted ? `wall${i}` : (sideName?.(e) ?? `side${i}`)));
+  return spinFace(profileFace, axisOrigin, axisDir, angleRad, symmetric, id, edgeNames, wasFaceted ? "ring" : "f");
+}
+
+/** A profile the axis runs THROUGH, cut along it into the pieces on either side;
+ *  null when it lies on one side (the usual case). OCCT won't spin such a profile
+ *  whole: its two sides would sweep through each other. */
+function splitAtAxis(
+  profileFace: Face,
+  axisOrigin: number[],
+  axisDir: number[],
+  sideName?: (edge: Edge) => string | undefined,
+): { face: Face; nameOf: (edge: Edge) => string }[] | null {
+  const ad = vunit(axisDir as V3);
+  const n = vunit(profileFace.normalAt().toTuple() as V3);
+  if (Math.abs(vdot(ad, n)) > 1e-6) return null;
+  const across = vcross(ad, n);
+  const from = (p: V3): V3 => [p[0] - axisOrigin[0], p[1] - axisOrigin[1], p[2] - axisOrigin[2]];
+  let [lo, hi, reach] = [0, 0, 0];
+  for (const e of profileFace.edges) {
+    for (const p of sampleEdgePoints(e)) {
+      const d = from(p);
+      lo = Math.min(lo, vdot(d, across));
+      hi = Math.max(hi, vdot(d, across));
+      reach = Math.max(reach, Math.hypot(...d));
+    }
+  }
+  if (lo > -1e-4 || hi < 1e-4) return null;
+
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const oc = getOC() as any;
-  const pnt = new oc.gp_Pnt_3(axisOrigin[0], axisOrigin[1], axisOrigin[2]);
-  const dir = new oc.gp_Dir_4(axisDir[0], axisDir[1], axisDir[2]);
-  const ax1 = new oc.gp_Ax1_2(pnt, dir);
+  const size = 2 * reach + 1;
+  const at = (along: number, out: number): V3 => [
+    axisOrigin[0] + along * ad[0] + out * across[0],
+    axisOrigin[1] + along * ad[1] + out * across[1],
+    axisOrigin[2] + along * ad[2] + out * across[2],
+  ];
+  const pieces: { face: Face; nameOf: (edge: Edge) => string }[] = [];
+  for (const side of [size, -size]) {
+    const half = makePolygon([at(-size, 0), at(size, 0), at(size, side), at(-size, side)] as Point[]);
+    const progress = new oc.Message_ProgressRange();
+    const args = new oc.NCollection_List_TopoDS_Shape();
+    args.Append(profileFace.wrapped);
+    const tools = new oc.NCollection_List_TopoDS_Shape();
+    tools.Append(half.wrapped);
+    const builder = new oc.BRepAlgoAPI_Common();
+    builder.SetArguments(args);
+    builder.SetTools(tools);
+    builder.SetNonDestructive(true);
+    builder.Build(progress);
+    const names = new Map<number, string>();
+    profileFace.edges.forEach((e, i) => {
+      const name = sideName?.(e) ?? `side${i}`;
+      const images = drainList(builder.Modified(e.wrapped));
+      if (images.length === 0) names.set(e.hashCode, name);
+      else for (const img of images) names.set(hashOf(img), name);
+    });
+    // The cut itself lies on the axis and sweeps nothing.
+    const nameOf = (e: Edge) => names.get(e.hashCode) ?? "axis";
+    for (const face of (castAndDelete(builder.Shape()) as Shape3D).faces) pieces.push({ face, nameOf });
+    for (const o of [builder, args, tools, progress, half]) o.delete();
+  }
+  return pieces.length > 1 ? pieces : null;
+}
+
+/** Sweep one face about the axis, naming the faces its edges sweep by
+ *  `edgeNames` and any OCCT doesn't report by `unreported` and a number. */
+function spinFace(
+  profileFace: Face,
+  axisOrigin: number[],
+  axisDir: number[],
+  angleRad: number,
+  symmetric: boolean,
+  id: string,
+  edgeNames: string[],
+  unreported: string,
+): NamedShape {
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const oc = getOC() as any;
+  const pnt = new oc.gp_Pnt(axisOrigin[0], axisOrigin[1], axisOrigin[2]);
+  const dir = new oc.gp_Dir(axisDir[0], axisDir[1], axisDir[2]);
+  const ax1 = new oc.gp_Ax1(pnt, dir);
 
   // For a symmetric revolve, pre-rotate the profile by −angle/2 about the axis,
   // then sweep +angle, so the solid straddles the profile plane (it spans
@@ -755,32 +770,32 @@ function revolveFromFace(
   let face = profileFace;
   let rotated: Face | null = null;
   if (symmetric) {
-    const trsf = new oc.gp_Trsf_1();
-    trsf.SetRotation_1(ax1, -angleRad / 2);
-    const xf = new oc.BRepBuilderAPI_Transform_2(profileFace.wrapped, trsf, true);
-    rotated = cast(xf.Shape()) as Face;
+    const trsf = new oc.gp_Trsf();
+    trsf.SetRotation(ax1, -angleRad / 2);
+    const xf = new oc.BRepBuilderAPI_Transform(profileFace.wrapped, trsf, true);
+    rotated = castAndDelete(xf.Shape()) as Face;
     face = rotated;
     xf.delete();
     trsf.delete();
   }
 
-  const builder = new oc.BRepPrimAPI_MakeRevol_1(face.wrapped, ax1, angleRad, false);
-  const shape = cast(builder.Shape()) as Shape3D;
+  const builder = new oc.BRepPrimAPI_MakeRevol(face.wrapped, ax1, angleRad, false);
+  const shape = castAndDelete(builder.Shape()) as Shape3D;
 
   const capHashes = new Map<number, string>();
   try {
-    capHashes.set(hashOf(builder.FirstShape_1()), `${id}/start`);
+    capHashes.set(hashOf(builder.FirstShape()), `${id}/start`);
   } catch {
     /* full revolve: no caps */
   }
   try {
-    capHashes.set(hashOf(builder.LastShape_1()), `${id}/end`);
+    capHashes.set(hashOf(builder.LastShape()), `${id}/end`);
   } catch {
     /* full revolve: no caps */
   }
   const sideByHash = new Map<number, string>();
   face.edges.forEach((e, i) => {
-    for (const g of drainList(builder.Generated(e.wrapped))) sideByHash.set(hashOf(g), `${id}/side${i}`);
+    for (const g of drainList(builder.Generated(e.wrapped))) sideByHash.set(hashOf(g), `${id}/${edgeNames[i]}`);
   });
 
   // namesFromHistory gives any face NOT reported by Generated a stable `f{n}`
@@ -789,7 +804,7 @@ function revolveFromFace(
   // swept by radial profile edges), so without a fallback those faces stay
   // unnamed — and an edge is only nameable when BOTH its faces are named, so
   // their circular edges couldn't be chamfered/filleted.
-  const { names } = namesFromHistory(shape, id, capHashes, sideByHash);
+  const { names } = namesFromHistory(shape, id, capHashes, sideByHash, unreported);
   builder.delete();
   ax1.delete();
   dir.delete();
@@ -863,6 +878,7 @@ function regionDrawing(profile: RegionProfile) {
  *  cut, `sketchOnPlane` yields a `Sketches` collection whose lone member is the
  *  face-with-holes — unwrap it. */
 function regionFace(profile: RegionProfile, plane: Plane): Face {
+  if (profile.curves) return exactRegionFace(profile.curves, profile.frame);
   const sk = regionDrawing(profile).sketchOnPlane(plane) as unknown as {
     face?: () => Face;
     sketches?: Array<{ face?: () => Face }>;
@@ -873,6 +889,91 @@ function regionFace(profile: RegionProfile, plane: Plane): Face {
   throw new Error("region profile did not resolve to a single face");
 }
 
+/** Which way round exactRegionFace builds a loop (a lone circle: always CCW). */
+function loopIsCcw(loop: LoopCurve[]): boolean {
+  let area = 0;
+  for (const c of loop) {
+    if (c.kind === "circle") return true;
+    const via = c.kind === "arc" ? [c.from, c.mid, c.to] : [c.from, c.to];
+    for (let i = 0; i + 1 < via.length; i++) area += via[i][0] * via[i + 1][1] - via[i + 1][0] * via[i][1];
+  }
+  return area > 0;
+}
+
+/** A region's face from its exact lines, arcs and circles. */
+function exactRegionFace(curves: NonNullable<RegionProfile["curves"]>, frame: ResolvedFrame): Face {
+  // A hole's wire has to run the other way round from the outline's, or OCCT
+  // takes the hole for more material.
+  const ccw = loopIsCcw(curves.outline);
+  return makeFace(
+    exactWire(curves.outline, frame),
+    curves.holes.map((h) => {
+      const w = exactWire(h, frame);
+      return loopIsCcw(h) === ccw ? (castAndDelete(w.wrapped.Reversed()) as typeof w) : w;
+    }),
+  );
+}
+
+/** A loop of exact curves as a wire in its plane. */
+function exactWire(loop: LoopCurve[], frame: ResolvedFrame) {
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const oc = getOC() as any;
+  const at = (p: [number, number]) => frameToWorld(frame, p);
+  return assembleWire(
+    loop.map((c) => {
+      if (c.kind === "line") return makeLine(at(c.from), at(c.to));
+      if (c.kind === "arc") return makeThreePointArc(at(c.from), at(c.mid), at(c.to));
+      // Every circle starts at the sketch's u axis, so two walls meant to be
+      // the same cylinder have their seams in the same place.
+      const o = at(c.c);
+      const n = vcross(frame.uAxis as V3, frame.vAxis as V3);
+      const [reg, gc] = localGC();
+      const axes = reg(
+        new oc.gp_Ax2(
+          reg(new oc.gp_Pnt(o[0], o[1], o[2])),
+          reg(new oc.gp_Dir(n[0], n[1], n[2])),
+          reg(new oc.gp_Dir(frame.uAxis[0], frame.uAxis[1], frame.uAxis[2])),
+        ),
+      );
+      const made = reg(new oc.BRepBuilderAPI_MakeEdge(reg(new oc.gp_Circ(axes, c.r))));
+      const edge = castAndDelete(made.Edge()) as Edge;
+      gc();
+      return edge;
+    }),
+  );
+}
+
+/** Names the walls of an exact profile: from a profile edge to the curve it was
+ *  built from, by the point half way along it. */
+function exactEdgeNamer(profile: RegionProfile): ((edge: Edge) => string | undefined) | undefined {
+  const walls = profileWalls(profile);
+  if (!walls || !profile.curves) return undefined;
+  const { origin, uAxis, vAxis } = profile.frame;
+  const named = [
+    ...profile.curves.outline.map((c, i) => ({ c, name: walls.outline[i] })),
+    ...profile.curves.holes.flatMap((h, k) => h.map((c, i) => ({ c, name: walls.holes[k][i] }))),
+  ];
+  return (edge) => {
+    const p = edge.pointAt(0.5).toTuple() as V3;
+    const d: V3 = [p[0] - origin[0], p[1] - origin[1], p[2] - origin[2]];
+    const u = vdot(d, uAxis as V3);
+    const v = vdot(d, vAxis as V3);
+    let best: { d: number; name: string } | undefined;
+    for (const { c, name } of named) {
+      const off =
+        c.kind === "circle"
+          ? Math.abs(Math.hypot(u - c.c[0], v - c.c[1]) - c.r)
+          : c.kind === "arc"
+            ? Math.hypot(u - c.mid[0], v - c.mid[1])
+            : Math.hypot(u - (c.from[0] + c.to[0]) / 2, v - (c.from[1] + c.to[1]) / 2);
+      // A whole circle is its own loop, so only a closed edge can be one.
+      if ((c.kind === "circle") !== edge.isClosed) continue;
+      if (off < 1e-4 && (!best || off < best.d)) best = { d: off, name };
+    }
+    return best?.name;
+  };
+}
+
 /** Resolve `shape`'s faces to a name map, given hash→name maps for the swept
  *  side faces and the start/end caps; anything unmapped gets a stable `f{n}`. */
 function namesFromHistory(
@@ -880,6 +981,7 @@ function namesFromHistory(
   id: string,
   caps: Map<number, string>,
   sides: Map<number, string>,
+  other = "f",
 ): NamedShape {
   const names = new Map<number, string>();
   let extra = 0;
@@ -887,7 +989,7 @@ function namesFromHistory(
     const h = f.hashCode;
     if (caps.has(h)) names.set(h, caps.get(h)!);
     else if (sides.has(h)) names.set(h, sides.get(h)!);
-    else names.set(h, `${id}/f${extra++}`);
+    else names.set(h, `${id}/${other}${extra++}`);
   }
   return { shape, names };
 }
@@ -931,11 +1033,11 @@ function sweepBody(
   const profileWire = (profileDrawing(profile).sketchOnPlane(planeOf(profile.frame)) as unknown as Sketch).wire;
 
   const builder = new oc.BRepOffsetAPI_MakePipeShell(spineWire.wrapped);
-  builder.Add_1(profileWire.wrapped, false, true);
-  const progress = new oc.Message_ProgressRange_1();
+  builder.Add(profileWire.wrapped, false, true);
+  const progress = new oc.Message_ProgressRange();
   builder.Build(progress);
   builder.MakeSolid();
-  const shape = cast(builder.Shape()) as Shape3D;
+  const shape = castAndDelete(builder.Shape()) as Shape3D;
 
   const sides = new Map<number, string>();
   profileWire.edges.forEach((e, i) => {
@@ -965,12 +1067,17 @@ function sweepBody(
 function loftBody(profiles: RegionProfile[], id: string, ruled = false): NamedShape {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const oc = getOC() as any;
-  const wires = profiles.map((p) => (profileDrawing(p).sketchOnPlane(planeOf(p.frame)) as unknown as Sketch).wire);
+  const round = isRoundLoft(profiles);
+  const wires = profiles.map((p) =>
+    round
+      ? exactWire(p.curves!.outline, p.frame)
+      : (profileDrawing(p).sketchOnPlane(planeOf(p.frame)) as unknown as Sketch).wire,
+  );
   const builder = new oc.BRepOffsetAPI_ThruSections(true, ruled, 1e-6); // solid
   for (const w of wires) builder.AddWire(w.wrapped);
-  const progress = new oc.Message_ProgressRange_1();
+  const progress = new oc.Message_ProgressRange();
   builder.Build(progress);
-  const shape = cast(builder.Shape()) as Shape3D;
+  const shape = castAndDelete(builder.Shape()) as Shape3D;
 
   // Lateral faces: each edge of the first section generates one side face strip.
   const sides = new Map<number, string>();
@@ -1144,6 +1251,8 @@ function bodyProfileFace(
     for (const f of faces) {
       if (src.names.get(f.hashCode) === faceName) return { face: f, normal: f.normalAt() };
     }
+    const round = roundFaceFor(faceName, { center, normal: refNormal }, faces, (k) => src.names.get(faces[k].hashCode));
+    if (round !== null) return { face: faces[round], normal: faces[round].normalAt() };
     // Name gone — geometric fallback with a plausibility threshold.
     const candidates: FaceCandidate[] = faces.map((f) => ({
       center: f.center.toTuple() as [number, number, number],
@@ -1199,7 +1308,8 @@ function intersectPlanes(o1: V3, n1: V3, o2: V3, n2: V3): { origin: V3; dir: V3 
 
 /** Resolve a body face armed as a revolve axis to a world line (origin + dir):
  *  a planar face → the line where its plane meets the profile plane; a
- *  cylindrical/conical face → that surface's own central axis. */
+ *  cylindrical/conical face → that surface's own central axis. A reference saved
+ *  to a flat strip of such a wall keeps turning about that strip's line. */
 function faceRevolveAxis(
   body: Body,
   faceName: string | undefined,
@@ -1209,11 +1319,14 @@ function faceRevolveAxis(
   warn?: Warn,
 ): { origin: V3; dir: V3 } {
   const { face } = bodyProfileFace(body, faceName, center, refNormal, warn, "revolve axis face");
+  const strip = savedStrip(face, { center, normal: refNormal });
+  const stripLine = strip && intersectPlanes(strip.point, strip.normal, profileFrame.origin, profileFrame.normal);
+  if (stripLine) return stripLine;
   const gt = face.geomType;
   if (gt === "CYLINDRE" || gt === "CONE") {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const oc = getOC() as any;
-    const ad = new oc.BRepAdaptor_Surface_2(face.wrapped, false);
+    const ad = new oc.BRepAdaptor_Surface(face.wrapped, false);
     const ax1 = gt === "CYLINDRE" ? ad.Cylinder().Axis() : ad.Cone().Axis();
     const loc = ax1.Location();
     const d = ax1.Direction();
@@ -1281,11 +1394,11 @@ function throughAllLength(face: Face, target: Shape3D): number {
  *  or negative — the target face decides the direction, so "up to face" ignores
  *  the Flip toggle. Throws when the direction is parallel to the target (never
  *  reaches it) or the target passes through the profile (zero travel). */
-function upToFaceLength(profileFace: Face, dir: Vector, targetFace: Face, targetNormal: Vector): number {
+function upToFaceLength(profileFace: Face, dir: Vector, target: { point: V3; normal: V3 }): number {
   const p = profileFace.center.toTuple();
-  const q = targetFace.center.toTuple();
+  const q = target.point;
   const n = dir.normalized().toTuple();
-  const m = targetNormal.normalized().toTuple();
+  const m = target.normal;
   const denom = n[0] * m[0] + n[1] * m[1] + n[2] * m[2];
   if (Math.abs(denom) < 1e-7) {
     throw new Error("up to face: the extrude direction is parallel to the target face");
@@ -1371,6 +1484,60 @@ function makeClipPlane(
   return { point: facePoint, normal, boxSize: reach * 2 };
 }
 
+/** Whether sweeping a profile along `n`, up to a plane if there is one, runs into
+ *  any of these curved faces. One it only runs alongside (the bore a boss is in)
+ *  doesn't count: no part of that faces the sweep. */
+function sweepMeets(
+  profileFace: Face,
+  n: Vec3,
+  stop: { point: Vec3; normal: Vec3 } | null,
+  reach: number,
+  faces: Face[],
+): boolean {
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const oc = getOC() as any;
+  const dir = new Vector(n);
+  let path = prismFromFace(profileFace, dir, reach, "path");
+  if (stop) {
+    const clip = makeClipPlane(stop.point, stop.normal, dir, 1, reach);
+    const box = halfSpaceBox(clip.point, clip.normal, clip.boxSize);
+    const trimmed = booleanNamed("cut", path, { shape: box, names: new Map() });
+    path.shape.delete();
+    box.delete();
+    path = trimmed;
+  }
+  try {
+    return faces.some((face) => {
+      const [reg, gc] = localGC();
+      try {
+        const args = reg(new oc.NCollection_List_TopoDS_Shape());
+        args.Append(face.wrapped);
+        const tools = reg(new oc.NCollection_List_TopoDS_Shape());
+        tools.Append(path.shape.wrapped);
+        const builder = reg(new oc.BRepAlgoAPI_Common());
+        builder.SetArguments(args);
+        builder.SetTools(tools);
+        builder.SetFuzzyValue(ROUND_FUZZY);
+        builder.SetNonDestructive(true);
+        builder.Build(reg(new oc.Message_ProgressRange()));
+        const inside = reg(castAndDelete(builder.Shape()) as Shape3D);
+        return inside.faces.some((piece) => {
+          const props = reg(new oc.GProp_GProps());
+          oc.BRepGProp.SurfaceProperties(piece.wrapped, props, false, false);
+          if (Math.abs(props.Mass()) < 1e-4) return false;
+          return piece.edges
+            .flatMap((e) => sampleEdgePoints(e))
+            .some((q) => Math.abs(vdot(vunit(face.normalAt(q).toTuple() as V3), n)) > 1e-3);
+        });
+      } finally {
+        gc();
+      }
+    });
+  } finally {
+    path.shape.delete();
+  }
+}
+
 /** The plane (a point + normal) of the NEAREST face of the model (`scan` = every
  *  existing body) that `profileFace` meets travelling in the flip-adjusted
  *  direction (`normal` × `sign`) — the "up to next" target. Directional (like
@@ -1401,8 +1568,13 @@ function upToNextFace(profileFace: Face, normal: Vector, sign: number, scan: Bod
   let best = Infinity; // nearest OVERLAPPING face ahead (the blocker), covering or not
   let bestFace: { point: Vec3; normal: Vec3 } | null = null;
   let bestCovers = false;
+  const curved: Face[] = [];
   for (const t of scan) {
     for (const f of t.shape.faces) {
+      if (f.geomType !== "PLANE") {
+        curved.push(f);
+        continue;
+      }
       const m = f.normalAt(f.center).normalized().toTuple() as Vec3;
       const denom = vdot(n, m);
       if (Math.abs(denom) < 1e-7) continue; // axis parallel to this face's plane
@@ -1417,6 +1589,21 @@ function upToNextFace(profileFace: Face, normal: Vector, sign: number, scan: Bod
       bestFace = { point: q, normal: m };
       bestCovers = contains(pu0, pu1, fu0, fu1) && contains(pv0, pv1, fv0, fv1);
     }
+  }
+  // A curved face has no plane to stop at, but one in the way is still the next.
+  const square = bestFace !== null && Math.abs(vdot(n, bestFace.normal)) > 0.9999;
+  const ahead = curved.filter((f) => {
+    const fB = f.boundingBox.bounds;
+    const [fu0, fu1] = projectBounds(fB, u);
+    const [fv0, fv1] = projectBounds(fB, v);
+    const [near, far] = projectBounds(fB, n).map((x) => x - vdot(p, n));
+    if (far <= EPS || (square && near >= best - TOL)) return false;
+    return overlaps(pu0, pu1, fu0, fu1) && overlaps(pv0, pv1, fv0, fv1);
+  });
+  if (ahead.length > 0 && sweepMeets(profileFace, n, bestFace, bigReach(profileFace, scan), ahead)) {
+    throw new Error(
+      'up to next: the next face is curved, so there is no plane to stop at. Use extent "up to face" to stop where the extrude meets it, or a blind distance.',
+    );
   }
   if (!bestFace) {
     throw new Error("up to next: no body face lies ahead of the profile in this direction — try Flip direction");
@@ -1449,30 +1636,30 @@ function booleanNamed(
   op: "fuse" | "cut" | "common",
   base: NamedShape,
   tool: NamedShape,
-  fuzzy = BOOL_FUZZY,
+  fuzzy = hasRoundFace(base.shape) || hasRoundFace(tool.shape) ? ROUND_FUZZY : BOOL_FUZZY,
 ): NamedShape {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const oc = getOC() as any;
-  const progress = new oc.Message_ProgressRange_1();
+  const progress = new oc.Message_ProgressRange();
   // Low-level construction (empty ctor + SetArguments/SetTools) so we can set a
   // fuzzy value before Build — the (S1,S2,PR) ctor performs the op immediately,
   // leaving no window to configure it. args = base, tools = tool (for cut this
   // is base − tool).
   const builder =
-    op === "fuse"
-      ? new oc.BRepAlgoAPI_Fuse_1()
-      : op === "cut"
-        ? new oc.BRepAlgoAPI_Cut_1()
-        : new oc.BRepAlgoAPI_Common_1();
-  const args = new oc.TopTools_ListOfShape_1();
-  args.Append_1(base.shape.wrapped);
-  const tools = new oc.TopTools_ListOfShape_1();
-  tools.Append_1(tool.shape.wrapped);
+    op === "fuse" ? new oc.BRepAlgoAPI_Fuse() : op === "cut" ? new oc.BRepAlgoAPI_Cut() : new oc.BRepAlgoAPI_Common();
+  const args = new oc.NCollection_List_TopoDS_Shape();
+  args.Append(base.shape.wrapped);
+  const tools = new oc.NCollection_List_TopoDS_Shape();
+  tools.Append(tool.shape.wrapped);
   builder.SetArguments(args);
   builder.SetTools(tools);
   if (fuzzy > 0) builder.SetFuzzyValue(fuzzy);
+  // Left to itself OCCT writes to the bodies it is given, which can leave one of
+  // them invalid for the next thing that uses it.
+  builder.SetNonDestructive(true);
   builder.Build(progress);
-  const shape = cast(builder.Shape()) as Shape3D;
+  const shape = castAndDelete(builder.Shape()) as Shape3D;
+  mendRoundFaces(shape);
 
   const names = new Map<number, string>();
   const used = new Map<string, number>();
@@ -1499,6 +1686,13 @@ function booleanNamed(
   return { shape, names };
 }
 
+/** Whether `result` has a volume the union of `a` and `b` could have: at least
+ *  the larger of the two, at most their sum. */
+function isPossibleUnion(result: NamedShape, a: NamedShape, b: NamedShape): boolean {
+  const [v, va, vb] = [result, a, b].map((s) => measureVolume(s.shape));
+  return v >= Math.max(va, vb) * (1 - 1e-4) && v <= (va + vb) * (1 + 1e-4);
+}
+
 /** `booleanNamed`, retried down BOOL_FUZZY_FALLBACKS while OCCT hands back a
  *  DEGENERATE (solid-less) shape. BRepAlgoAPI is not robust on near-tangent
  *  B-spline pairs: the same cut can yield an empty shape at one fuzzy value and
@@ -1512,16 +1706,50 @@ function booleanRetrying(
   fuzzies: readonly number[] = BOOL_FUZZY_FALLBACKS,
 ): NamedShape {
   let last: NamedShape | null = null;
-  for (const fuzzy of fuzzies) {
+  const usual = fuzzies === BOOL_FUZZY_FALLBACKS;
+  const round = usual && (hasRoundFace(base.shape) || hasRoundFace(tool.shape));
+  // A union gets one wider try straight after the first (see UNION_FUZZY_WIDE).
+  const ladder = round
+    ? ROUND_FUZZIES.filter((f) => op === "fuse" || f !== UNION_FUZZY_WIDE)
+    : op === "fuse" && usual
+      ? [BOOL_FUZZY, UNION_FUZZY_WIDE, ...fuzzies.slice(1)]
+      : fuzzies;
+  for (const fuzzy of ladder) {
     const next = booleanNamed(op, base, tool, fuzzy);
-    if (countSolids(next.shape) > 0) {
+    const doubtful = op === "fuse" && (round || fuzzy === UNION_FUZZY_WIDE);
+    if (countSolids(next.shape) > 0 && (!doubtful || isPossibleUnion(next, base, tool))) {
       if (last) last.shape.delete();
       return next;
     }
     if (last) last.shape.delete();
     last = next;
   }
+  // Nothing came out right. A union that has lost material must not pass for one
+  // that worked.
+  if (round && op === "fuse" && countSolids(last!.shape) > 0) {
+    last!.shape.delete();
+    throw new Error(UNION_LOST_MATERIAL);
+  }
   return last!;
+}
+
+const UNION_LOST_MATERIAL =
+  "The union couldn't be computed: the bodies' surfaces nearly coincide where they meet. " +
+  "Try overlapping them a little more, or a little less.";
+
+/** Whether sweeping a face along `dir` would take it through itself: some of it
+ *  faces forwards, and some sideways or back. */
+function foldsOver(face: Face, dir: Vector): boolean {
+  const d = vunit(dir.toTuple() as V3);
+  const along = face.edges
+    .flatMap((e) => sampleEdgePoints(e))
+    .map((p) => vdot(vunit(face.normalAt(p).toTuple() as V3), d));
+  return Math.min(...along) < 0.01;
+}
+
+/** Whether a shape has a cylinder, cone, sphere or torus among its faces. */
+function hasRoundFace(shape: Shape3D): boolean {
+  return shape.faces.some((f) => TURNED_FACES.has(f.geomType));
 }
 
 function requireBody(bodies: Body[], id: string): Body {
@@ -1543,41 +1771,53 @@ function requireBody(bodies: Body[], id: string): Body {
 function unifySameDomain(named: NamedShape): NamedShape | null {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const oc = getOC() as any;
+  const before = named.shape.faces;
+  const curvedBefore = before.filter((f) => f.geomType !== "PLANE");
+  /** The original round faces that make up `f`: those lying wholly on it. */
+  const partsOf = (f: Face) =>
+    curvedBefore.filter((o) => o.geomType === f.geomType && boxesTouch(o, f) && o.edges.every((e) => liesOn(e, f)));
   let shape: Shape3D;
   try {
-    const unify = new oc.ShapeUpgrade_UnifySameDomain_2(named.shape.wrapped, true, true, false);
+    const unify = new oc.ShapeUpgrade_UnifySameDomain(named.shape.wrapped, true, true, false);
     unify.Build();
-    shape = cast(unify.Shape()) as Shape3D;
+    shape = castAndDelete(unify.Shape()) as Shape3D;
     unify.delete();
   } catch {
     return null;
   }
-  // A face whose normal cannot be evaluated at its centre of mass is skipped
-  // rather than aborting the merge. A CONE band's centroid lies off its own
-  // surface and OCCT's projection fails there (StdFail_NotDone) — which used to
-  // take down the entire regeneration, not just this face: a chamfered rim is a
-  // conical band, so any later "add" extrude onto that body threw here AFTER the
-  // fuse had already freed the target's shape, and the mesh pass then freed it a
-  // second time ("This object has been deleted"). Such a face simply does not
-  // take part in name matching.
-  const centreNormal = (f: Face): Vec3 | null => {
-    try {
-      return vunit(f.normalAt(f.center).toTuple() as Vec3);
-    } catch {
-      return null;
-    }
-  };
+  // Merging writes to the edges it shares with the ORIGINAL, so when the result
+  // can't be mended the original needs the same care before it is handed back.
+  if (!mendRoundFaces(shape)) {
+    shape.delete();
+    mendRoundFaces(named.shape);
+    return null;
+  }
   const originals: { nm: string; c: Vec3; n: Vec3 }[] = [];
-  for (const f of named.shape.faces) {
+  for (const f of before) {
     const nm = named.names.get(f.hashCode);
-    if (!nm) continue;
-    const n = centreNormal(f);
-    if (n) originals.push({ nm, c: f.center.toTuple() as Vec3, n });
+    if (nm && f.geomType === "PLANE")
+      originals.push({ nm, c: f.center.toTuple() as Vec3, n: vunit(f.normalAt(f.center).toTuple() as Vec3) });
   }
   const names = new Map<number, string>();
   for (const uf of shape.faces) {
-    const n = centreNormal(uf);
-    if (!n) continue; // same reason as above — leave it unnamed rather than throw
+    const same = named.names.get(uf.hashCode);
+    if (same) {
+      names.set(uf.hashCode, same);
+      continue;
+    }
+    if (uf.geomType !== "PLANE") {
+      // A round face's centre is off its surface, so it is told by what it is
+      // made of: the piece nearest its middle gives the name, as for a flat one.
+      const c = uf.center.toTuple() as Vec3;
+      const from = partsOf(uf)
+        .map((o) => ({ nm: named.names.get(o.hashCode), at: o.center.toTuple() as Vec3 }))
+        .filter((o): o is { nm: string; at: Vec3 } => !!o.nm)
+        .map((o) => ({ nm: o.nm, d: Math.hypot(o.at[0] - c[0], o.at[1] - c[1], o.at[2] - c[2]) }))
+        .sort((a, b) => (Math.abs(a.d - b.d) > 1e-6 ? a.d - b.d : a.nm < b.nm ? -1 : 1));
+      if (from.length) names.set(uf.hashCode, from[0].nm);
+      continue;
+    }
+    const n = vunit(uf.normalAt(uf.center).toTuple() as Vec3);
     const c = uf.center.toTuple() as Vec3;
     let best: string | undefined;
     let bestD = Infinity;
@@ -1593,6 +1833,45 @@ function unifySameDomain(named: NamedShape): NamedShape | null {
   }
   return { shape, names };
 }
+
+/** Whether two faces' boxes come within a hair of each other. */
+function boxesTouch(a: Face, b: Face): boolean {
+  const [alo, ahi] = a.boundingBox.bounds;
+  const [blo, bhi] = b.boundingBox.bounds;
+  return [0, 1, 2].every((k) => alo[k] <= bhi[k] + 1e-3 && ahi[k] >= blo[k] - 1e-3);
+}
+
+/** Whether an edge runs along a face, inside its outline or on it. */
+function liesOn(e: Edge, f: Face): boolean {
+  return [0.1, 0.5, 0.9].every((k) => distanceTo(f.wrapped, e.pointAt(k).toTuple() as V3) < 2 * BOOL_FUZZY);
+}
+
+/** Repair round faces whose outline has come apart, in place. Joining pieces of a
+ *  round wall across its seam can leave one edge a full turn away from the others
+ *  in the surface's own (u, v): the solid still measures right, but it is invalid
+ *  and the face draws as the rest of the cylinder. False if one can't be mended. */
+function mendRoundFaces(shape: Shape3D): boolean {
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const oc = getOC() as any;
+  const valid = (f: Face) => {
+    const check = new oc.BRepCheck_Analyzer(f.wrapped, true, false);
+    const ok = check.IsValid() as boolean;
+    check.delete();
+    return ok;
+  };
+  let ok = true;
+  for (const f of shape.faces) {
+    if (!TURNED_FACES.has(f.geomType) || valid(f)) continue;
+    const fix = new oc.ShapeFix_Face(f.wrapped);
+    fix.Perform();
+    fix.delete();
+    if (!valid(f)) ok = false;
+  }
+  return ok;
+}
+
+/** Surfaces that close on themselves, and so have a seam. */
+const TURNED_FACES: ReadonlySet<string> = new Set(["CYLINDRE", "CONE", "SPHERE", "TORUS", "REVOLUTION_SURFACE"]);
 
 /** Unify a body's coplanar faces in place: returns the merged NamedShape (and
  *  deletes the original), or the original unchanged if the upgrade failed. */
@@ -1623,7 +1902,7 @@ function faceSurfacesFrom(shape: Shape3D): Map<number, FaceSurface> {
     for (const e of wire.edges) {
       if (e.geomType !== "CIRCLE") return null;
       const [reg, gc] = localGC();
-      const ad = reg(new oc.BRepAdaptor_Curve_2(e.wrapped));
+      const ad = reg(new oc.BRepAdaptor_Curve(e.wrapped));
       const er = ad.Circle().Radius() as number;
       gc();
       if (r !== null && Math.abs(er - r) > 1e-7) return null; // arcs of different circles
@@ -1635,7 +1914,7 @@ function faceSurfacesFrom(shape: Shape3D): Map<number, FaceSurface> {
   for (const f of shape.faces) {
     if (f.geomType === "CYLINDRE") {
       const [reg, gc] = localGC();
-      const ad = reg(new oc.BRepAdaptor_Surface_2(f.wrapped, true));
+      const ad = reg(new oc.BRepAdaptor_Surface(f.wrapped, true));
       out.set(f.hashCode, { kind: "cylinder", radius: ad.Cylinder().Radius() as number });
       gc();
       continue;
@@ -1689,6 +1968,167 @@ function edgeNamesFrom(shape: Shape3D, faceNames: Map<number, string>): Map<numb
   return names;
 }
 
+/** The retired names of the document being built (see legacyNames.ts). */
+let legacy: LegacyNames = {};
+
+/** How far `p` is from a face or edge (not its underlying surface or curve). */
+function distanceTo(topo: Topo, p: V3): number {
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const oc = getOC() as any;
+  const [reg, gc] = localGC();
+  try {
+    const mv = reg(new oc.BRepBuilderAPI_MakeVertex(reg(new oc.gp_Pnt(p[0], p[1], p[2]))));
+    const d = reg(new oc.BRepExtrema_DistShapeShape());
+    d.LoadS1(topo);
+    d.LoadS2(reg(mv.Vertex()));
+    d.Perform(reg(new oc.Message_ProgressRange()));
+    return d.IsDone() ? d.Value() : Infinity;
+  } catch {
+    return Infinity;
+  } finally {
+    gc();
+  }
+}
+
+/** Where the line through `p` along `dir` first meets a face, going either way:
+ *  how far along (signed), the point, and the face's normal there. Null when it
+ *  misses it within `reach`. Nearer than 1e-4 mm is `p` itself, not a meeting. */
+function lineMeets(face: Face, p: V3, dir: V3, reach: number): { t: number; point: V3; normal: V3 } | null {
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const oc = getOC() as any;
+  const [reg, gc] = localGC();
+  const at = (t: number): V3 => [p[0] + t * dir[0], p[1] + t * dir[1], p[2] + t * dir[2]];
+  try {
+    let best: number | null = null;
+    for (const way of [1, -1]) {
+      const line = reg(makeLine(at(way * 1e-4), at(way * reach)));
+      const d = reg(new oc.BRepExtrema_DistShapeShape());
+      d.LoadS1(line.wrapped);
+      d.LoadS2(face.wrapped);
+      d.Perform(reg(new oc.Message_ProgressRange()));
+      if (!d.IsDone() || d.Value() > 1e-6) continue;
+      for (let i = 1; i <= d.NbSolution(); i++) {
+        const q = reg(d.PointOnShape1(i));
+        const t = vdot([q.X() - p[0], q.Y() - p[1], q.Z() - p[2]], dir);
+        if (best === null || Math.abs(t) < Math.abs(best)) best = t;
+      }
+    }
+    if (best === null) return null;
+    const point = at(best);
+    return { t: best, point, normal: vunit(face.normalAt(point).toTuple() as V3) };
+  } finally {
+    gc();
+  }
+}
+
+/** The plane a saved reference meant, when it was to one flat strip of what is
+ *  now a round wall: it lies on the wall, with the wall's normal there. Null for
+ *  any other reference (a round face's own centre is off its surface). */
+function savedStrip(face: Face, ref: { center: V3; normal?: V3 }): { point: V3; normal: V3 } | null {
+  if (face.geomType === "PLANE" || !ref.normal || Math.hypot(...ref.normal) < 0.5) return null;
+  const n = vunit(ref.normal);
+  const [lo, hi] = face.boundingBox.bounds;
+  const bow = 1e-3 + 6e-4 * Math.hypot(hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]);
+  if (distanceTo(face.wrapped, ref.center) > bow) return null;
+  const there = vunit(face.normalAt(ref.center).toTuple() as V3);
+  return Math.abs(vdot(there, n)) > 0.995 ? { point: ref.center, normal: n } : null;
+}
+
+/** The plane an extrude up to this face stops at. A flat face is its own. A round
+ *  wall's is the one touching it where the extrude's axis meets it — or, for a
+ *  reference saved when the wall was flat strips, that strip's, as it was. */
+function stopPlane(
+  face: Face,
+  normal: Vector,
+  ref: { center: V3; normal?: V3 },
+  from: Face,
+  dir: Vector,
+  reach: number,
+) {
+  if (face.geomType === "PLANE")
+    return { point: face.center.toTuple() as V3, normal: normal.normalized().toTuple() as V3 };
+  const strip = savedStrip(face, ref);
+  if (strip) return strip;
+  const hit = lineMeets(face, from.center.toTuple() as V3, vunit(dir.toTuple() as V3), reach);
+  if (!hit) throw new Error("up to face: the extrude doesn't meet this curved face — pick one straight ahead of it");
+  return hit;
+}
+
+/** The one of `indices` nearest `p`; the first, when there's nothing to go by. */
+function nearestOf(indices: number[], p: V3 | undefined, topo: (i: number) => Topo): number {
+  if (indices.length === 1 || !p) return indices[0];
+  const d = indices.map((i) => distanceTo(topo(i), p));
+  return indices[d.indexOf(Math.min(...d))];
+}
+
+/** Find the round edge a chord saved from a faceted body was part of: by its
+ *  name, read as today's, else by lying along it. `null`: not one of those —
+ *  match it the ordinary way. `"seam"`: it ran between two strips of one round
+ *  wall, and there is no edge there any more. */
+function roundEdgeFor(
+  name: string,
+  ref: { mid?: V3; length?: number } | undefined,
+  edges: Edge[],
+  nameOf: (i: number) => string | undefined,
+): number | "seam" | null {
+  const now = currentName(legacy, name);
+  if (now.seam) return "seam";
+  if (now.converted) {
+    const base = stripNameSuffixes(now.name);
+    const hits = edges.map((_, i) => i).filter((i) => stripNameSuffixes(nameOf(i) ?? "") === base);
+    if (hits.length) return nearestOf(hits, ref?.mid, (i) => edges[i].wrapped);
+  }
+  if (!ref?.mid || !ref.length) return null;
+  // A chord of a 96-sided circle bows 0.8% of its length away from it.
+  const tol = 1e-3 + 0.01 * ref.length;
+  let best: number | null = null;
+  let bestD = tol;
+  edges.forEach((e, i) => {
+    if (e.geomType === "LINE" || e.length < ref.length! * 0.99) return;
+    const [lo, hi] = e.boundingBox.bounds;
+    if (ref.mid!.some((c, k) => c < lo[k] - tol || c > hi[k] + tol)) return;
+    const d = distanceTo(e.wrapped, ref.mid!);
+    if (d < bestD) {
+      bestD = d;
+      best = i;
+    }
+  });
+  return best;
+}
+
+/** The same for a face: the round wall a saved flat strip was part of. */
+function roundFaceFor(
+  name: string,
+  ref: { center?: V3; normal?: V3 } | undefined,
+  faces: Face[],
+  nameOf: (i: number) => string | undefined,
+): number | null {
+  const now = currentName(legacy, name);
+  if (now.converted) {
+    const base = stripNameSuffixes(now.name);
+    const hits = faces.map((_, i) => i).filter((i) => stripNameSuffixes(nameOf(i) ?? "") === base);
+    if (hits.length) return nearestOf(hits, ref?.center, (i) => faces[i].wrapped);
+  }
+  // Only a strip — flat, so saved with a normal — can have become part of a wall.
+  if (!ref?.center || !ref.normal) return null;
+  let best: number | null = null;
+  let bestD = Infinity;
+  faces.forEach((f, i) => {
+    if (f.geomType === "PLANE") return;
+    const [lo, hi] = f.boundingBox.bounds;
+    const size = Math.hypot(hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]);
+    const tol = 1e-3 + 6e-4 * size; // the strips' bow, for a wall this big
+    if (ref.center!.some((c, k) => c < lo[k] - tol || c > hi[k] + tol)) return;
+    const d = distanceTo(f.wrapped, ref.center!);
+    if (d > tol || d >= bestD) return;
+    const n = vunit(f.normalAt(ref.center!).toTuple() as V3);
+    if (Math.abs(vdot(n, vunit(ref.normal!))) < 0.995) return;
+    bestD = d;
+    best = i;
+  });
+  return best;
+}
+
 /** Re-resolve a dress-up's stored edge references against the body's current
  *  edges: exact persistent name first; when names churned (an upstream edit
  *  split/merged faces), a suffix-insensitive base-name match, then a geometric
@@ -1713,8 +2153,23 @@ function resolveDressUpEdges(
     return { hits: edgeNames.map((nm) => edges[byName.get(nm)!]), lost: [] };
   }
 
-  // Slow path: build geometric candidates and match all refs one-to-one.
-  const candidates: EdgeCandidate[] = edges.map((e) => {
+  // Names from when this body's round walls were faceted: many chords are one
+  // edge now, so these are many-to-one, and nothing to warn about.
+  const found = new Set<number>();
+  const rest: number[] = [];
+  edgeNames.forEach((nm, i) => {
+    const exact = byName.get(nm);
+    const at = exact ?? roundEdgeFor(nm, edgeRefs?.[i], edges, (k) => targetEdgeNames.get(edges[k].hashCode));
+    if (at === null) rest.push(i);
+    else if (at !== "seam") found.add(at);
+  });
+  if (rest.length === 0) return { hits: [...found].map((i) => edges[i]), lost: [] };
+
+  // Slow path: build geometric candidates and match the rest one-to-one.
+  // An edge already found by name is spoken for.
+  const free = edges.map((_, i) => i).filter((i) => !found.has(i));
+  const candidates: EdgeCandidate[] = free.map((k) => {
+    const e = edges[k];
     let length = 0;
     try {
       length = e.length;
@@ -1727,21 +2182,21 @@ function resolveDressUpEdges(
       length,
     };
   });
-  const refs = edgeNames.map((nm, i) => ({
-    name: nm,
+  const refs = rest.map((i) => ({
+    name: edgeNames[i],
     mid: edgeRefs?.[i]?.mid,
     length: edgeRefs?.[i]?.length,
   }));
   const matches = matchEdges(refs, candidates, bboxDiagonal(target.shape));
 
-  const hits: Edge[] = [];
   const lost: string[] = [];
-  matches.forEach((m, i) => {
+  matches.forEach((m, r) => {
+    const i = rest[r];
     if (m.kind === "lost") {
       lost.push(edgeNames[i]);
       return;
     }
-    hits.push(edges[m.index]);
+    found.add(free[m.index]);
     if (m.kind !== "name") {
       const nowName = candidates[m.index].name;
       warn?.(
@@ -1750,7 +2205,7 @@ function resolveDressUpEdges(
       );
     }
   });
-  return { hits, lost };
+  return { hits: [...found].map((i) => edges[i]), lost };
 }
 
 /**
@@ -1786,6 +2241,11 @@ function faceBoundaryEdgesNamed(
         face = f;
         break;
       }
+    }
+    if (!face) {
+      const all = target.shape.faces;
+      const round = roundFaceFor(nm, faceRefs?.[i], all, (k) => target.names.get(all[k].hashCode));
+      if (round !== null) face = all[round];
     }
     if (!face) {
       // Name gone — same geometric fallback as every other named reference.
@@ -2038,7 +2498,7 @@ function wedgeEndsOf(shape: Shape3D, adj: Map<number, Face[]>): WedgeEnds {
  *  test, the fit checks and the concave bounding are shared.
  *
  *  Why this exists. BRepFilletAPI must propagate the run-out onto whatever
- *  adjoins the edge's ends. Our round walls are polygons, so the run-out reaches a
+ *  adjoins the edge's ends. On a round wall made of flats the run-out reaches a
  *  facet boundary as soon as the chamfer is wider than one facet chord, and OCCT
  *  fails. Measured on a 96-gon at r = 18 (chord 1.178mm): builds at 1.17, fails at
  *  1.18; halving the facet count to 48 (chord 2.356) moves the cutoff to between 2
@@ -2200,7 +2660,7 @@ function nameBooleanDressUp(
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const oc = getOC() as any;
   const names = new Map(acc.names);
-  const bnd = new oc.Bnd_Box_1();
+  const bnd = new oc.Bnd_Box();
   let n = 0;
   for (const f of acc.shape.faces) {
     if (names.has(f.hashCode)) continue;
@@ -2368,11 +2828,11 @@ function revolvedRingTool(
     // Analytic MakeRevol, NOT the faceted loft revolveFromFace prefers. The
     // faceted tool carries 480 faces here and made the cut far worse: 1807ms for
     // a fillet and 1223ms for a chamfer, against 1276 and 148 analytically.
-    const pnt = new oc.gp_Pnt_3(ring.center[0], ring.center[1], ring.center[2]);
-    const dir = new oc.gp_Dir_4(ring.axis[0], ring.axis[1], ring.axis[2]);
-    const ax1 = new oc.gp_Ax1_2(pnt, dir);
-    const builder = new oc.BRepPrimAPI_MakeRevol_1(section.wrapped, ax1, 2 * Math.PI, false);
-    let shape = cast(builder.Shape()) as Shape3D;
+    const pnt = new oc.gp_Pnt(ring.center[0], ring.center[1], ring.center[2]);
+    const dir = new oc.gp_Dir(ring.axis[0], ring.axis[1], ring.axis[2]);
+    const ax1 = new oc.gp_Ax1(pnt, dir);
+    const builder = new oc.BRepPrimAPI_MakeRevol(section.wrapped, ax1, 2 * Math.PI, false);
+    let shape = castAndDelete(builder.Shape()) as Shape3D;
     builder.delete();
     if (op === "fillet") {
       // Subtract the round as an ANALYTIC torus. OCCT canonicalises a revolved
@@ -2401,15 +2861,15 @@ function revolvedRingTool(
         shape.delete();
         return null;
       } // torus would self-intersect
-      const tp = new oc.gp_Pnt_3(
+      const tp = new oc.gp_Pnt(
         ring.center[0] + ring.axis[0] * hC,
         ring.center[1] + ring.axis[1] * hC,
         ring.center[2] + ring.axis[2] * hC,
       );
-      const td = new oc.gp_Dir_4(ring.axis[0], ring.axis[1], ring.axis[2]);
-      const ax2 = new oc.gp_Ax2_3(tp, td);
-      const tb = new oc.BRepPrimAPI_MakeTorus_5(ax2, major, legs.ref);
-      const torus: NamedShape = { shape: cast(tb.Shape()) as Shape3D, names: new Map() };
+      const td = new oc.gp_Dir(ring.axis[0], ring.axis[1], ring.axis[2]);
+      const ax2 = new oc.gp_Ax2(tp, td);
+      const tb = new oc.BRepPrimAPI_MakeTorus(ax2, major, legs.ref);
+      const torus: NamedShape = { shape: castAndDelete(tb.Shape()) as Shape3D, names: new Map() };
       tb.delete();
       const carved = booleanNamed("cut", { shape, names: new Map() }, torus);
       torus.shape.delete();
@@ -2671,12 +3131,12 @@ function dressUpNamed(
   for (const e of hits) {
     const ref = angled ? chamferRefFace(adj, target.names, e, flip ?? false) : null;
     if (ref) builder.AddDA(size, (angle! * Math.PI) / 180, e.wrapped, ref.wrapped);
-    else builder.Add_2(size, e.wrapped);
+    else builder.Add(size, e.wrapped);
     dressed.push(e.wrapped);
   }
-  const progress = new oc.Message_ProgressRange_1();
+  const progress = new oc.Message_ProgressRange();
   builder.Build(progress);
-  const shape = cast(builder.Shape()) as Shape3D;
+  const shape = castAndDelete(builder.Shape()) as Shape3D;
 
   const names = new Map<number, string>();
   const used = new Map<string, number>();
@@ -2696,7 +3156,7 @@ function dressUpNamed(
   // plus the edges they replaced bound the whole change exactly: everything the
   // operation added or removed lies between an original edge and the face that
   // superseded it.
-  const bnd = new oc.Bnd_Box_1();
+  const bnd = new oc.Bnd_Box();
   for (const e of dressed) {
     oc.BRepBndLib.Add(e, bnd, false);
     for (const g of drainList(builder.Generated(e))) {
@@ -2753,27 +3213,40 @@ function resolveShellFaces(
     return { hits: faceNames.map((nm) => faces[byName.get(nm)!]), lost: [] };
   }
 
-  // Slow path: build geometric candidates and match all refs one-to-one.
-  const candidates: NamedFaceCandidate[] = faces.map((f) => ({
-    name: target.names.get(f.hashCode),
-    center: f.center.toTuple() as [number, number, number],
-    normal: f.geomType === "PLANE" ? (f.normalAt().normalized().toTuple() as [number, number, number]) : undefined,
-  }));
-  const refs: NamedFaceRefFingerprint[] = faceNames.map((nm, i) => ({
-    name: nm,
+  const found = new Set<number>();
+  const rest: number[] = [];
+  faceNames.forEach((nm, i) => {
+    const at = byName.get(nm) ?? roundFaceFor(nm, faceRefs?.[i], faces, (k) => target.names.get(faces[k].hashCode));
+    if (at === null) rest.push(i);
+    else found.add(at);
+  });
+  if (rest.length === 0) return { hits: [...found].map((i) => faces[i]), lost: [] };
+
+  // Slow path: build geometric candidates and match the rest one-to-one.
+  // A face already found by name is spoken for.
+  const free = faces.map((_, i) => i).filter((i) => !found.has(i));
+  const candidates: NamedFaceCandidate[] = free
+    .map((i) => faces[i])
+    .map((f) => ({
+      name: target.names.get(f.hashCode),
+      center: f.center.toTuple() as [number, number, number],
+      normal: f.geomType === "PLANE" ? (f.normalAt().normalized().toTuple() as [number, number, number]) : undefined,
+    }));
+  const refs: NamedFaceRefFingerprint[] = rest.map((i) => ({
+    name: faceNames[i],
     center: faceRefs?.[i]?.center,
     normal: faceRefs?.[i]?.normal,
   }));
   const matches = matchFaces(refs, candidates, bboxDiagonal(target.shape));
 
-  const hits: Face[] = [];
   const lost: string[] = [];
-  matches.forEach((m, i) => {
+  matches.forEach((m, r) => {
+    const i = rest[r];
     if (m.kind === "lost") {
       lost.push(faceNames[i]);
       return;
     }
-    hits.push(faces[m.index]);
+    found.add(free[m.index]);
     if (m.kind !== "name") {
       const nowName = candidates[m.index].name;
       warn?.(
@@ -2782,7 +3255,7 @@ function resolveShellFaces(
       );
     }
   });
-  return { hits, lost };
+  return { hits: [...found].map((i) => faces[i]), lost };
 }
 
 /** Is `result` a believable hollowing of `source`?
@@ -2823,11 +3296,11 @@ function shellByOffset(target: Body, hits: Face[], thickness: number): NamedShap
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const oc = getOC() as any;
   const removedHashes = new Set(hits.map((f) => f.hashCode));
-  const facesToRemove = new oc.TopTools_ListOfShape_1();
-  for (const f of hits) facesToRemove.Append_1(f.wrapped);
+  const facesToRemove = new oc.NCollection_List_TopoDS_Shape();
+  for (const f of hits) facesToRemove.Append(f.wrapped);
 
   const builder = new oc.BRepOffsetAPI_MakeThickSolid();
-  const progress = new oc.Message_ProgressRange_1();
+  const progress = new oc.Message_ProgressRange();
 
   // A SEALED shell (no openings) cannot go through MakeThickSolidByJoin: that
   // op exists to open a solid along its closing faces, and handed an empty list
@@ -2860,7 +3333,7 @@ function shellByOffset(target: Body, hits: Face[], thickness: number): NamedShap
         progress,
       );
       if (!off.IsDone()) throw new Error(SHELL_BUILD_FAILED);
-      cavity = cast(off.Shape()) as Shape3D;
+      cavity = castAndDelete(off.Shape()) as Shape3D;
       if (cavity.faces.length === 0) throw new Error(SHELL_BUILD_FAILED);
     } catch {
       off.delete();
@@ -2921,7 +3394,7 @@ function shellByOffset(target: Body, hits: Face[], thickness: number): NamedShap
     false,
     progress,
   );
-  const shape = cast(builder.Shape()) as Shape3D;
+  const shape = castAndDelete(builder.Shape()) as Shape3D;
   // MakeThickSolidByJoin can "succeed" and hand back a shape with no solid in it
   // (or the untouched input) on geometry it can't offset — freeform lofts with
   // many small spline patches are the usual case. Both look like success to the
@@ -3003,18 +3476,25 @@ const MAX_TRACED_POINTS = 400;
 
 const SHELL_LOFT_OPENING_TOO_NARROW =
   "That face is narrower than the wall, so opening it leaves nothing open — the wall closes over " +
-  "it from both sides. Use a thinner wall, or pick a larger face (a lofted circle's side is split " +
-  "into many narrow faces; its end caps are single faces).";
+  "it from both sides. Use a thinner wall, or pick a larger face.";
 
 /** The fallback's own, actionable failures — everything else it can throw is
  *  OCCT internals and gets mapped to `SHELL_BUILD_FAILED`. */
 const SHELL_LOFT_DIAGNOSES = new Set<string>();
 
+const SHELL_LOFT_WHOLE_SIDE =
+  "That face is this loft's whole side, so opening it would leave no wall. Pick an end cap instead.";
+
 const SHELL_LOFT_TOO_THICK =
   "That wall is too thick for this loft — insetting a section by it leaves nothing, or breaks it " +
   "into pieces. Try a thinner wall.";
 
-for (const m of [SHELL_LOFT_FACE_UNSUPPORTED, SHELL_LOFT_TOO_THICK, SHELL_LOFT_OPENING_TOO_NARROW]) {
+for (const m of [
+  SHELL_LOFT_FACE_UNSUPPORTED,
+  SHELL_LOFT_TOO_THICK,
+  SHELL_LOFT_OPENING_TOO_NARROW,
+  SHELL_LOFT_WHOLE_SIDE,
+]) {
   SHELL_LOFT_DIAGNOSES.add(m);
 }
 
@@ -3214,6 +3694,11 @@ function shellLoftSections(target: Body, hits: Face[], thickness: number, loft: 
     else sideIndices.push(idx);
   }
 
+  // A loft through circles has one side, all the way round: with that open there
+  // is no wall left to keep.
+  const round = isRoundLoft(profiles);
+  if (round && sideFaces.length > 0) throw new Error(SHELL_LOFT_WHOLE_SIDE);
+
   // 2. Trace those side faces onto the sections. The sections are refined
   //    first, so a coarse one can still follow a face generated from a fine
   //    one; refining inserts points on existing edges, so nothing moves.
@@ -3262,6 +3747,16 @@ function shellLoftSections(target: Body, hits: Face[], thickness: number, loft: 
   // 3. Inset every section in its own plane.
   let escaped = false;
   const insetProfiles: RegionProfile[] = profiles.map((p, k) => {
+    const whole = p.curves?.outline[0];
+    if (round && whole?.kind === "circle") {
+      const r = whole.r - thickness;
+      if (!(r > 1e-3)) throw new Error(SHELL_LOFT_TOO_THICK);
+      const outline = p.outline.map(([x, y]): [number, number] => [
+        whole.c[0] + ((x - whole.c[0]) * r) / whole.r,
+        whole.c[1] + ((y - whole.c[1]) * r) / whole.r,
+      ]);
+      return { kind: "sketchRegion", outline, curves: { outline: [{ ...whole, r }], holes: [] }, frame: p.frame };
+    }
     const ring = insetOutline(sections[k], thickness, { openEdges: openEdges[k], overshoot });
     if (!ring) throw new Error(SHELL_LOFT_TOO_THICK);
     if (openEdges[k].size > 0 && ringEscapes(ring, sections[k])) escaped = true;
@@ -3271,7 +3766,7 @@ function shellLoftSections(target: Body, hits: Face[], thickness: number, loft: 
   });
   // Match the sections' point counts before they are lofted — see padOutline.
   const widest = Math.max(...insetProfiles.map((p) => p.outline.length));
-  for (const p of insetProfiles) p.outline = padOutline(p.outline, widest);
+  if (!round) for (const p of insetProfiles) p.outline = padOutline(p.outline, widest);
 
   // Asking to open a side face doesn't guarantee an opening: the walls either
   // side of it carry on past the lip, and a face narrower than twice the wall
@@ -3304,7 +3799,7 @@ function shellLoftSections(target: Body, hits: Face[], thickness: number, loft: 
 
   // 4. The ends. `inward` is the frame axis turned to point at the far end, so
   // the same code serves both caps whichever way their planes happen to face.
-  const ends: { frame: ResolvedFrame; ring: [number, number][]; open: boolean; away: V3 }[] = [];
+  const ends: { frame: ResolvedFrame; section: RegionProfile; open: boolean; away: V3 }[] = [];
   const first = profiles[0].frame;
   const last = profiles[profiles.length - 1].frame;
   const spine: V3 = [
@@ -3312,20 +3807,20 @@ function shellLoftSections(target: Body, hits: Face[], thickness: number, loft: 
     last.origin[1] - first.origin[1],
     last.origin[2] - first.origin[2],
   ];
-  for (const [frame, ring, open, sign] of [
-    [first, insetProfiles[0].outline, openStart, 1],
-    [last, insetProfiles[insetProfiles.length - 1].outline, openEnd, -1],
+  for (const [frame, section, open, sign] of [
+    [first, insetProfiles[0], openStart, 1],
+    [last, insetProfiles[insetProfiles.length - 1], openEnd, -1],
   ] as const) {
     const axis = frameAxis(frame);
     const toward = vdot(axis, spine) * sign >= 0 ? axis : ([-axis[0], -axis[1], -axis[2]] as V3);
-    ends.push({ frame, ring, open, away: [-toward[0], -toward[1], -toward[2]] });
+    ends.push({ frame, section, open, away: [-toward[0], -toward[1], -toward[2]] });
   }
 
   try {
     for (const [i, end] of ends.entries()) {
       if (end.open) {
         // Raise a prism from the cavity's own end section, outward past the cap.
-        const face = regionFace({ kind: "sketchRegion", outline: end.ring, frame: end.frame }, planeOf(end.frame));
+        const face = regionFace(end.section, planeOf(end.frame));
         const lip = prismFromFace(face, new Vector(end.away), overshoot, `${cavityId}/lip${i}`);
         face.delete();
         const fused = booleanRetrying("fuse", cavity, lip);
@@ -3421,8 +3916,8 @@ function shellNamed(
 function applyTrsf(target: NamedShape, trsf: Topo): NamedShape {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const oc = getOC() as any;
-  const builder = new oc.BRepBuilderAPI_Transform_2(target.shape.wrapped, trsf, true);
-  const shape = cast(builder.ModifiedShape(target.shape.wrapped)) as Shape3D;
+  const builder = new oc.BRepBuilderAPI_Transform(target.shape.wrapped, trsf, true);
+  const shape = castAndDelete(builder.ModifiedShape(target.shape.wrapped)) as Shape3D;
   const names = new Map<number, string>();
   for (const f of target.shape.faces) {
     const nm = target.names.get(f.hashCode);
@@ -3458,8 +3953,8 @@ function transformNamed(
   // Scale first, so a scaled body still rotates about (and translates from) the
   // same pivot — matching the viewport gizmo's T · R · S composition.
   if (t.scale !== 1) {
-    const center = new oc.gp_Pnt_3(t.pivot[0], t.pivot[1], t.pivot[2]);
-    const sc = new oc.gp_Trsf_1();
+    const center = new oc.gp_Pnt(t.pivot[0], t.pivot[1], t.pivot[2]);
+    const sc = new oc.gp_Trsf();
     sc.SetScale(center, t.scale);
     step(sc);
     center.delete();
@@ -3467,11 +3962,11 @@ function transformNamed(
 
   if (t.angle !== 0) {
     const [dx, dy, dz] = axis.dir;
-    const origin = new oc.gp_Pnt_3(axis.origin[0], axis.origin[1], axis.origin[2]);
-    const dir = new oc.gp_Dir_4(dx, dy, dz);
-    const ax1 = new oc.gp_Ax1_2(origin, dir);
-    const rot = new oc.gp_Trsf_1();
-    rot.SetRotation_1(ax1, (t.angle * Math.PI) / 180);
+    const origin = new oc.gp_Pnt(axis.origin[0], axis.origin[1], axis.origin[2]);
+    const dir = new oc.gp_Dir(dx, dy, dz);
+    const ax1 = new oc.gp_Ax1(origin, dir);
+    const rot = new oc.gp_Trsf();
+    rot.SetRotation(ax1, (t.angle * Math.PI) / 180);
     step(rot);
     ax1.delete();
     dir.delete();
@@ -3480,9 +3975,9 @@ function transformNamed(
 
   // The translation step ALWAYS runs (even at zero) so the result is a fresh
   // shape the caller can swap in before deleting the original target.
-  const vec = new oc.gp_Vec_4(t.tx, t.ty, t.tz);
-  const tr = new oc.gp_Trsf_1();
-  tr.SetTranslation_1(vec);
+  const vec = new oc.gp_Vec(t.tx, t.ty, t.tz);
+  const tr = new oc.gp_Trsf();
+  tr.SetTranslation(vec);
   step(tr);
   vec.delete();
 
@@ -3510,21 +4005,21 @@ function patternNamed(
   });
   if (f.offsets && f.offsets.length > 0) {
     f.offsets.forEach((o, i) => {
-      const vec = new oc.gp_Vec_4(o[0], o[1], o[2]);
-      const trsf = new oc.gp_Trsf_1();
-      trsf.SetTranslation_1(vec);
+      const vec = new oc.gp_Vec(o[0], o[1], o[2]);
+      const trsf = new oc.gp_Trsf();
+      trsf.SetTranslation(vec);
       copies.push(suffixed(applyTrsf(target, trsf), i + 1));
       trsf.delete();
       vec.delete();
     });
   } else if (f.angles && f.angles.length > 0) {
     if (!axisOrigin || !axisDir) throw new Error("pattern: missing axis");
-    const pnt = new oc.gp_Pnt_3(axisOrigin[0], axisOrigin[1], axisOrigin[2]);
-    const dir = new oc.gp_Dir_4(axisDir[0], axisDir[1], axisDir[2]);
-    const ax1 = new oc.gp_Ax1_2(pnt, dir);
+    const pnt = new oc.gp_Pnt(axisOrigin[0], axisOrigin[1], axisOrigin[2]);
+    const dir = new oc.gp_Dir(axisDir[0], axisDir[1], axisDir[2]);
+    const ax1 = new oc.gp_Ax1(pnt, dir);
     f.angles.forEach((a, i) => {
-      const trsf = new oc.gp_Trsf_1();
-      trsf.SetRotation_1(ax1, a);
+      const trsf = new oc.gp_Trsf();
+      trsf.SetRotation(ax1, a);
       copies.push(suffixed(applyTrsf(target, trsf), i + 1));
       trsf.delete();
     });
@@ -3537,12 +4032,9 @@ function patternNamed(
   return compoundOf(copies);
 }
 
-/** The axis of a FACETED round wall — the wall a user actually clicks in this
- *  build. Cylinders here are 48-gon prisms (facetedCylinderShape) and extruded
- *  circles are polygonal for the same reason, so the "cylindrical face" under
- *  the cursor is ONE flat strip whose geomType is PLANE: there is no analytic
- *  axis to read off it, and the pattern used to refuse it after the fact, with
- *  the feature already in the timeline.
+/** The axis of a round wall made of flats (a thread, some imports). The
+ *  "cylindrical face" under the cursor is then ONE flat strip whose geomType is
+ *  PLANE, with no axis of its own to read.
  *
  *  The strip alone can't answer: its plane is parallel to the axis, but every
  *  direction in that plane is. Its smooth CLUSTER can — the same grouping the
@@ -3682,7 +4174,7 @@ function facePatternAxis(
   }
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const oc = getOC() as any;
-  const ad = new oc.BRepAdaptor_Surface_2(face.wrapped, false);
+  const ad = new oc.BRepAdaptor_Surface(face.wrapped, false);
   const ax1 = gt === "CYLINDRE" ? ad.Cylinder().Axis() : ad.Cone().Axis();
   const loc = ax1.Location();
   const d = ax1.Direction();
@@ -3697,11 +4189,11 @@ function facePatternAxis(
 function mirrorNamed(target: NamedShape, origin: number[], normal: number[], _id: string): NamedShape {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const oc = getOC() as any;
-  const pnt = new oc.gp_Pnt_3(origin[0], origin[1], origin[2]);
-  const dir = new oc.gp_Dir_4(normal[0], normal[1], normal[2]);
-  const ax2 = new oc.gp_Ax2_3(pnt, dir); // its XY-plane is the mirror plane
-  const trsf = new oc.gp_Trsf_1();
-  trsf.SetMirror_3(ax2);
+  const pnt = new oc.gp_Pnt(origin[0], origin[1], origin[2]);
+  const dir = new oc.gp_Dir(normal[0], normal[1], normal[2]);
+  const ax2 = new oc.gp_Ax2(pnt, dir); // its XY-plane is the mirror plane
+  const trsf = new oc.gp_Trsf();
+  trsf.SetMirror(ax2);
   const res = applyTrsf(target, trsf);
   trsf.delete();
   ax2.delete();
@@ -3728,11 +4220,7 @@ const BOOL_OCC: Record<BooleanOp, "fuse" | "cut" | "common"> = {
 function countSolids(shape: Shape3D): number {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const oc = getOC() as any;
-  const exp = new oc.TopExp_Explorer_2(
-    shape.wrapped,
-    oc.TopAbs_ShapeEnum.TopAbs_SOLID,
-    oc.TopAbs_ShapeEnum.TopAbs_SHAPE,
-  );
+  const exp = new oc.TopExp_Explorer(shape.wrapped, oc.TopAbs_ShapeEnum.TopAbs_SOLID, oc.TopAbs_ShapeEnum.TopAbs_SHAPE);
   let n = 0;
   while (exp.More()) {
     n++;
@@ -3767,7 +4255,7 @@ function offsetToolShape(tool: NamedShape, d: number): NamedShape {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const oc = getOC() as any;
   const off = new oc.BRepOffsetAPI_MakeOffsetShape();
-  const progress = new oc.Message_ProgressRange_1();
+  const progress = new oc.Message_ProgressRange();
   let shape: Shape3D;
   try {
     off.PerformByJoin(
@@ -3782,7 +4270,7 @@ function offsetToolShape(tool: NamedShape, d: number): NamedShape {
       progress,
     );
     if (!off.IsDone()) throw new Error(BOOLEAN_OFFSET_FAILED);
-    shape = cast(off.Shape()) as Shape3D;
+    shape = castAndDelete(off.Shape()) as Shape3D;
     if (shape.faces.length === 0) throw new Error(BOOLEAN_OFFSET_FAILED);
   } catch {
     off.delete();
@@ -3947,7 +4435,7 @@ type FeatureTiming = { id: string; type: string; ms: number };
 function copyNamed(src: NamedShape): NamedShape {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const oc = getOC() as any;
-  const trsf = new oc.gp_Trsf_1(); // identity
+  const trsf = new oc.gp_Trsf(); // identity
   const res = applyTrsf(src, trsf);
   trsf.delete();
   return res;
@@ -4158,7 +4646,7 @@ function buildExtrudeFeature(feature: Extract<ResolvedFeature, { type: "extrude"
       const r = sketchRegionFace(profile);
       faces = [r.face];
       normal = r.normal;
-      sideName = profileEdgeNamer(profile);
+      sideName = profile.curves ? exactEdgeNamer(profile) : profileEdgeNamer(profile);
     } else if (profile.kind === "sketchText") {
       const r = sketchTextFaces(profile);
       faces = r.faces;
@@ -4172,12 +4660,16 @@ function buildExtrudeFeature(feature: Extract<ResolvedFeature, { type: "extrude"
         warn,
         "profile face",
       );
-      // Facet a curved profile face (cylinder cap, fillet…) so its extruded
-      // wall is planar and can be cut/fused — an analytic cylinder wall can't
-      // (StdFail_NotDone). No-op for straight-edged faces.
-      const ff = facetedProfileFace(r.face, r.normal);
-      faces = [ff.face];
-      normal = ff.normal;
+      // Swept along one direction, a wall that wraps round passes through itself.
+      if (
+        TURNED_FACES.has(r.face.geomType) &&
+        (foldsOver(r.face, r.normal) || currentName(legacy, profile.faceName ?? "").converted)
+      )
+        throw new Error("extrude: this face is a round wall — extrude a flat face, or sketch the profile instead");
+      const bp = bodyProfile(r.face, r.normal);
+      faces = [bp.face];
+      normal = bp.normal;
+      sideName = bp.sideName;
     }
     const face = faces[0]; // representative for through-all / up-to-face sizing
 
@@ -4200,16 +4692,11 @@ function buildExtrudeFeature(feature: Extract<ResolvedFeature, { type: "extrude"
         warn,
         "up-to face",
       );
-      const t = upToFaceLength(face, normal, up.face, up.normal); // signed, validates reachability
       const reach = bigReach(face, bodies);
+      const stop = stopPlane(up.face, up.normal, feature.upTo, face, normal, reach);
+      const t = upToFaceLength(face, normal, stop); // signed, validates reachability
       lengths = [(t >= 0 ? 1 : -1) * reach];
-      clip = makeClipPlane(
-        up.face.center.toTuple() as Vec3,
-        up.normal.normalized().toTuple() as Vec3,
-        normal,
-        t >= 0 ? 1 : -1,
-        reach,
-      );
+      clip = makeClipPlane(stop.point, stop.normal, normal, t >= 0 ? 1 : -1, reach);
     } else if (extent === "upToNext") {
       // Scan every existing body (the model so far), not just the boolean
       // target, so a boss can stop at a separate wall ahead of it.
@@ -4260,7 +4747,7 @@ function buildExtrudeFeature(feature: Extract<ResolvedFeature, { type: "extrude"
         if (glyph === null) {
           glyph = piece;
         } else {
-          const fused = booleanNamed("fuse", glyph, piece);
+          const fused = booleanRetrying("fuse", glyph, piece);
           glyph.shape.delete();
           piece.shape.delete();
           glyph = fused;
@@ -4305,7 +4792,7 @@ function buildExtrudeFeature(feature: Extract<ResolvedFeature, { type: "extrude"
       const targetKeys = targets.map((t) => t.key);
       let acc: NamedShape = built;
       for (const t of targets) {
-        const next = booleanNamed("fuse", t, acc);
+        const next = booleanRetrying("fuse", t, acc);
         acc.shape.delete();
         t.shape.delete();
         acc = next;
@@ -4336,7 +4823,7 @@ function buildExtrudeFeature(feature: Extract<ResolvedFeature, { type: "extrude"
         // A cut aimed at a body it misses is a modelling mistake in every case
         // we can construct, and the agent cannot see the viewport to notice.
         const before = measureVolume(t.shape);
-        const next = unifyBody(booleanNamed("cut", t, built));
+        const next = unifyBody(booleanRetrying("cut", t, built));
         // Scaled to the TARGET's volume: what a cut removes is bounded by it, so
         // it is the right reference for "is this difference just noise". Using it
         // alone (rather than max(target, tool) as combineBodies does) also saves
@@ -4371,88 +4858,75 @@ function buildExtrudeFeature(feature: Extract<ResolvedFeature, { type: "extrude"
   }
 }
 
-/** A FACETED solid of revolution — one hole's drill tool, or one screw: rings of `circleStations()` at
- *  each (radius, depth) point of `profile`, joined by planar quads (two rings
- *  of the same polygon on parallel planes always make planar trapezoids),
- *  triangles where the profile meets the axis in a cone (a drill point), and a
- *  flat polygon cap where it meets the axis square (a flat bottom). Faceted for
- *  the reason every round wall here is — an analytic cylinder or cone can't be
- *  booleaned in this OCCT build — and on the SAME stations as a sketch circle,
- *  so a hole drilled at a circle's centre lands on that circle's vertices.
- *  `o` is the centre on the start plane, `down` the unit drilling direction,
- *  `u`/`v` the start plane's axes. Faces are named `${id}/top`, `${id}/s{i}/{k}`
- *  (segment i, facet k) and `${id}/floor`. */
-function revolvedPolyhedron(o: V3, down: V3, u: V3, v: V3, profile: [number, number][], id: string): NamedShape {
-  const stations = circleStations();
-  const ring = (r: number, z: number): Point[] =>
-    stations.map((a) => {
-      const c = Math.cos(a) * r;
-      const sn = Math.sin(a) * r;
-      return [
-        o[0] + down[0] * z + u[0] * c + v[0] * sn,
-        o[1] + down[1] * z + u[1] * c + v[1] * sn,
-        o[2] + down[2] * z + u[2] * c + v[2] * sn,
-      ] as Point;
-    });
-  const at = (z: number): Point => [o[0] + down[0] * z, o[1] + down[1] * z, o[2] + down[2] * z] as Point;
-  const faces: { face: Face; name: string }[] = [];
-  const n = stations.length;
-  // A profile that starts off the axis is closed by a flat cap there (a hole's
-  // mouth); one that starts ON the axis closes itself (a screw's head top).
-  if (profile[0][0] > 0) faces.push({ face: makePolygon(ring(profile[0][0], profile[0][1])), name: `${id}/top` });
-  for (let i = 0; i + 1 < profile.length; i++) {
-    const [ra, za] = profile[i];
-    const [rb, zb] = profile[i + 1];
-    if (ra === 0 && rb > 0) {
-      // Leaving the axis: a flat disc, or a cone from an apex.
-      if (Math.abs(zb - za) < 1e-9) {
-        faces.push({ face: makePolygon(ring(rb, zb)), name: `${id}/s${i}` });
-      } else {
-        const B = ring(rb, zb);
-        const apex = at(za);
-        for (let k = 0; k < n; k++)
-          faces.push({ face: makePolygon([apex, B[(k + 1) % n], B[k]]), name: `${id}/s${i}/${k}` });
-      }
-      continue;
-    }
-    if (rb === 0) {
-      if (Math.abs(zb - za) < 1e-9) {
-        faces.push({ face: makePolygon(ring(ra, za)), name: `${id}/floor` });
-      } else {
-        const A = ring(ra, za);
-        const apex = at(zb);
-        for (let k = 0; k < n; k++)
-          faces.push({ face: makePolygon([A[k], A[(k + 1) % n], apex]), name: `${id}/s${i}/${k}` });
-      }
-      continue;
-    }
-    if (Math.abs(ra - rb) < 1e-9 && Math.abs(za - zb) < 1e-9) continue;
-    const A = ring(ra, za);
-    const B = ring(rb, zb);
-    for (let k = 0; k < n; k++) {
-      const k1 = (k + 1) % n;
-      faces.push({ face: makePolygon([A[k], A[k1], B[k1], B[k]]), name: `${id}/s${i}/${k}` });
-    }
-  }
+/** A solid of revolution — one hole's drill tool — from its (radius, depth)
+ *  `profile`, closed along the axis. `o` is the centre on the start plane,
+ *  `down` the unit drilling direction, `u`/`v` the start plane's axes. Faces are
+ *  named `${id}/s{i}` for segment i, `${id}/floor` for a flat end reached at the
+ *  axis, and `${id}/top` / `${id}/bottom` for the flat ends a profile that
+ *  starts or stops off the axis is closed with. */
+function revolvedSolid(o: V3, down: V3, u: V3, v: V3, profile: [number, number][], id: string): NamedShape {
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const oc = getOC() as any;
+  const segs: { a: [number, number]; b: [number, number]; name: string }[] = [];
+  const first = profile[0];
   const last = profile[profile.length - 1];
-  if (last[0] > 0) faces.push({ face: makePolygon(ring(last[0], last[1])), name: `${id}/bottom` });
-  return weldNamed(faces);
+  if (first[0] > 0) segs.push({ a: [0, first[1]], b: first, name: "top" });
+  for (let i = 0; i + 1 < profile.length; i++) {
+    const [a, b] = [profile[i], profile[i + 1]];
+    if (Math.hypot(a[0] - b[0], a[1] - b[1]) < 1e-9 || (a[0] === 0 && b[0] === 0)) continue;
+    segs.push({ a, b, name: b[0] === 0 && Math.abs(a[1] - b[1]) < 1e-9 ? "floor" : `s${i}` });
+  }
+  if (last[0] > 0) segs.push({ a: last, b: [0, last[1]], name: "bottom" });
+  const at = ([r, z]: [number, number]): V3 => [
+    o[0] + down[0] * z + u[0] * r,
+    o[1] + down[1] * z + u[1] * r,
+    o[2] + down[2] * z + u[2] * r,
+  ];
+  const outline = [segs[0].a, ...segs.map((s) => s.b)];
+  const section = makePolygon(outline.map(at) as Point[]);
+  const [reg, gc] = localGC();
+  const ax = reg(new oc.gp_Ax1(reg(new oc.gp_Pnt(o[0], o[1], o[2])), reg(new oc.gp_Dir(down[0], down[1], down[2]))));
+  const shape = outwardSolid(
+    castAndDelete(reg(new oc.BRepPrimAPI_MakeRevol(section.wrapped, ax, 2 * Math.PI, false)).Shape()) as Shape3D,
+  );
+  gc();
+  section.delete();
+  // A face is told by the circles round it: (radius, depth) of each, which are
+  // its segment's ends. The history doesn't report the flat ones.
+  const names = new Map<number, string>();
+  let extra = 0;
+  for (const f of shape.faces) {
+    const rims: [number, number][] = [];
+    for (const e of f.edges) {
+      if (e.geomType !== "CIRCLE") continue;
+      const p = e.pointAt(0).toTuple() as V3;
+      const d: V3 = [p[0] - o[0], p[1] - o[1], p[2] - o[2]];
+      rims.push([Math.hypot(vdot(d, u), vdot(d, v)), vdot(d, down)]);
+    }
+    const hasRim = (q: [number, number]) =>
+      q[0] < 1e-9 || rims.some((r) => Math.hypot(r[0] - q[0], r[1] - q[1]) < 1e-5);
+    const seg = segs.find(
+      (s) => hasRim(s.a) && hasRim(s.b) && rims.length === (s.a[0] > 1e-9 ? 1 : 0) + (s.b[0] > 1e-9 ? 1 : 0),
+    );
+    names.set(f.hashCode, `${id}/${seg?.name ?? `x${extra++}`}`);
+  }
+  return { shape, names };
 }
 
-/** Weld planar faces into a solid, carrying each face's name across the weld
- *  (which rebuilds the faces) by matching centroids. */
-function weldNamed(faces: { face: Face; name: string }[]): NamedShape {
-  const solid = makeSolid(faces.map((f) => f.face)) as unknown as Shape3D;
-  // The weld rebuilds faces, so names are matched back by centroid.
-  const names = new Map<number, string>();
-  const key = (p: number[]) => p.map((x) => Math.round(x * 1e4)).join(",");
-  const byCenter = new Map(faces.map((f) => [key(f.face.center.toTuple()), f.name]));
-  for (const f of solid.faces) {
-    const nm = byCenter.get(key(f.center.toTuple()));
-    if (nm) names.set(f.hashCode, nm);
-  }
-  for (const f of faces) f.face.delete();
-  return { shape: solid, names };
+/** The solid with its faces pointing out: a sweep whose profile faces the other
+ *  way comes out inside-out, and a boolean then cuts where it should fill. */
+function outwardSolid(shape: Shape3D): Shape3D {
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const oc = getOC() as any;
+  const [reg, gc] = localGC();
+  const props = reg(new oc.GProp_GProps());
+  oc.BRepGProp.VolumeProperties(shape.wrapped, props, false, false, false);
+  const inside = props.Mass() < 0;
+  gc();
+  if (!inside) return shape;
+  const out = castAndDelete(shape.wrapped.Reversed()) as Shape3D;
+  shape.delete();
+  return out;
 }
 
 /** A closed polygon mesh (geom/polyMesh.ts) as a solid, built the way an STL
@@ -4474,7 +4948,7 @@ function meshSolid(mesh: PolyMesh, o: V3, down: V3, u: V3, prefix: string): Name
     o[2] + u[2] * x + e2[2] * y + down[2] * z,
   ]);
   const verts = world.map((p) => {
-    const pnt = new oc.gp_Pnt_3(p[0], p[1], p[2]);
+    const pnt = new oc.gp_Pnt(p[0], p[1], p[2]);
     const mv = new oc.BRepBuilderAPI_MakeVertex(pnt);
     const v = mv.Vertex();
     mv.delete();
@@ -4490,17 +4964,17 @@ function meshSolid(mesh: PolyMesh, o: V3, down: V3, u: V3, prefix: string): Name
     const k = a < b ? a * nv + b : b * nv + a;
     let e = edges.get(k);
     if (!e) {
-      const me = new oc.BRepBuilderAPI_MakeEdge_2(verts[Math.min(a, b)], verts[Math.max(a, b)]);
+      const me = new oc.BRepBuilderAPI_MakeEdge(verts[Math.min(a, b)], verts[Math.max(a, b)]);
       const fwd = me.Edge();
       me.delete();
-      e = { fwd, rev: oc.TopoDS.Edge_1(fwd.Reversed()) };
+      e = { fwd, rev: oc.TopoDS.Edge(fwd.Reversed()) };
       edges.set(k, e);
     }
     return a < b ? e.fwd : e.rev;
   };
   const wireOf = (loop: number[]) => {
-    const mw = new oc.BRepBuilderAPI_MakeWire_1();
-    for (let i = 0; i < loop.length; i++) mw.Add_1(edgeOf(loop[i], loop[(i + 1) % loop.length]));
+    const mw = new oc.BRepBuilderAPI_MakeWire();
+    for (let i = 0; i < loop.length; i++) mw.Add(edgeOf(loop[i], loop[(i + 1) % loop.length]));
     const wire = mw.Wire();
     mw.delete();
     return wire;
@@ -4511,10 +4985,10 @@ function meshSolid(mesh: PolyMesh, o: V3, down: V3, u: V3, prefix: string): Name
   for (const face of mesh.faces) {
     const [nx, ny, nz] = newell(world, face.loop);
     const p0 = world[face.loop[0]];
-    const pnt = new oc.gp_Pnt_3(p0[0], p0[1], p0[2]);
-    const dir = new oc.gp_Dir_4(nx, ny, nz);
-    const pln = new oc.gp_Pln_3(pnt, dir);
-    const mf = new oc.BRepBuilderAPI_MakeFace_16(pln, wireOf(face.loop), true);
+    const pnt = new oc.gp_Pnt(p0[0], p0[1], p0[2]);
+    const dir = new oc.gp_Dir(nx, ny, nz);
+    const pln = new oc.gp_Pln(pnt, dir);
+    const mf = new oc.BRepBuilderAPI_MakeFace(pln, wireOf(face.loop), true);
     for (const h of face.holes ?? []) mf.Add(wireOf(h));
     if (!mf.IsDone()) throw new Error(`${prefix}: a facet could not be built`);
     builder.Add(shell, mf.Face());
@@ -4523,8 +4997,8 @@ function meshSolid(mesh: PolyMesh, o: V3, down: V3, u: V3, prefix: string): Name
     dir.delete();
     pnt.delete();
   }
-  const ms = new oc.BRepBuilderAPI_MakeSolid_3(shell);
-  const solid = cast(ms.Solid()) as Shape3D;
+  const ms = new oc.BRepBuilderAPI_MakeSolid(shell);
+  const solid = castAndDelete(ms.Solid()) as Shape3D;
   ms.delete();
   builder.delete();
   for (const v of verts) v.delete();
@@ -4547,11 +5021,11 @@ function translatedNamed(src: NamedShape, d: V3, from: string, to: string): Name
   const byIndex = src.shape.faces.map((f) => src.names.get(f.hashCode));
   // Moved by a location, sharing the topology: a copy of a thousand-facet
   // screw costs nothing, where a geometric copy cost as much as building it.
-  const vec = new oc.gp_Vec_4(d[0], d[1], d[2]);
-  const trsf = new oc.gp_Trsf_1();
-  trsf.SetTranslation_1(vec);
-  const loc = new oc.TopLoc_Location_2(trsf);
-  const shape = cast(src.shape.wrapped.Moved(loc, false)) as Shape3D;
+  const vec = new oc.gp_Vec(d[0], d[1], d[2]);
+  const trsf = new oc.gp_Trsf();
+  trsf.SetTranslation(vec);
+  const loc = new oc.TopLoc_Location(trsf);
+  const shape = castAndDelete(src.shape.wrapped.Moved(loc, false)) as Shape3D;
   loc.delete();
   trsf.delete();
   vec.delete();
@@ -4564,6 +5038,112 @@ function translatedNamed(src: NamedShape, d: V3, from: string, to: string): Name
 }
 
 /** The frame point at sketch (u, v). */
+const MANY_FLATS = 500;
+
+/** Is this torus a pipe's elbow rather than a fillet (see ELBOW_RADIUS)? */
+function isElbow(face: Face): boolean {
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const oc = getOC() as any;
+  const surface = new oc.BRepAdaptor_Surface(face.wrapped, false);
+  // gp_Torus isn't bound; but the second parameter is the angle round the tube,
+  // so the surface moves along it by the tube's radius.
+  const along = surface.DN(0, 0, 0, 1);
+  const radius = along.Magnitude();
+  along.delete();
+  surface.delete();
+  return radius >= ELBOW_RADIUS;
+}
+
+/** replicad's `mesh`, with round walls drawn smoothly (see ROUND_STEP).
+ *
+ *  A body of flat and round faces is simply meshed at that angle. One with
+ *  freeform faces too can't be: its cylinders and cones are meshed first, then
+ *  the whole shape at the ordinary angle — which keeps a mesh it finds fine
+ *  enough, and carries the rims on into the faces next door — and the result is
+ *  read off face by face, since replicad's own reader starts by wiping it.
+ *
+ *  A body of very many flats (a modelled thread) is meshed one face at a time:
+ *  OCCT's mesher keeps its working state for every face it is given until the
+ *  last is done, which took 500 MB for a short M3 screw. Straight edges need no
+ *  agreeing on between neighbours, so the mesh is the same. */
+function meshSmoothly(shape: Shape3D): MeshedFaces {
+  const kinds = shape.faces.map((f) => f.geomType);
+  const round = shape.faces.map(
+    (f, i) => kinds[i] === "CYLINDRE" || kinds[i] === "CONE" || (kinds[i] === "TORUS" && isElbow(f)),
+  );
+  const manyFlats =
+    kinds.length > MANY_FLATS && kinds.every((k) => k === "PLANE") && shape.edges.every((e) => e.geomType === "LINE");
+  if (!manyFlats && !round.some(Boolean)) return shape.mesh(MESH_OPTS);
+  if (!manyFlats && kinds.every((k, i) => k === "PLANE" || round[i])) {
+    return shape.mesh({ tolerance: MESH_OPTS.tolerance, angularTolerance: ROUND_STEP });
+  }
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const oc = getOC() as any;
+  oc.BRepTools.Clean(shape.wrapped, true);
+  for (const [i, f] of shape.faces.entries()) {
+    // All to the same settings: a face meshed alone to others divides the edges it
+    // shares differently, and the mesh cracks along them.
+    if (manyFlats || round[i])
+      new oc.BRepMesh_IncrementalMesh(f.wrapped, MESH_OPTS.tolerance, false, ROUND_STEP, false).delete();
+  }
+  if (!manyFlats) {
+    new oc.BRepMesh_IncrementalMesh(
+      shape.wrapped,
+      MESH_OPTS.tolerance,
+      false,
+      MESH_OPTS.angularTolerance,
+      false,
+    ).delete();
+  }
+  const vertices: number[] = [];
+  const normals: number[] = [];
+  const triangles: number[] = [];
+  const faceGroups: { start: number; count: number; faceId: number }[] = [];
+  for (const [i, f] of shape.faces.entries()) {
+    const tri = faceTriangulation(f.wrapped, vertices.length / 3);
+    if (!tri?.trianglesIndexes.length) continue; // patchMissingFaces picks it up
+    const base = vertices.length;
+    faceGroups.push({ start: triangles.length, count: tri.trianglesIndexes.length, faceId: f.hashCode });
+    for (const x of tri.vertices) vertices.push(x);
+    for (const x of tri.trianglesIndexes) triangles.push(x);
+    if (kinds[i] === "PLANE") {
+      for (const x of tri.verticesNormals) normals.push(x);
+      continue;
+    }
+    // A curved face: each corner faces the way its triangles do on average.
+    const n = new Array<number>(tri.vertices.length).fill(0);
+    const V = tri.vertices;
+    for (let k = 0; k < tri.trianglesIndexes.length; k += 3) {
+      const c = [0, 1, 2].map((q) => tri.trianglesIndexes[k + q] * 3 - base);
+      const at = (q: number, d: number) => V[c[q] + d] - V[c[0] + d];
+      const x = vcross([at(1, 0), at(1, 1), at(1, 2)], [at(2, 0), at(2, 1), at(2, 2)]);
+      for (const q of c) for (let d = 0; d < 3; d++) n[q + d] += x[d];
+    }
+    for (let k = 0; k < n.length; k += 3) {
+      const m = Math.hypot(n[k], n[k + 1], n[k + 2]) || 1;
+      normals.push(n[k] / m, n[k + 1] / m, n[k + 2] / m);
+    }
+  }
+  return { vertices, normals, triangles, faceGroups };
+}
+
+/** A mesh as a binary STL file. */
+function stlOf(mesh: MeshedFaces): Blob {
+  const { vertices: v, triangles: t } = mesh;
+  const view = new DataView(new ArrayBuffer(84 + (t.length / 3) * 50));
+  view.setUint32(80, t.length / 3, true);
+  for (let k = 0, o = 84; k < t.length; k += 3, o += 50) {
+    const p = [0, 1, 2].map((q): V3 => [v[t[k + q] * 3], v[t[k + q] * 3 + 1], v[t[k + q] * 3 + 2]]);
+    const n = vcross(
+      [p[1][0] - p[0][0], p[1][1] - p[0][1], p[1][2] - p[0][2]],
+      [p[2][0] - p[0][0], p[2][1] - p[0][1], p[2][2] - p[0][2]],
+    );
+    const m = Math.hypot(n[0], n[1], n[2]) || 1;
+    [n[0] / m, n[1] / m, n[2] / m, ...p[0], ...p[1], ...p[2]].forEach((x, q) => view.setFloat32(o + q * 4, x, true));
+  }
+  return new Blob([view.buffer], { type: "application/sla" });
+}
+
 /** replicad's `meshEdges`, less a bug: an edge with no polygon on its
  *  face's triangulation (every edge of a copy moved by a location — the
  *  screws after the first, see translatedNamed) is sampled from its curve,
@@ -4584,39 +5164,36 @@ function meshEdgesOf(
     edgeGroups.push({ start, count: lines.length / 3 - start, edgeId: hash });
     recorded.add(hash);
   };
-  const faceLoc = new oc.TopLoc_Location_1();
+  const faceLoc = new oc.TopLoc_Location();
   try {
     for (const face of shape.faces) {
       const triangulation = oc.BRep_Tool.Triangulation(face.wrapped, faceLoc, 0);
-      if (triangulation.IsNull()) {
-        triangulation.delete();
+      if (!triangulation) {
         face.delete();
         continue;
       }
-      const tri = triangulation.get();
       for (const edge of face.edges) {
         const hash = edge.hashCode;
         if (recorded.has(hash)) {
           edge.delete();
           continue;
         }
-        const edgeLoc = new oc.TopLoc_Location_1();
-        const polygon = oc.BRep_Tool.PolygonOnTriangulation_1(edge.wrapped, triangulation, edgeLoc);
-        const nodes = polygon.IsNull() ? null : polygon.get().Nodes();
-        if (nodes) {
+        const edgeLoc = new oc.TopLoc_Location();
+        const polygon = oc.BRep_Tool.PolygonOnTriangulation(edge.wrapped, triangulation, edgeLoc);
+        if (polygon) {
           const tr = edgeLoc.Transformation();
           const pts: number[][] = [];
-          for (let i = nodes.Lower(); i <= nodes.Upper(); i++) {
-            const n = tri.Node(nodes.Value(i));
+          for (let i = 1; i <= polygon.NbNodes(); i++) {
+            const n = triangulation.Node(polygon.Node(i));
             const p = n.Transformed(tr);
             pts.push([p.X(), p.Y(), p.Z()]);
             p.delete();
             n.delete();
           }
-          nodes.delete();
+          tr.delete();
           record(hash, pts);
+          polygon.delete();
         }
-        polygon.delete();
         edgeLoc.delete();
         edge.delete();
       }
@@ -4630,8 +5207,8 @@ function meshEdgesOf(
     const hash = edge.hashCode;
     if (!recorded.has(hash)) {
       // The curve as the edge sees it: its location is already applied.
-      const curve = new oc.BRepAdaptor_Curve_2(edge.wrapped);
-      const tang = new oc.GCPnts_TangentialDeflection_2(curve, tolerance, angularTolerance, 2, 1e-9, 1e-7);
+      const curve = new oc.BRepAdaptor_Curve(edge.wrapped);
+      const tang = new oc.GCPnts_TangentialDeflection(curve, tolerance, angularTolerance);
       const pts: number[][] = [];
       for (let j = 1; j <= tang.NbPoints(); j++) {
         const p = tang.Value(j);
@@ -4737,7 +5314,7 @@ function buildScrewFeature(feature: Extract<ResolvedFeature, { type: "screw" }>,
     bodies.push({
       id: i === 0 ? feature.id : `${feature.id}#${i}`,
       key: `${key}#${i}`,
-      faceted: true,
+      faceted: !!feature.thread,
       noSplit: true,
       regrow: {
         key: `${key}#${i}`,
@@ -4777,8 +5354,8 @@ function grownScrew(
  *  the shared faces is the same mesh either way. The faces keep their hash
  *  codes, so the names carry straight over. */
 function sharedNamed(src: NamedShape): NamedShape {
-  const loc = src.shape.wrapped.Location_1();
-  const shape = cast(src.shape.wrapped.Located(loc, false)) as Shape3D;
+  const loc = src.shape.wrapped.Location();
+  const shape = castAndDelete(src.shape.wrapped.Located(loc, false)) as Shape3D;
   loc.delete();
   return { shape, names: new Map(src.names) };
 }
@@ -4802,7 +5379,9 @@ function screwTemplate(feature: Extract<ResolvedFeature, { type: "screw" }>): { 
     // Most recent last.
     screwTemplates.delete(key);
   } else {
-    t = meshSolid(screwMesh({ profile, hexHead, socket, thread }), [0, 0, 0], [0, 0, -1], [1, 0, 0], SCREW_TEMPLATE_ID);
+    t = thread
+      ? meshSolid(screwMesh({ profile, hexHead, socket, thread }), [0, 0, 0], [0, 0, -1], [1, 0, 0], SCREW_TEMPLATE_ID)
+      : plainScrew(profile, hexHead, socket);
     while (screwTemplates.size >= 6) {
       const old = screwTemplates.keys().next().value!;
       screwTemplates.delete(old);
@@ -4811,6 +5390,38 @@ function screwTemplate(feature: Extract<ResolvedFeature, { type: "screw" }>): { 
   }
   screwTemplates.set(key, t);
   return { key, shape: t };
+}
+
+/** A screw without a modelled thread: its profile turned about the axis, a hex
+ *  head fused on and a socket cut in. Round walls are true ones, named as
+ *  geom/screwMesh names them (`s{i}`, `head/…`, `socket/…`). */
+function plainScrew(
+  profile: [number, number][],
+  hexHead: { across: number; z0: number; z1: number } | undefined,
+  socket: { across: number; z0: number; z1: number } | undefined,
+): NamedShape {
+  const down: V3 = [0, 0, -1];
+  const u: V3 = [1, 0, 0];
+  const id = SCREW_TEMPLATE_ID;
+  const hex = (across: number, z0: number, z1: number, name: string) =>
+    meshSolid(hexPrism(across, z0, z1, name), [0, 0, 0], down, u, id);
+  const turned = profile.slice(hexHead && profile[0][0] === 0 ? 1 : 0).map((p): [number, number] => [...p]);
+  // The shank starts inside the head, so the two overlap rather than touch.
+  if (hexHead) turned[0] = [turned[0][0], (hexHead.z0 + hexHead.z1) / 2];
+  let acc = revolvedSolid([0, 0, 0], down, u, vcross(down, u), turned, id);
+  const combine = (op: "fuse" | "cut", tool: NamedShape) => {
+    const next = booleanRetrying(op, acc, tool);
+    acc.shape.delete();
+    tool.shape.delete();
+    acc = next;
+  };
+  if (hexHead) combine("fuse", hex(hexHead.across, hexHead.z0, hexHead.z1, "head"));
+  if (socket) {
+    const top = hexHead ? hexHead.z0 : profile[0][1];
+    const depth = socket.z1 - socket.z0;
+    combine("cut", hex(socket.across, top - depth, top + depth, "socket"));
+  }
+  return acc;
 }
 
 /** Where screw `i` of a feature goes: its seat, the way it points, and the
@@ -4843,10 +5454,10 @@ function placedNamed(src: NamedShape, o: V3, down: V3, u: V3, from: string, to: 
   const e2 = vcross(down, u);
   const row = (j: number): V3 => [u[j], -e2[j], -down[j]];
   const [r0, r1, r2] = [row(0), row(1), row(2)];
-  const trsf = new oc.gp_Trsf_1();
+  const trsf = new oc.gp_Trsf();
   trsf.SetValues(r0[0], r0[1], r0[2], o[0], r1[0], r1[1], r1[2], o[1], r2[0], r2[1], r2[2], o[2]);
-  const loc = new oc.TopLoc_Location_2(trsf);
-  const shape = cast(src.shape.wrapped.Moved(loc, false)) as Shape3D;
+  const loc = new oc.TopLoc_Location(trsf);
+  const shape = castAndDelete(src.shape.wrapped.Moved(loc, false)) as Shape3D;
   loc.delete();
   trsf.delete();
   const names = new Map<number, string>();
@@ -4904,20 +5515,35 @@ function threadWall(body: Body, face: Face): RoundWall {
 
 /** Is `p` inside the solid material of `shape`? For telling a rod's free end
  *  (air beyond it) from the end it grows out of, and a hole's mouth from its
- *  floor. Null when the kernel can't say. */
+ *  floor. Null when the kernel can't say. Asked of each solid in turn: a
+ *  boolean's result is a compound, and OCCT finds nothing inside one of those. */
 function insideSolid(shape: Shape3D, p: V3): boolean | null {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const oc = getOC() as any;
-  const pnt = new oc.gp_Pnt_3(p[0], p[1], p[2]);
+  const exp = new oc.TopExp_Explorer(shape.wrapped, oc.TopAbs_ShapeEnum.TopAbs_SOLID, oc.TopAbs_ShapeEnum.TopAbs_SHAPE);
+  let said: boolean | null = false;
+  for (; exp.More() && said !== true; exp.Next()) {
+    const one = insideOneSolid(exp.Current(), p);
+    if (one !== false) said = one;
+  }
+  exp.delete();
+  return said;
+}
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+function insideOneSolid(solid: any, p: V3): boolean | null {
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const oc = getOC() as any;
+  const pnt = new oc.gp_Pnt(p[0], p[1], p[2]);
   const mv = new oc.BRepBuilderAPI_MakeVertex(pnt);
-  const range = new oc.Message_ProgressRange_1();
+  const range = new oc.Message_ProgressRange();
   let dist: { IsDone(): boolean; InnerSolution(): boolean; Value(): number; delete(): void } | null = null;
   try {
     // The no-argument constructor: the bindings carry no Extrema_ExtFlag enum
     // to pass the full one.
-    dist = new oc.BRepExtrema_DistShapeShape_1();
+    dist = new oc.BRepExtrema_DistShapeShape();
     const d = dist as unknown as { LoadS1(s: unknown): void; LoadS2(s: unknown): void; Perform(r: unknown): boolean };
-    d.LoadS1(shape.wrapped);
+    d.LoadS1(solid);
     d.LoadS2(mv.Vertex());
     d.Perform(range);
     if (!dist!.IsDone()) return null;
@@ -5034,8 +5660,8 @@ function threadTool(
   // The sleeve to take the rod out of: past the wall's corners everywhere
   // (its own flats included — it's a polygon too), and a little past an open
   // tip; flush with a closed end.
-  const r = (Math.max(wall.radius, t.d / 2) + 0.05) / Math.cos(Math.PI / CIRCLE_FACETS);
-  const sleeve = revolvedPolyhedron(
+  const r = Math.max(wall.radius, t.d / 2) + 0.05;
+  const sleeve = revolvedSolid(
     s,
     out,
     u,
@@ -5123,7 +5749,7 @@ function buildThreadFeature(feature: Extract<ResolvedFeature, { type: "thread" }
       const crest = t.d / 2 + feature.clearance;
       const root = crest - depth;
       const u = vunit(Math.abs(at.inward[0]) < 0.9 ? vcross(at.inward, [1, 0, 0]) : vcross(at.inward, [0, 1, 0]));
-      const tool = revolvedPolyhedron(
+      const tool = revolvedSolid(
         at.s,
         at.inward,
         u,
@@ -5233,7 +5859,7 @@ function buildHoleFeature(feature: Extract<ResolvedFeature, { type: "hole" }>, c
   };
   const tools = holes.map(({ o, down, u, v }, i) => {
     const id = holes.length > 1 ? `${feature.id}/h${i}` : feature.id;
-    return revolvedPolyhedron(o, down, u, v, profileAt(i), id);
+    return revolvedSolid(o, down, u, v, profileAt(i), id);
   });
   // A modelled thread: one cavity per hole, cut after the drill. Built once
   // and copied, like the screws that go in them.
@@ -5259,7 +5885,7 @@ function buildHoleFeature(feature: Extract<ResolvedFeature, { type: "hole" }>, c
   // left for the caller (it is reused across parts).
   const cutHoles = (t: Body, tool: NamedShape): NamedShape | null => {
     const before = measureVolume(t.shape);
-    let next = unifyBody(booleanNamed("cut", t, tool));
+    let next = unifyBody(booleanRetrying("cut", t, tool));
     if (measureVolume(next.shape) >= before - VOLUME_EPS_REL * Math.max(before, 1)) {
       next.shape.delete();
       return null;
@@ -5362,23 +5988,23 @@ function upToNextDepths(
   holes.forEach(({ o, down, u, v }, i) => {
     // A rotation taking this hole's `down` onto +z, so a piece's bounding box
     // in z is its extent along the hole (exact for any tilt, unlike a world box).
-    const trsf = new oc.gp_Trsf_1();
+    const trsf = new oc.gp_Trsf();
     const cz = clamp(down[2], -1, 1);
     if (cz < 1 - 1e-12) {
       let ax = vcross(down, [0, 0, 1]);
       if (Math.hypot(...ax) < 1e-9) ax = [1, 0, 0];
-      const pnt = new oc.gp_Pnt_3(0, 0, 0);
-      const dir = new oc.gp_Dir_4(...vunit(ax));
-      const ax1 = new oc.gp_Ax1_2(pnt, dir);
-      trsf.SetRotation_1(ax1, Math.acos(cz));
+      const pnt = new oc.gp_Pnt(0, 0, 0);
+      const dir = new oc.gp_Dir(...vunit(ax));
+      const ax1 = new oc.gp_Ax1(pnt, dir);
+      trsf.SetRotation(ax1, Math.acos(cz));
       ax1.delete();
       dir.delete();
       pnt.delete();
     }
-    const loc = new oc.TopLoc_Location_2(trsf);
+    const loc = new oc.TopLoc_Location(trsf);
     try {
       const o0 = vdot(o, down);
-      const probe = revolvedPolyhedron(
+      const probe = revolvedSolid(
         o,
         down,
         u,
@@ -5397,14 +6023,14 @@ function upToNextDepths(
         for (const b of candidates) {
           const [mn, mx] = b.shape.boundingBox.bounds;
           if (![0, 1, 2].every((k) => mn[k] <= pmx[k] + 1e-6 && mx[k] >= pmn[k] - 1e-6)) continue;
-          const common = booleanNamed("common", b, probe);
-          const ex = new oc.TopExp_Explorer_2(
+          const common = booleanRetrying("common", b, probe);
+          const ex = new oc.TopExp_Explorer(
             common.shape.wrapped,
             oc.TopAbs_ShapeEnum.TopAbs_SOLID,
             oc.TopAbs_ShapeEnum.TopAbs_SHAPE,
           );
           for (; ex.More(); ex.Next()) {
-            const moved = cast(ex.Current().Moved(loc, false)) as Shape3D;
+            const moved = castAndDelete(ex.Current().Moved(loc, false)) as Shape3D;
             const [lo, hi] = [moved.boundingBox.bounds[0][2], moved.boundingBox.bounds[1][2]];
             moved.delete();
             if (hi - lo > 1e-6) spans.push([lo - o0, hi - o0]);
@@ -5541,7 +6167,9 @@ function buildDressUpFeature(feature: Extract<ResolvedFeature, { type: "dressup"
       // space where it shows.
       const clipBox = res.changedBox ? boxFromBounds(res.changedBox, Math.max(feature.size * 0.05, 1e-6)) : null;
       const localize = (s: NamedShape) =>
-        clipBox ? booleanNamed("common", s, { shape: clipBox, names: new Map() }) : s;
+        // Retried: a clip wall can run all but tangent to a round wall, and one
+        // try then finds nothing in common.
+        clipBox ? booleanRetrying("common", s, { shape: clipBox, names: new Map() }) : s;
       const before: NamedShape = { shape: target.shape, names: target.names };
       const beforeLocal = localize(before);
       const afterLocal = localize(res);
@@ -5711,14 +6339,14 @@ function buildRevolveFeature(feature: Extract<ResolvedFeature, { type: "revolve"
   // The profile is either a baked sketch region or a PLANAR body face. Both
   // reduce to one face + the plane it lies in (`frame`): the face is what
   // gets spun, the frame is what a plane/face axis is intersected with.
-  // A curved face profile is faceted, exactly as extrude does, so the
-  // surface of revolution stays booleanable.
+  let sideName: ((edge: Edge) => string | undefined) | undefined;
   let profileFace: Face;
   let frame: ResolvedFrame;
   if (profile.kind === "sketchRegion") {
     if (profile.outline.length < 3) throw new Error("revolve: profile needs at least 3 points");
     frame = profile.frame;
     profileFace = regionFace(profile, planeOf(frame));
+    sideName = profile.curves ? exactEdgeNamer(profile) : undefined;
   } else if (profile.kind === "bodyFace") {
     const r = bodyProfileFace(
       requireBody(bodies, profile.sourceId),
@@ -5736,8 +6364,9 @@ function buildRevolveFeature(feature: Extract<ResolvedFeature, { type: "revolve"
         "revolve: profile face must be planar — a curved face (cylinder, sphere, fillet) has no plane to spin",
       );
     }
-    const ff = facetedProfileFace(r.face, r.normal);
-    profileFace = ff.face;
+    const bp = bodyProfile(r.face, r.normal);
+    profileFace = bp.face;
+    sideName = bp.sideName;
     frame = planarFaceFrame(r.face.center.toTuple() as V3, r.normal.toTuple() as V3);
   } else {
     throw new Error("revolve: profile must be a sketch region or a planar body face");
@@ -5790,7 +6419,7 @@ function buildRevolveFeature(feature: Extract<ResolvedFeature, { type: "revolve"
   const key = sourceKeys.length ? contentKey(feature, sourceKeys) : builderKey(feature);
   const face = profileFace;
   const built = buildCached(key, used, () =>
-    revolveFromFace(face, ao, ad, (feature.angle * Math.PI) / 180, feature.symmetric, feature.id),
+    revolveFromFace(face, ao, ad, (feature.angle * Math.PI) / 180, feature.symmetric, feature.id, sideName),
   );
   bodies.push({ id: feature.id, key, ...built });
 }
@@ -5830,6 +6459,7 @@ function buildBodies(
   timings: FeatureTiming[];
   warnings: Record<string, string>;
 } {
+  legacy = legacyNamesOf(features);
   const bodies: Body[] = [];
   // Display-only bodies (currently just dress-up deltas). Deliberately kept OUT
   // of `bodies` so nothing that scans the running set — an "up to next" extrude,
@@ -5969,7 +6599,7 @@ function meshBody(
   } else {
     // Normal body: replicad's one-shot mesh (number[]); a big one is
     // repacked into typed arrays below.
-    faces = b.shape.mesh(MESH_OPTS);
+    faces = meshSmoothly(b.shape);
     edges = meshEdgesOf(b.shape, MESH_OPTS);
     // Recover any face the one-shot mesh silently dropped, before anything
     // downstream reads the buffers. Runs after meshEdges, which wants the
@@ -6172,7 +6802,7 @@ function meshFaceByFace(
     // the main thread (idle during our synchronous mesh) can paint a status.
     if (onProgress && i % 2000 === 0) onProgress(i, total);
     try {
-      const im = new oc.BRepMesh_IncrementalMesh_2(face.wrapped, opts.tolerance, false, opts.angularTolerance, false);
+      const im = new oc.BRepMesh_IncrementalMesh(face.wrapped, opts.tolerance, false, opts.angularTolerance, false);
       im.delete();
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       const tri = (face as any).triangulation(nodeOffset) as {
@@ -6282,7 +6912,7 @@ function faceOutwardNormal(f: Face, stats?: FaceNormalStats): V3 | null {
     // REVERSED face points the other way.
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const oc = getOC() as any;
-    const flip = f.wrapped.Orientation_1() === oc.TopAbs_Orientation.TopAbs_REVERSED;
+    const flip = f.wrapped.Orientation() === oc.TopAbs_Orientation.TopAbs_REVERSED;
     const s = (flip ? -1 : 1) / len;
     return [nx * s, ny * s, nz * s];
   } catch {
@@ -6302,12 +6932,12 @@ function planeFaceNormal(f: Face): V3 | null {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   let ad: any = null;
   try {
-    ad = new oc.BRepAdaptor_Surface_2(f.wrapped, false);
+    ad = new oc.BRepAdaptor_Surface(f.wrapped, false);
     if (ad.GetType() !== oc.GeomAbs_SurfaceType.GeomAbs_Plane) return null;
     const pln = ad.Plane();
     const ax = pln.Axis();
     const d = ax.Direction();
-    const s = f.wrapped.Orientation_1() === oc.TopAbs_Orientation.TopAbs_REVERSED ? -1 : 1;
+    const s = f.wrapped.Orientation() === oc.TopAbs_Orientation.TopAbs_REVERSED ? -1 : 1;
     const n: V3 = [d.X() * s, d.Y() * s, d.Z() * s];
     d.delete();
     ax.delete();
@@ -6459,6 +7089,36 @@ function triangulatePlanarFace(
   return { vertices, trianglesIndexes, verticesNormals };
 }
 
+/** A flat face narrower than this (mm) on average is a sliver: less than the
+ *  mesh's own tolerance, so its two sides can't be told apart as drawn. */
+const SLIVER_WIDTH = MESH_OPTS.tolerance;
+
+/** The flat faces of a body too thin for the mesher (see sealSlivers). */
+function sliversOf(shape: Shape3D): Sliver[] {
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const oc = getOC() as any;
+  const out: Sliver[] = [];
+  for (const face of shape.faces) {
+    if (face.geomType !== "PLANE") continue;
+    const props = new oc.GProp_GProps();
+    oc.BRepGProp.SurfaceProperties(face.wrapped, props, false, false);
+    const area = Math.abs(props.Mass());
+    oc.BRepGProp.LinearProperties(face.wrapped, props, false, false);
+    const around = props.Mass();
+    props.delete();
+    if (!(area < (SLIVER_WIDTH * around) / 2)) continue;
+    const normal = faceOutwardNormal(face);
+    if (!normal) continue;
+    const outlines = face.wires.map(({ edges }) => ({
+      // Both ends of each edge: which is the start doesn't follow the outline.
+      corners: edges.flatMap((e) => [e.startPoint.toTuple() as V3, e.endPoint.toTuple() as V3]),
+      between: edges.flatMap((e) => [0.25, 0.5, 0.75].map((at) => e.pointAt(at).toTuple() as V3)),
+    }));
+    out.push({ faceId: face.hashCode, outlines, normal });
+  }
+  return out;
+}
+
 /** A repaired copy of a face — pcurves rebuilt from the 3D edges, wires
  *  re-ordered and re-oriented — or null if the fix did nothing useful. OCCT's
  *  mesher works in the face's parametric space, so a face whose 2D curves are
@@ -6468,7 +7128,7 @@ function repairFace(face: Topo): Topo | null {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const oc = getOC() as any;
   try {
-    const fix = new oc.ShapeFix_Face_2(face);
+    const fix = new oc.ShapeFix_Face(face);
     fix.SetPrecision(1e-4);
     fix.FixAddPCurveMode = true;
     fix.FixOrientationMode = true;
@@ -6492,14 +7152,12 @@ function faceTriangulation(
 ): { vertices: number[]; trianglesIndexes: number[]; verticesNormals: number[] } | null {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const oc = getOC() as any;
-  const loc = new oc.TopLoc_Location_1();
-  const handle = oc.BRep_Tool.Triangulation(face, loc, 0);
-  if (handle.IsNull()) {
+  const loc = new oc.TopLoc_Location();
+  const tri = oc.BRep_Tool.Triangulation(face, loc, 0);
+  if (!tri) {
     loc.delete();
-    handle.delete?.();
     return null;
   }
-  const tri = handle.get();
   const trsf = loc.Transformation();
   const nbNodes = tri.NbNodes();
   const nbTris = tri.NbTriangles();
@@ -6525,28 +7183,22 @@ function faceTriangulation(
   }
   if (!haveNormals) {
     // Planar faces are the case that lands here; a constant normal is exact.
-    const surf = oc.BRep_Tool.Surface_2(face);
-    let nx = 0,
-      ny = 0,
-      nz = 1;
+    let n: V3 = [0, 0, 1];
     try {
-      const props = new oc.GeomLProp_SLProps_1(surf, 0.5, 0.5, 1, 1e-7);
-      if (props.IsNormalDefined()) {
-        const n = props.Normal();
-        nx = n.X();
-        ny = n.Y();
-        nz = n.Z();
-      }
+      const props = new oc.BRepGProp_Face(face, false);
+      const p = new oc.gp_Pnt();
+      const vn = new oc.gp_Vec();
+      props.Normal(0.5, 0.5, p, vn); // outward: already reversed with the face
+      if (vn.Magnitude() > 1e-12) n = vunit([vn.X(), vn.Y(), vn.Z()]);
+      vn.delete();
+      p.delete();
       props.delete();
     } catch {
       /* keep the +Z fallback */
     }
-    // TopAbs_REVERSED === 1: the face's outward direction is the surface's
-    // reversed, exactly as replicad's own mesh path treats it.
-    const flip = face.Orientation_1() === oc.TopAbs_Orientation.TopAbs_REVERSED;
-    for (let i = 0; i < nbNodes; i++) verticesNormals.push(flip ? -nx : nx, flip ? -ny : ny, flip ? -nz : nz);
+    for (let i = 0; i < nbNodes; i++) verticesNormals.push(n[0], n[1], n[2]);
   }
-  const reversed = face.Orientation_1() === oc.TopAbs_Orientation.TopAbs_REVERSED;
+  const reversed = face.Orientation() === oc.TopAbs_Orientation.TopAbs_REVERSED;
   const trianglesIndexes: number[] = [];
   for (let i = 1; i <= nbTris; i++) {
     const t = tri.Triangle(i);
@@ -6592,9 +7244,12 @@ function patchMissingFaces(shape: Shape3D, meshed: MeshedFaces): { recovered: nu
   if (!meshed.faceGroups || !Array.isArray(meshed.vertices) || !Array.isArray(meshed.triangles)) {
     return { recovered: 0, lost: 0 };
   }
+  // Hair-thin faces first: strips made of their neighbours' points, which
+  // nothing below could match (see sealSlivers). It replaces the mesh's arrays.
+  const sealed = sealSlivers(meshed as SliverMesh, sliversOf(shape));
   const faceGroups = meshed.faceGroups;
   const drawn = new Set(faceGroups.map((g) => g.faceId));
-  const missing = shape.faces.filter((f) => !drawn.has(f.hashCode));
+  const missing = shape.faces.filter((f) => !drawn.has(f.hashCode) && !sealed.has(f.hashCode));
   if (missing.length === 0) return { recovered: 0, lost: 0 };
 
   const vertices = meshed.vertices;
@@ -6665,7 +7320,7 @@ function patchMissingFaces(shape: Shape3D, meshed: MeshedFaces): { recovered: nu
         // Drop whatever the failed whole-shape pass left on this face first, or
         // IncrementalMesh considers it already meshed and does nothing.
         oc.BRepTools.Clean(target, true);
-        const im = new oc.BRepMesh_IncrementalMesh_2(
+        const im = new oc.BRepMesh_IncrementalMesh(
           target,
           MESH_OPTS.tolerance * scale,
           false,
@@ -6729,12 +7384,12 @@ function faceNormalAtEdge(
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     vn: any = null;
   try {
-    c2d = new oc.BRepAdaptor_Curve2d_2(e.wrapped, f.wrapped);
+    c2d = new oc.BRepAdaptor_Curve2d(e.wrapped, f.wrapped);
     const t = 0.5 * (c2d.FirstParameter() + c2d.LastParameter());
     if (!Number.isFinite(t)) return null;
     uv = c2d.Value(t);
-    p = new oc.gp_Pnt_1();
-    vn = new oc.gp_Vec_1();
+    p = new oc.gp_Pnt();
+    vn = new oc.gp_Vec();
     props.Normal(uv.X(), uv.Y(), p, vn);
     const n: V3 = [vn.X(), vn.Y(), vn.Z()];
     return Math.hypot(n[0], n[1], n[2]) > 1e-12 ? vunit(n) : null;
@@ -6781,7 +7436,7 @@ function faceEdgeAdjacency(
     let props: any = null;
     if (f.geomType !== "PLANE") {
       try {
-        props = new oc.BRepGProp_Face_2(f.wrapped, false);
+        props = new oc.BRepGProp_Face(f.wrapped, false);
       } catch {
         props = null; // fall back to the face's centre normal below
       }
@@ -6795,7 +7450,7 @@ function faceEdgeAdjacency(
       // started. The surface is continuous through it by construction, and
       // nothing can reference it: an edge is only named when BOTH its faces are.
       try {
-        if (oc.BRep_Tool.IsClosed_2(e.wrapped, f.wrapped)) seams.add(e.hashCode);
+        if (oc.BRep_Tool.IsClosed(e.wrapped, f.wrapped)) seams.add(e.hashCode);
       } catch {
         /* not a seam (or no curve on the face to ask about) */
       }
@@ -6994,7 +7649,7 @@ function regenerate(
   emit?: (result: RegenFeatureResult) => void,
   onMeshProgress?: (featureId: string, done: number, total: number) => void,
   onStep?: (step: RegenStep) => void,
-): { results: RegenFeatureResult[]; warnings: Record<string, string> } {
+): { results: RegenFeatureResult[]; warnings: Record<string, string>; profile: RegenProfile } {
   const buildT0 = performance.now();
   const usedBuilders = new Set<string>();
   const usedDressUps = new Set<string>();
@@ -7021,7 +7676,17 @@ function regenerate(
         cached = packLargeMesh(b.meshCopy ? copiedMesh(b, b.meshCopy) : meshBody(b, onMeshProgress));
         meshCache.set(b.key, cached);
       }
-      result = { id: b.id, ok: true, mesh: { name: b.id, faces: cached.faces, edges: cached.edges } };
+      result = {
+        id: b.id,
+        ok: true,
+        mesh: {
+          name: b.id,
+          faces: cached.faces,
+          edges: cached.edges,
+          ...(Object.keys(legacy).length ? { retired: legacy } : {}),
+          build: BUILD_VERSION,
+        },
+      };
     } catch (err) {
       result = { id: b.id, ok: false, error: errorMessage(err) };
     } finally {
@@ -7063,8 +7728,8 @@ function regenerate(
   }
   for (const k of meshCache.keys()) if (!usedMeshes.has(k)) meshCache.delete(k);
 
+  const meshMs = meshTimings.reduce((s, m) => s + m.ms, 0);
   if (REGEN_PROFILE) {
-    const meshMs = meshTimings.reduce((s, m) => s + m.ms, 0);
     const short = (s: string) => s.slice(0, 8);
     const topBuild = timings
       .filter((t) => t.ms >= 1)
@@ -7081,7 +7746,11 @@ function regenerate(
     );
   }
 
-  return { results: [...meshes, ...failures], warnings };
+  return {
+    results: [...meshes, ...failures],
+    warnings,
+    profile: { buildMs, meshMs, features: timings, meshes: meshTimings },
+  };
 }
 
 // Export one result body: run the same fold, pick the body whose id matches,
@@ -7095,9 +7764,12 @@ function exportBody(features: ResolvedFeature[], bodyId: string, format: ExportF
     // STEP declares its unit explicitly; STL coordinates are already mm. STL
     // uses the viewport's tessellation quality (replicad's 1e-3 default makes
     // far larger files than useful for curved shapes).
-    return format === "step"
-      ? exportSTEP([{ shape: target.shape, name: bodyId }], { unit: "mm" })
-      : target.shape.blobSTL(MESH_OPTS);
+    if (format === "step") return exportSTEP([{ shape: target.shape, name: bodyId }], { unit: "mm" });
+    // As drawn, with any face the mesher dropped put back: a hole in an STL
+    // is a print that fails.
+    const mesh = meshSmoothly(target.shape);
+    patchMissingFaces(target.shape, mesh);
+    return stlOf(mesh);
   } finally {
     for (const b of [...bodies, ...previews]) b.shape.delete();
   }
@@ -7136,10 +7808,10 @@ function interferenceBodies(d: InterferenceDoc): Map<string, Shape3D> {
 function movedBy(shape: Shape3D, m: number[]): Shape3D {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const oc = getOC() as any;
-  const trsf = new oc.gp_Trsf_1();
+  const trsf = new oc.gp_Trsf();
   trsf.SetValues(m[0], m[4], m[8], m[12], m[1], m[5], m[9], m[13], m[2], m[6], m[10], m[14]);
-  const loc = new oc.TopLoc_Location_2(trsf);
-  const moved = cast(shape.wrapped.Moved(loc, false)) as Shape3D;
+  const loc = new oc.TopLoc_Location(trsf);
+  const moved = castAndDelete(shape.wrapped.Moved(loc, false)) as Shape3D;
   loc.delete();
   trsf.delete();
   return moved;
@@ -7148,8 +7820,8 @@ function movedBy(shape: Shape3D, m: number[]): Shape3D {
 function solidVolume(shape: Shape3D): number {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const oc = getOC() as any;
-  const props = new oc.GProp_GProps_1();
-  oc.BRepGProp.VolumeProperties_1(shape.wrapped, props, false, false, false);
+  const props = new oc.GProp_GProps();
+  oc.BRepGProp.VolumeProperties(shape.wrapped, props, false, false, false);
   const v = Math.abs(props.Mass());
   props.delete();
   return v;
@@ -7159,6 +7831,11 @@ function interfere(docs: InterferenceDoc[], frames: InterferencePair[][], withMe
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const oc = getOC() as any;
   const byDoc = new Map(docs.map((d) => [d.docId, d]));
+  const round = new Map<Shape3D, boolean>();
+  const isRound = (s: Shape3D) => {
+    if (!round.has(s)) round.set(s, hasRoundFace(s));
+    return round.get(s)!;
+  };
   const bodyOf = (docId: string, bodyId: string): Shape3D | string => {
     const d = byDoc.get(docId);
     if (!d) return "Its part wasn't sent.";
@@ -7173,20 +7850,23 @@ function interfere(docs: InterferenceDoc[], frames: InterferencePair[][], withMe
       if (typeof b === "string") return { volume: 0, error: b };
       const ma = movedBy(a, pair.a.transform);
       const mb = movedBy(b, pair.b.transform);
-      const progress = new oc.Message_ProgressRange_1();
-      const builder = new oc.BRepAlgoAPI_Common_1();
-      const args = new oc.TopTools_ListOfShape_1();
-      args.Append_1(ma.wrapped);
-      const tools = new oc.TopTools_ListOfShape_1();
-      tools.Append_1(mb.wrapped);
+      const progress = new oc.Message_ProgressRange();
+      const builder = new oc.BRepAlgoAPI_Common();
+      const args = new oc.NCollection_List_TopoDS_Shape();
+      args.Append(ma.wrapped);
+      const tools = new oc.NCollection_List_TopoDS_Shape();
+      tools.Append(mb.wrapped);
       builder.SetArguments(args);
       builder.SetTools(tools);
-      builder.SetFuzzyValue(BOOL_FUZZY);
+      // As booleanNamed has them, and for its reasons. The solids are kept for
+      // the next check, so nothing may write to them.
+      builder.SetFuzzyValue(isRound(a) || isRound(b) ? ROUND_FUZZY : BOOL_FUZZY);
+      builder.SetNonDestructive(true);
       let common: Shape3D | null = null;
       try {
         builder.Build(progress);
         if (builder.HasErrors()) return { volume: 0, error: "The kernel couldn't intersect them." };
-        common = cast(builder.Shape()) as Shape3D;
+        common = castAndDelete(builder.Shape()) as Shape3D;
         const volume = solidVolume(common);
         if (volume < INTERFERENCE_MIN_VOLUME) return { volume: 0 };
         if (!withMesh) return { volume };
@@ -7246,14 +7926,14 @@ ctx.onmessage = async (event: MessageEvent<KernelRequest>) => {
     let res: KernelResponse;
     switch (req.op) {
       case "regenerate": {
-        const { results, warnings } = regenerate(
+        const { results, warnings, profile } = regenerate(
           req.features,
           (result) => ctx.postMessage({ id: req.id, ok: true, op: "regenerate-progress", result }),
           (featureId, done, total) =>
             ctx.postMessage({ id: req.id, ok: true, op: "mesh-progress", featureId, done, total }),
           (step) => ctx.postMessage({ id: req.id, ok: true, op: "regen-step", ...step, heapBytes: heapBytes() }),
         );
-        res = { id: req.id, ok: true, op: "regenerate", results, warnings, heapBytes: heapBytes() };
+        res = { id: req.id, ok: true, op: "regenerate", results, warnings, heapBytes: heapBytes(), profile };
         break;
       }
       case "export":

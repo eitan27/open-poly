@@ -117,6 +117,7 @@ export class KernelClient implements Kernel {
           results: res.results,
           warnings: res.warnings,
           ...(res.heapBytes !== undefined ? { heapBytes: res.heapBytes } : {}),
+          ...(res.profile ? { profile: res.profile } : {}),
         });
       } else if (p.op === "export" && res.op === "export") {
         p.resolve(res.blob);

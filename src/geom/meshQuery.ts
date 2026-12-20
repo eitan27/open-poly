@@ -4,6 +4,8 @@
 // feature-reference logic that needs them (dressUpTarget.ts, extrudeProfiles.ts)
 // can live in the document layer and be unit-tested without React.
 
+import { edgeNamed } from "./namedIn";
+import type { LegacyNames } from "../kernel/legacyNames";
 import type { MeshedEdges, MeshedFaces, ShapeMeshPayload } from "../kernel/types";
 
 /** Average position of a tessellated body face — the centroid fallback used to
@@ -150,8 +152,8 @@ export function edgeFingerprint(
 /** The edgeId carrying a persistent edge name, or undefined if no edge does.
  *  Names outlive ids across a rebuild, so a stored reference resolves by name
  *  first and only falls back to the id it was picked with. */
-export function edgeIdByName(edges: MeshedEdges, name: string): number | undefined {
-  return edges.edgeGroups?.find((eg) => eg.name === name)?.edgeId;
+export function edgeIdByName(edges: MeshedEdges, name: string, retired?: LegacyNames): number | undefined {
+  return edgeNamed({ edges, retired }, name)?.edgeId;
 }
 
 /** The world line a STRAIGHT tessellated edge lies on: a point on it and a unit

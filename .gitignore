@@ -39,3 +39,8 @@ node_modules/.tmp/
 # project, but they are not useful to anyone reading the public repo. Keep your
 # local copy — `git rm --cached` left it on disk, not `git rm`.
 /docs/DEPLOY.md
+
+# Engine benchmark (scripts/bench-kernel.mjs): your own models and the
+# results built from them stay on this machine.
+/bench/models/
+/bench/results/

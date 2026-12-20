@@ -55,7 +55,7 @@ export function dressUpTargetFromPicks(
   if (!edges.every((e) => e.featureId === targetId) || !faces.every((f) => f.featureId === targetId)) return null;
   const m = meshes.find((x) => x.id === targetId);
   if (!m) return null;
-  // Clicking a rim selects ONE of its 96 chords, but dressing it means the
+  // Clicking a rim made of chords selects ONE of them, but dressing it means the
   // whole curve — so store the picked edge's entire tangent chain. The kernel
   // expands a partial chain anyway and warns that it did ("re-pick the edge to
   // store it afresh"), which fired on every freshly-picked rim; that notice is

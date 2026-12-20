@@ -3,9 +3,10 @@
  * round rim. Pure arithmetic, no kernel types, so it is unit-testable in Node
  * (see [[occt-testing-gotcha]] — OCCT itself is not).
  *
- * Why this exists: a round wall here is a 96-gon, so a rim is 96 straight edges.
+ * Why this exists: a body can still have a polygon for a round wall (an import, a
+ * shape drawn as one), whose rim is then many straight edges.
  * Dressing them one at a time is what produces a castellated crown (each wedge
- * stops at its own chord's ends), and handing all 96 to BRepFilletAPI produces a
+ * stops at its own chord's ends), and handing them all to BRepFilletAPI produces a
  * top face whose boundary wire SELF-OVERLAPS — each inner edge keeps its full
  * original chord length instead of being trimmed to the mitre, so consecutive
  * edges cross by a fraction of a degree. That renders fine but poisons anything

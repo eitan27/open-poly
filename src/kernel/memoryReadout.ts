@@ -64,7 +64,7 @@ export const engineMemory = memoryReadout();
 
 /** A fresh engine's heap, for a worker that couldn't say (it loaded the
  *  engine itself): about what one reports once it's up. */
-const FRESH_HEAP_FALLBACK = 32 * 1024 ** 2;
+const FRESH_HEAP_FALLBACK = 100 * 1024 ** 2;
 
 /** Whether a main worker is holding enough to be worth swapping for a fresh
  *  one when an assembly opens (KernelClient.retire): more than twice what a

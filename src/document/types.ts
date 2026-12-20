@@ -794,7 +794,7 @@ export interface HoleParams {
 
 /** Holes drilled into a body at every point (and circle centre) of a sketch,
  *  along the sketch normal — INTO the body, like a Remove extrude, with `flip`
- *  reversing it. The kernel builds each hole as a faceted solid of revolution
+ *  reversing it. The kernel builds each hole as a solid of revolution
  *  and cuts it from `targetId`. */
 /** A thread drawn as a plain cylinder at the nominal size (cosmetic, and what
  *  documents made before modelled threads have), or built as a real helix. */
