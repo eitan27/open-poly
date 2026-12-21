@@ -98,7 +98,7 @@
    round button is tucked just below the gizmo and resets to the iso view. */
 .view-reset {
   position: absolute;
-  top: 176px;
+  top: 200px;
   right: 14px;
   width: 30px;
   height: 30px;
@@ -123,7 +123,7 @@
    centre line is right: 14px + 15px. */
 .view-reset-kbd {
   position: absolute;
-  top: 211px;
+  top: 235px;
   right: 29px;
   margin-left: 0;
   transform: translateX(50%);

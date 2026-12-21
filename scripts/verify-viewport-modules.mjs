@@ -112,7 +112,7 @@ check(
 );
 
 // --- viewCube: render, click, and a theme swap ------------------------------
-const cubeAt = { x: box.x + box.width - 14 - 54, y: box.y + 60 + 54 }; // centre of the 108px cube
+const cubeAt = { x: box.x + box.width - 14 - 54, y: box.y + 84 + 54 }; // centre of the 108px cube
 await page.mouse.move(cubeAt.x, cubeAt.y);
 await page.waitForTimeout(400);
 await page.screenshot({ path: "/tmp/openshape-cube-hover.png" });

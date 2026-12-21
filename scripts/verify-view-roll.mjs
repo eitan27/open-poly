@@ -38,14 +38,24 @@ const canvas = await page.locator("canvas").first().boundingBox();
 const a = await ccw.boundingBox();
 const b = await cw.boundingBox();
 check("both arrows show", (await ccw.isVisible()) && (await cw.isVisible()));
-// The cube's box: 108 px square, 60 px down, 14 px in from the right.
+// The cube's box: 108 px square, 84 px down, 14 px in from the right. Turned
+// any way, its corner nubs (and their hover rings) reach ~58 px from its centre.
 const cubeLeft = canvas.x + canvas.width - 14 - 108;
 const cubeRight = canvas.x + canvas.width - 14;
+const cubeTop = canvas.y + 84;
 check(
-  "↺ is left of ↻, both pulled in from the cube's box edges",
-  a.x < b.x && a.x > cubeLeft + 5 && b.x + b.width < cubeRight - 5,
+  "↺ over the cube's left edge, ↻ over its right",
+  Math.abs(a.x - cubeLeft) < 1.5 && Math.abs(b.x + b.width - cubeRight) < 1.5,
 );
-check("both sit above the cube's top, level", a.y < canvas.y + 60 && Math.abs(a.y - b.y) < 1);
+check("level with each other, over the cube's top", Math.abs(a.y - b.y) < 1 && a.y < cubeTop);
+const centre = { x: cubeLeft + 54, y: cubeTop + 54 };
+const gap = (r) => Math.hypot(Math.max(r.x - centre.x, 0, centre.x - (r.x + r.width)), centre.y - (r.y + r.height));
+check(
+  `clear of the cube however it's turned (${gap(a).toFixed(1)} / ${gap(b).toFixed(1)} px from its centre, ≥ 58)`,
+  gap(a) >= 58 && gap(b) >= 58,
+);
+const toolbar = await page.locator(".model-toolbar").boundingBox();
+check("below the toolbar", !toolbar || a.y >= toolbar.y + toolbar.height);
 check(
   "their names say which way",
   (await ccw.getAttribute("aria-label")).includes("counter-clockwise") &&
