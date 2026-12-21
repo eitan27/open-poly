@@ -2098,9 +2098,9 @@ export function Viewport({
       setView(name) {
         goToView(name);
       },
-      rollView(sign) {
+      rollView(sign, degrees) {
         // Roll from where the camera is headed if a view change is under way,
-        // so a quick second click adds another quarter turn.
+        // so quick clicks add up.
         const pos = (state.tween?.to ?? camera.position).clone();
         const baseUp = (state.tween?.up ?? camera.up).clone();
         const look = controls.target.clone().sub(pos);
@@ -2110,15 +2110,17 @@ export function Viewport({
         const up = baseUp.addScaledVector(look, -baseUp.dot(look));
         if (up.lengthSq() < 1e-12) return;
         up.normalize();
-        // Screen right. The model turning counter-clockwise on screen brings
-        // what was on the right up to the top.
-        const right = new THREE.Vector3().crossVectors(look, up).normalize();
-        const next = sign > 0 ? right : right.negate();
+        // Turning the up vector toward screen right (+ about the line of
+        // sight) turns the model counter-clockwise on screen.
+        const step = (sign * degrees * Math.PI) / 180;
+        const next = up.clone().applyAxisAngle(look, step).normalize();
         const from = camera.up.clone();
         const fromAcross = from.clone().addScaledVector(look, -from.dot(look));
-        // Signed angle about the line of sight, from the up shown now to `next`.
-        const angle = Math.atan2(new THREE.Vector3().crossVectors(fromAcross, next).dot(look), fromAcross.dot(next));
-        startTween(pos, next, controls.target.clone(), { axis: look, from, angle });
+        // What's left of a turn under way (from the up shown now to where it
+        // was headed), plus this step: summed, so steps past a half turn in
+        // all still go the way they were asked to.
+        const left = Math.atan2(new THREE.Vector3().crossVectors(fromAcross, up).dot(look), fromAcross.dot(up));
+        startTween(pos, next, controls.target.clone(), { axis: look, from, angle: left + step });
       },
       homeView() {
         const dir = new THREE.Vector3(...VIEWS.iso.dir).normalize();
@@ -4934,16 +4936,24 @@ export function Viewport({
   return (
     <div style={{ position: "relative", width: "100%", height: "100%" }}>
       <div ref={containerRef} style={{ width: "100%", height: "100%" }} />
-      {!glFailure && <ViewRoll onRoll={(sign) => apiRef.current?.rollView(sign)} />}
+      {!glFailure && <ViewRoll onRoll={(sign, degrees) => apiRef.current?.rollView(sign, degrees)} />}
       {glFailure && <GlFailure kind={glFailure} />}
     </div>
   );
 }
 
-/** Two curved arrows in the view cube's top corners that roll the view a
- *  quarter turn about the line of sight: ↺ turns the model counter-clockwise
- *  on screen, ↻ clockwise. */
-function ViewRoll({ onRoll }: { onRoll: (sign: 1 | -1) => void }) {
+/** Two curved arrows in the view cube's top corners that roll the view about
+ *  the line of sight: ↺ turns the model counter-clockwise on screen, ↻
+ *  clockwise — 15° a click (as Onshape's cube arrows and SolidWorks' arrow
+ *  keys do), 90° with Shift. Held down, they keep turning. */
+function ViewRoll({ onRoll }: { onRoll: (sign: 1 | -1, degrees: number) => void }) {
+  const repeat = useRef<{ delay?: number; every?: number }>({});
+  const stop = () => {
+    window.clearTimeout(repeat.current.delay);
+    window.clearInterval(repeat.current.every);
+    repeat.current = {};
+  };
+  useEffect(() => stop, []);
   const place = (side: "left" | "right"): CSSProperties => ({
     top: VIEWCUBE_TOP,
     right: side === "right" ? VIEWCUBE_RIGHT : VIEWCUBE_RIGHT + VIEWCUBE_DIM - ROLL_BTN,
@@ -4969,31 +4979,47 @@ function ViewRoll({ onRoll }: { onRoll: (sign: 1 | -1) => void }) {
       />
     </svg>
   );
+  const button = (sign: 1 | -1) => {
+    const way = sign > 0 ? "counter-clockwise" : "clockwise";
+    return (
+      <button
+        type="button"
+        className="view-roll"
+        style={place(sign > 0 ? "left" : "right")}
+        title={`Rotate view ${ROLL_STEP}° ${way} (Shift: 90°). Hold to keep turning.`}
+        aria-label={`Rotate view ${ROLL_STEP}° ${way}`}
+        onPointerDown={(e) => {
+          if (e.button !== 0) return;
+          const degrees = e.shiftKey ? 90 : ROLL_STEP;
+          stop();
+          onRoll(sign, degrees);
+          // Held: after a pause, keep turning a step at a time.
+          repeat.current.delay = window.setTimeout(() => {
+            repeat.current.every = window.setInterval(() => onRoll(sign, degrees), ROLL_REPEAT_MS);
+          }, ROLL_HOLD_MS);
+        }}
+        onPointerUp={stop}
+        onPointerLeave={stop}
+        onPointerCancel={stop}
+        // Keyboard (Enter / Space) clicks come with no pointer down.
+        onClick={(e) => {
+          if (e.detail === 0) onRoll(sign, e.shiftKey ? 90 : ROLL_STEP);
+        }}
+      >
+        {arrow(sign > 0)}
+      </button>
+    );
+  };
   return (
     <>
-      <button
-        type="button"
-        className="view-roll"
-        style={place("left")}
-        title="Rotate view 90° counter-clockwise"
-        aria-label="Rotate view 90° counter-clockwise"
-        onClick={() => onRoll(1)}
-      >
-        {arrow(true)}
-      </button>
-      <button
-        type="button"
-        className="view-roll"
-        style={place("right")}
-        title="Rotate view 90° clockwise"
-        aria-label="Rotate view 90° clockwise"
-        onClick={() => onRoll(-1)}
-      >
-        {arrow(false)}
-      </button>
+      {button(1)}
+      {button(-1)}
     </>
   );
 }
+const ROLL_STEP = 15;
+const ROLL_HOLD_MS = 400;
+const ROLL_REPEAT_MS = 120;
 const ROLL_BTN = 22;
 
 /** What to do when the browser's 3D graphics failed (see `glFailure`). */

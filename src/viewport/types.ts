@@ -146,9 +146,9 @@ export type ViewName = "front" | "back" | "left" | "right" | "top" | "bottom" | 
 
 export interface ViewportApi {
   setView(name: ViewName): void;
-  /** Roll the view a quarter turn about the line of sight, easing like a
-   *  view change: 1 turns the model counter-clockwise on screen, -1 clockwise. */
-  rollView(sign: 1 | -1): void;
+  /** Roll the view `degrees` about the line of sight, easing like a view
+   *  change: 1 turns the model counter-clockwise on screen, -1 clockwise. */
+  rollView(sign: 1 | -1, degrees: number): void;
   /** Snap to the default iso 3/4 view, zoomed to fit every body and every
    *  visible sketch in the scene (bounding-sphere fit + margin). Falls back to
    *  the plain iso view about the world origin when nothing is modelled yet. */

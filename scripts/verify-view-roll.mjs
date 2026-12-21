@@ -1,8 +1,8 @@
-// The view cube's roll arrows: ↺ in its top-left corner turns the model a
-// quarter turn counter-clockwise on screen, ↻ in its top-right corner clockwise.
-// The turn eases like a view change (half way through it is about 45°), two
-// quick clicks make a half turn, it works from Top as well as Front, and an
-// orbit after a roll still leaves a usable view.
+// The view cube's roll arrows: ↺ in its top-left corner turns the model
+// counter-clockwise on screen, ↻ in its top-right corner clockwise — 15° a
+// click, 90° with Shift, and on and on while held. The turn eases like a view
+// change, quick clicks add up (past a half turn too), it works from Top as well
+// as Front, and an orbit after a roll still leaves a usable view.
 //
 //   node scripts/verify-view-roll.mjs      (SHOTS=<dir> saves screenshots)
 import { launch, openPoly, checker } from "./lib/harness.mjs";
@@ -55,40 +55,72 @@ await settle();
 check(`Front: Z points up (${(await zAngle()).toFixed(1)}°)`, near(await zAngle(), 90));
 await shot("front");
 await ccw.click();
-// Half way through the 300 ms ease (cubic ease-out: 1 − (1 − ½)³ ≈ 0.88 at
-// 150 ms), so somewhere between the two ends, not at either.
+await settle();
+check(`↺: 15° (Z at ${(await zAngle()).toFixed(1)}°)`, near(await zAngle(), 105, 1));
+await cw.click();
+await settle();
+check(`↻ undoes it (Z at ${(await zAngle()).toFixed(1)}°)`, near(await zAngle(), 90, 1));
+
+// --- Shift: a quarter turn, eased.
+await ccw.click({ modifiers: ["Shift"] });
+// Part way through the 300 ms ease: between the two ends, not at either.
 await page.waitForTimeout(100);
 const mid = await zAngle();
 check(`the turn eases (Z at ${mid.toFixed(1)}° mid-way, between 90° and 180°)`, mid > 95 && mid < 178);
 await settle();
-check(`↺: Z now points left (${(await zAngle()).toFixed(1)}°)`, near(await zAngle(), 180));
+check(`Shift+↺: Z now points left (${(await zAngle()).toFixed(1)}°)`, near(await zAngle(), 180));
 await shot("front-ccw");
-
-// --- ↻ undoes it.
-await cw.click();
+await cw.click({ modifiers: ["Shift"] });
 await settle();
-check(`↻: Z back up (${(await zAngle()).toFixed(1)}°)`, near(await zAngle(), 90));
+check(`Shift+↻: Z back up (${(await zAngle()).toFixed(1)}°)`, near(await zAngle(), 90));
 
-// --- Two quick clicks: a half turn.
+// --- Quick clicks add up: two 15° steps, and two quarter turns (a half turn,
+// still the way it was asked: no shortcut back).
 await cw.click();
 await page.waitForTimeout(60);
 await cw.click();
 await settle();
-check(`two quick ↻: Z points down (${(await zAngle()).toFixed(1)}°)`, near(await zAngle(), -90));
+check(`two quick ↻: 30° (Z at ${(await zAngle()).toFixed(1)}°)`, near(await zAngle(), 60, 1));
+await ccw.click();
+await ccw.click();
+await settle();
+await cw.click({ modifiers: ["Shift"] });
+await page.waitForTimeout(60);
+await cw.click({ modifiers: ["Shift"] });
+await settle();
+check(`two quick Shift+↻: Z points down (${(await zAngle()).toFixed(1)}°)`, near(await zAngle(), -90));
+await ccw.click({ modifiers: ["Shift"] });
+await ccw.click({ modifiers: ["Shift"] });
+await settle();
+
+// --- Held: it keeps turning, a step at a time.
+check(`Z up before holding (${(await zAngle()).toFixed(1)}°)`, near(await zAngle(), 90));
+const box = await ccw.boundingBox();
+await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+await page.mouse.down();
+await page.waitForTimeout(1000);
+await page.mouse.up();
+await settle();
+const held = await zAngle();
+// One step, then after 0.4 s one every 0.12 s: about 6 steps (90°) in a second.
+check(`held a second: several steps (Z at ${held.toFixed(1)}°)`, held > 90 + 3 * 15 - 1 && held < 90 + 10 * 15);
+const after = await zAngle();
+await page.waitForTimeout(400);
+check("let go: it stops", near(await zAngle(), after, 0.5));
 
 // --- From Top, Y points up; ↻ turns the model so Y points right.
 await read({ read: "screenshot", view: "top" });
 await settle();
 check(`Top: Y points up (${(await yAngle()).toFixed(1)}°)`, near(await yAngle(), 90));
-await cw.click();
+await cw.click({ modifiers: ["Shift"] });
 await settle();
-check(`↻ from Top: Y points right (${(await yAngle()).toFixed(1)}°)`, near(await yAngle(), 0));
+check(`Shift+↻ from Top: Y points right (${(await yAngle()).toFixed(1)}°)`, near(await yAngle(), 0));
 await shot("top-cw");
 
 // --- An orbit after a roll still gives a finite, usable view.
 await read({ read: "screenshot", view: "front" });
 await settle();
-await ccw.click();
+await ccw.click({ modifiers: ["Shift"] });
 await settle();
 const cx = canvas.x + canvas.width / 2;
 const cy = canvas.y + canvas.height / 2;
