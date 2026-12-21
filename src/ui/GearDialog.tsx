@@ -389,7 +389,7 @@ export function GearDialog({
           {readout.worm.wheel ? (
             <>
               <span>Pitch Ø {fmt(readout.worm.wheel.pitchDiameter)}</span>
-              <span>Tip Ø (mid-face) {fmt(readout.worm.wheel.throatDiameter)}</span>
+              <span>Throat Ø {fmt(readout.worm.wheel.throatDiameter)}</span>
               <span>Outside Ø {fmt(readout.worm.wheel.outerDiameter)}</span>
               <span>Ratio 1:{fmt(1 / readout.worm.wheel.ratio)}</span>
             </>
