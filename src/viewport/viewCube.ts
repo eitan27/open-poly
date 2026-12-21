@@ -14,9 +14,12 @@ import type { ViewName } from "./types";
 
 // Corner size and inset (CSS px). The cube is drawn as an overlay into the SAME
 // WebGL canvas, with `autoClear` managed so its pass never wipes the main scene.
-const VIEWCUBE_DIM = 108;
-const VIEWCUBE_TOP = 60; // px from the canvas top — clears the modeling toolbar
-const VIEWCUBE_RIGHT = 14;
+// Exported so the roll arrows (Viewport.tsx) can sit in the cube's top corners.
+export const VIEWCUBE_DIM = 108;
+// 84 px from the canvas top: clears the modeling toolbar (to 60) and the roll
+// arrows above the cube (Viewport.tsx), which sit outside its corners' reach.
+export const VIEWCUBE_TOP = 84;
+export const VIEWCUBE_RIGHT = 14;
 
 const VIEWCUBE_FACES: {
   view: ViewName;

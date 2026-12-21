@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type CSSProperties } from "react";
 import * as THREE from "three";
 import {
   addRotationArrowheads,
@@ -23,7 +23,8 @@ import { VIEWPORT_THEMES } from "../settings/viewportTheme";
 import { faceBoundaryEdges, nearestHitInPixels, realVertexNear, syncBodyGeometry } from "./geometryQuery";
 import { fitCircle, nearestOnSegment, transformMatrix } from "./sceneMath";
 import { buttCaps, createSectionCapTriple, makeBodyMaterial } from "./materials";
-import { createViewCube, type CubeHit, type ViewCube } from "./viewCube";
+import { createViewCube, VIEWCUBE_DIM, VIEWCUBE_RIGHT, VIEWCUBE_TOP, type CubeHit, type ViewCube } from "./viewCube";
+import "./ViewRoll.css";
 import type { SketchEntity, Vec2 } from "../document/types";
 import { buildGuides, snapToGuides, type Guide } from "../sketch/inference";
 import {
@@ -245,7 +246,15 @@ interface SceneState {
   // A small DOM chip near the cursor showing the active inference glyph(s)
   // (—/|/∥/⊥), so it's clear which constraint a click will capture.
   guideBadge: HTMLDivElement;
-  tween: { from: THREE.Vector3; to: THREE.Vector3; up: THREE.Vector3; start: number } | null;
+  // `roll`, when set, turns the up vector smoothly about `axis` (the view
+  // direction) from `from` to `up`; without it the up vector snaps to `up`.
+  tween: {
+    from: THREE.Vector3;
+    to: THREE.Vector3;
+    up: THREE.Vector3;
+    start: number;
+    roll?: { axis: THREE.Vector3; from: THREE.Vector3; angle: number };
+  } | null;
   // Section view: a single GPU clip plane shared (by reference) across every
   // clippable material. "Disabled" is represented by parking the plane far from
   // the model (see FAR_PLANE) rather than emptying the clippingPlanes array —
@@ -1866,8 +1875,41 @@ export function Viewport({
     };
     applyHighlightsRef.current = applyHighlights;
 
-    const startTween = (to: THREE.Vector3, up: THREE.Vector3, target: THREE.Vector3) => {
-      state.tween = { from: camera.position.clone(), to, up, start: performance.now() };
+    // The pole an orbit turns about: world Z, but after a roll the rolled view's
+    // own up, so a sideways drag still turns the model about the screen's
+    // vertical (about Z it would tumble it, then flip it where the line of
+    // sight meets the rolled up). OrbitControls fixes its pole when it's made,
+    // so it's set afresh each time a drag starts.
+    let rolledUp: THREE.Vector3 | null = null;
+    const orbitPole = controls as unknown as { _quat: THREE.Quaternion; _quatInverse: THREE.Quaternion };
+    controls.addEventListener("start", () => {
+      orbitPole._quat.setFromUnitVectors(rolledUp ?? new THREE.Vector3(0, 0, 1), new THREE.Vector3(0, 1, 0));
+      orbitPole._quatInverse.copy(orbitPole._quat).invert();
+    });
+
+    const startTween = (
+      to: THREE.Vector3,
+      up: THREE.Vector3,
+      target: THREE.Vector3,
+      roll?: { axis: THREE.Vector3; from: THREE.Vector3; angle: number },
+    ) => {
+      // Any view change but a roll (which sets it again) brings orbits back
+      // to turning about Z.
+      rolledUp = null;
+      // Without a roll given, the up vector still eases to its new direction
+      // (it used to snap, which after a roll jumped the view upright at once).
+      if (!roll) {
+        const from = camera.up.clone().normalize();
+        const next = up.clone().normalize();
+        const d = Math.max(-1, Math.min(1, from.dot(next)));
+        if (d < 1 - 1e-9) {
+          const axis = new THREE.Vector3().crossVectors(from, next);
+          // Upside down: turn about the line of sight at the end.
+          if (axis.lengthSq() < 1e-12) axis.copy(target).sub(to);
+          if (axis.lengthSq() > 1e-12) roll = { axis: axis.normalize(), from, angle: Math.acos(d) };
+        }
+      }
+      state.tween = { from: camera.position.clone(), to, up, start: performance.now(), roll };
       controls.target.copy(target);
     };
     const goToDir = (dir: [number, number, number], up: [number, number, number]) => {
@@ -2083,6 +2125,31 @@ export function Viewport({
     apiRef.current = {
       setView(name) {
         goToView(name);
+      },
+      rollView(sign, degrees) {
+        // Roll from where the camera is headed if a view change is under way,
+        // so quick clicks add up.
+        const pos = (state.tween?.to ?? camera.position).clone();
+        const baseUp = (state.tween?.up ?? camera.up).clone();
+        const look = controls.target.clone().sub(pos);
+        if (look.lengthSq() < 1e-12) return;
+        look.normalize();
+        // The up vector as seen on screen: its part across the line of sight.
+        const up = baseUp.addScaledVector(look, -baseUp.dot(look));
+        if (up.lengthSq() < 1e-12) return;
+        up.normalize();
+        // Turning the up vector toward screen right (+ about the line of
+        // sight) turns the model counter-clockwise on screen.
+        const step = (sign * degrees * Math.PI) / 180;
+        const next = up.clone().applyAxisAngle(look, step).normalize();
+        const from = camera.up.clone();
+        const fromAcross = from.clone().addScaledVector(look, -from.dot(look));
+        // What's left of a turn under way (from the up shown now to where it
+        // was headed), plus this step: summed, so steps past a half turn in
+        // all still go the way they were asked to.
+        const left = Math.atan2(new THREE.Vector3().crossVectors(fromAcross, up).dot(look), fromAcross.dot(up));
+        startTween(pos, next, controls.target.clone(), { axis: look, from, angle: left + step });
+        rolledUp = next.clone();
       },
       homeView() {
         const dir = new THREE.Vector3(...VIEWS.iso.dir).normalize();
@@ -3987,7 +4054,13 @@ export function Viewport({
         const t = Math.min(1, (performance.now() - tw.start) / TWEEN_MS);
         const e = 1 - Math.pow(1 - t, 3);
         camera.position.lerpVectors(tw.from, tw.to, e);
-        camera.up.copy(tw.up);
+        if (tw.roll && t < 1) {
+          camera.up.copy(tw.roll.from).applyAxisAngle(tw.roll.axis, tw.roll.angle * e);
+          // Never let the up vector line up with the line of sight mid-way
+          // (the camera can't tell which way is up then): take the end's.
+          const look = controls.target.clone().sub(camera.position).normalize();
+          if (Math.abs(camera.up.dot(look)) > 0.98) camera.up.copy(tw.up);
+        } else camera.up.copy(tw.up);
         if (t >= 1) state.tween = null;
       }
       controls.update();
@@ -4897,10 +4970,96 @@ export function Viewport({
   return (
     <div style={{ position: "relative", width: "100%", height: "100%" }}>
       <div ref={containerRef} style={{ width: "100%", height: "100%" }} />
+      {!glFailure && <ViewRoll onRoll={(sign, degrees) => apiRef.current?.rollView(sign, degrees)} />}
       {glFailure && <GlFailure kind={glFailure} />}
     </div>
   );
 }
+
+/** Two curved arrows in the view cube's top corners that roll the view about
+ *  the line of sight: ↺ turns the model counter-clockwise on screen, ↻
+ *  clockwise — 15° a click (as Onshape's cube arrows and SolidWorks' arrow
+ *  keys do), 90° with Shift. Held down, they keep turning. */
+function ViewRoll({ onRoll }: { onRoll: (sign: 1 | -1, degrees: number) => void }) {
+  const repeat = useRef<{ delay?: number; every?: number }>({});
+  const stop = () => {
+    window.clearTimeout(repeat.current.delay);
+    window.clearInterval(repeat.current.every);
+    repeat.current = {};
+  };
+  useEffect(() => stop, []);
+  const place = (side: "left" | "right"): CSSProperties => ({
+    // Over the cube's top corners, just in from its box: as close as they go
+    // while clear of everything the cube can reach turned any way (its corner
+    // nubs sweep a circle ~56 px round its centre), and below the toolbar.
+    top: VIEWCUBE_TOP - ROLL_LIFT,
+    right: side === "right" ? VIEWCUBE_RIGHT + ROLL_INSET : VIEWCUBE_RIGHT + VIEWCUBE_DIM - ROLL_BTN - ROLL_INSET,
+  });
+  // The arc runs most of the way round a circle, clockwise, with the
+  // arrowhead at its end; mirrored, it turns counter-clockwise.
+  const arrow = (ccw: boolean) => (
+    <svg width="14" height="14" viewBox="0 0 14 14" aria-hidden style={ccw ? { transform: "scaleX(-1)" } : undefined}>
+      <path
+        d="M11.2 9.2A5 5 0 1 1 10.4 3.6"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.5"
+        strokeLinecap="round"
+      />
+      <path
+        d="M11.4 1.2v3.3H8.1"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.5"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </svg>
+  );
+  const button = (sign: 1 | -1) => {
+    const way = sign > 0 ? "counter-clockwise" : "clockwise";
+    return (
+      <button
+        type="button"
+        className="view-roll"
+        style={place(sign > 0 ? "left" : "right")}
+        title={`Rotate view ${ROLL_STEP}° ${way} (Shift: 90°). Hold to keep turning.`}
+        aria-label={`Rotate view ${ROLL_STEP}° ${way}`}
+        onPointerDown={(e) => {
+          if (e.button !== 0) return;
+          const degrees = e.shiftKey ? 90 : ROLL_STEP;
+          stop();
+          onRoll(sign, degrees);
+          // Held: after a pause, keep turning a step at a time.
+          repeat.current.delay = window.setTimeout(() => {
+            repeat.current.every = window.setInterval(() => onRoll(sign, degrees), ROLL_REPEAT_MS);
+          }, ROLL_HOLD_MS);
+        }}
+        onPointerUp={stop}
+        onPointerLeave={stop}
+        onPointerCancel={stop}
+        // Keyboard (Enter / Space) clicks come with no pointer down.
+        onClick={(e) => {
+          if (e.detail === 0) onRoll(sign, e.shiftKey ? 90 : ROLL_STEP);
+        }}
+      >
+        {arrow(sign > 0)}
+      </button>
+    );
+  };
+  return (
+    <>
+      {button(1)}
+      {button(-1)}
+    </>
+  );
+}
+const ROLL_STEP = 15;
+const ROLL_HOLD_MS = 400;
+const ROLL_REPEAT_MS = 120;
+const ROLL_BTN = 26;
+const ROLL_LIFT = 22;
+const ROLL_INSET = 2;
 
 /** What to do when the browser's 3D graphics failed (see `glFailure`). */
 function GlFailure({ kind }: { kind: "start" | "lost" }) {
