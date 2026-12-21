@@ -530,8 +530,17 @@ export const operationSchema = z.discriminatedUnion("op", [
     /** spur (external, default), internal (a ring gear: teeth inside a rim),
      *  or rack (a straight toothed bar teeth × π × module long, centred on its
      *  pitch line's middle, running along params.rotation degrees; meshWith a
-     *  spur gear + placeBeside puts it in mesh under/beside it). */
-    gearType: z.enum(["spur", "internal", "rack"]).optional(),
+     *  spur gear + placeBeside puts it in mesh under/beside it), worm (a
+     *  threaded rod along the plane's normal: params.teeth = thread starts,
+     *  default 1; params.thickness = its length, default 40;
+     *  params.wormDiameter = its pitch diameter, default 20; sized by
+     *  params.module only), or wormWheel (meshWith a worm — required; always
+     *  placed beside it, out from the worm's axis toward params.placeAngle
+     *  from the worm plane's +u, params.slide mm along the worm from its
+     *  middle; params.thickness = face width, default 12; its curved teeth
+     *  are cut by that worm). Turn ratio = starts/teeth. Worm types take a
+     *  round bore or none. */
+    gearType: z.enum(["spur", "internal", "rack", "worm", "wormWheel"]).optional(),
     /** The plane (or planar face) the gear lies on, centred on its origin (or
      *  at params.centerX/centerY). Default the Top datum. */
     plane: planeRefSchema.optional(),
@@ -557,7 +566,8 @@ export const operationSchema = z.discriminatedUnion("op", [
      *  centerX, centerY, placeAngle, normalOffset (mm along the plane's
      *  normal; −thickness/2 centres it on the plane); a rack's rackHeight (back face to pitch
      *  line), endMargin (plain bar past the teeth at each end) and slide
-     *  (placed beside its pinion: tooth pitches along). */
+     *  (placed beside its pinion: tooth pitches along; a worm wheel's: mm
+     *  along its worm); a worm's wormDiameter. */
     params: z.record(z.string(), expr).optional(),
     name: z.string().optional(),
   }),
@@ -1002,11 +1012,14 @@ export interface SceneSummary {
     id: string;
     name: string;
     /** Absent for a spur gear. */
-    gearType?: "internal" | "rack";
+    gearType?: "internal" | "rack" | "worm" | "wormWheel";
+    /** A worm's: its thread starts. */
     teeth: number;
     module: number;
-    /** A gear's (not a rack's). */
+    /** A gear's (not a rack's); a worm's own pitch diameter. */
     pitchDiameter?: number;
+    /** A worm wheel's: from its axis to its worm's (mm). */
+    centerDistance?: number;
     /** A rack's end-to-end length (mm), margins included. */
     length?: number;
     pressureAngle: number;

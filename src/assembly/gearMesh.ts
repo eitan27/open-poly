@@ -5,7 +5,7 @@
 // in the other's spaces ("Align teeth") instead of overlapping.
 //
 // The meshing condition itself is in geom/gearAlign.ts.
-import { bakeGear } from "../document/gear";
+import { bakeGear, bakeWorm, isWormType } from "../document/gear";
 import { resolveDocument } from "../document/document";
 import { featureIdOfPart } from "../document/parts";
 import type { Document } from "../document/types";
@@ -53,6 +53,19 @@ export function gearGeomOf(doc: Document, partId: string): GearGeom | { problem:
   let geom: GearGeom;
   try {
     resolved = resolveDocument(doc);
+    if (isWormType(g.gearType)) {
+      const w = bakeWorm(doc, g, resolved.scope, resolved.planeFrames);
+      geom = {
+        teeth: w.wheel?.teeth ?? w.worm.starts,
+        module: w.worm.module,
+        internal: false,
+        center: w.origin,
+        axis: w.axis,
+        tooth: w.kind === "worm" ? w.u : unit(cross(w.axis, w.u)),
+        worm: w.kind === "worm" ? "worm" : "wheel",
+      };
+      return followTransforms(doc, resolved, id, g.name, geom);
+    }
     const b = bakeGear(doc, g, resolved.scope, resolved.planeFrames);
     const { origin, uAxis, vAxis } = b.frame;
     const at = (u: number, v: number): Vec3 => add(add(origin, scale(uAxis, u)), scale(vAxis, v));
@@ -82,12 +95,22 @@ export function gearGeomOf(doc: Document, partId: string): GearGeom | { problem:
   } catch (e) {
     return { problem: `${g.name} doesn't build: ${(e as Error).message}` };
   }
+  return followTransforms(doc, resolved, id, g.name, geom);
+}
+
+function followTransforms(
+  doc: Document,
+  resolved: ReturnType<typeof resolveDocument>,
+  id: string,
+  name: string,
+  geom: GearGeom,
+): GearGeom | { problem: string } {
   for (const t of resolved.features) {
     if (t.type !== "transform" || t.targetId !== id || t.copy) continue;
     const f = doc.features.find((x) => x.id === t.id);
     if (!f || f.suppressed) continue;
     if (!t.axisOrigin || !t.axisDir)
-      return { problem: `${f.name} turns ${g.name} about a body edge, so its teeth can't be read here.` };
+      return { problem: `${f.name} turns ${name} about a body edge, so its teeth can't be read here.` };
     geom = transformGear(geom, t.scale, t.pivot, t.axisOrigin, t.axisDir, (t.angle * Math.PI) / 180, [
       t.tx,
       t.ty,
@@ -145,9 +168,27 @@ export function gearRelationValue(
   ends: { driver: { mateId: string; dof: Dof } | null; driven: { mateId: string; dof: Dof } | null },
   gearOf: (instanceId: string) => GearGeom | null,
   solveAt: (a: AssemblyDoc) => Solution,
-): { value: string; reverse: boolean } | null {
+): { value: string; reverse: boolean; worm?: true } | null {
   const pair = relationGears(a, ends, gearOf);
   if (!pair || !ends.driver || !ends.driven) return null;
+  if (pair.driver.geom.worm || pair.driven.geom.worm) {
+    // A worm and its wheel: each turned about its own axis, the same way round.
+    if (!pair.driver.geom.worm || !pair.driven.geom.worm || pair.driver.geom.worm === pair.driven.geom.worm)
+      return null;
+    const s0w = solveAt(a);
+    const ax = (g: PlacedEnd) => placed(s0w, g)?.axis;
+    const nDriver = ax(pair.driver);
+    const nDriven = ax(pair.driven);
+    if (!nDriver || !nDriven) return null;
+    const sDriver = turnPerDegree(a, s0w, ends.driver, pair.driver, nDriver, solveAt);
+    const sDriven = turnPerDegree(a, s0w, ends.driven, pair.driven, nDriven, solveAt);
+    if (!sDriver || !sDriven) return null;
+    return {
+      value: `${pair.driver.geom.teeth}/${pair.driven.geom.teeth}`,
+      reverse: sDriver * sDriven > 0,
+      worm: true,
+    };
+  }
   const s0 = solveAt(a);
   const n = placed(s0, pair.driver)?.axis;
   if (!n) return null;
@@ -247,6 +288,8 @@ export function alignRelation(
   if (!r || r.type !== "gear" || r.suppressed) return a;
   const pair = relationGears(a, r, gearOf);
   if (!pair) return "Align teeth needs a gear feature's part on both mates.";
+  if (pair.driver.geom.worm || pair.driven.geom.worm)
+    return "A worm wheel's teeth are cut to mesh with its worm where they were made: leave both turned as modelled.";
   const driven = a.mates.find((m) => m.id === r.driven.mateId)!;
   if (isDriven(driven, r.driven.dof)) return "The driven angle is an expression; align it by hand.";
   const phase = Number(driven.values?.[r.driven.dof] ?? 0);

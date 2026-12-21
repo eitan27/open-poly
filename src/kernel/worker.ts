@@ -67,6 +67,7 @@ import { currentName, isRoundLoft, legacyNamesOf, profileWalls, type LegacyNames
 import { segmentsStep, threadDepth, threadMesh, threadSegments } from "../geom/thread";
 import { newell, type PolyMesh } from "../geom/polyMesh";
 import { hexPrism, screwMesh } from "../geom/screwMesh";
+import { wormMesh, wormWheelMesh } from "../geom/worm";
 import { sealSlivers, type Sliver, type SliverMesh } from "../geom/sealSlivers";
 import { expandToChains, expansionCount } from "../geom/edgeChains";
 import { fitRing } from "../geom/ringFit";
@@ -5301,6 +5302,44 @@ function buildDeletePart(feature: Extract<ResolvedFeature, { type: "deletePart" 
   if (gone.length) ctx.warn(`${gone.length === 1 ? "a part it deletes is" : "parts it deletes are"} no longer there`);
 }
 
+/** A worm or worm wheel: its mesh (geom/worm.ts) made a solid in its frame,
+ *  and the bore cut in as a true round wall, named `bore` — so a mate
+ *  connector finds its axis there. */
+function buildWormGearFeature(feature: Extract<ResolvedFeature, { type: "wormGear" }>, ctx: BuildContext): void {
+  const { bodies, used } = ctx;
+  const key = builderKey(feature);
+  const id = feature.id;
+  const named = buildCached(key, used, () => {
+    const mesh = feature.worm ? wormMesh(feature.worm) : wormWheelMesh(feature.wheel!);
+    let body = meshSolid(mesh, feature.origin, feature.axis, feature.u, id);
+    if (feature.boreDiameter && feature.boreDiameter > 0) {
+      const zs = mesh.vertices.map((p) => p[2]);
+      const z0 = Math.min(...zs) - 1;
+      const z1 = Math.max(...zs) + 1;
+      const r = feature.boreDiameter / 2;
+      const tool = revolvedSolid(
+        feature.origin,
+        feature.axis,
+        feature.u,
+        vcross(feature.axis, feature.u),
+        [
+          [r, z0],
+          [r, z1],
+        ],
+        `${id}@bore`,
+      );
+      const cut = booleanRetrying("cut", body, tool);
+      body.shape.delete();
+      tool.shape.delete();
+      if (countSolids(cut.shape) === 0) throw new Error(`${id}: the bore could not be cut`);
+      for (const [h, n] of cut.names) if (n.startsWith(`${id}@bore/`)) cut.names.set(h, `${id}/bore`);
+      body = cut;
+    }
+    return body;
+  });
+  bodies.push({ id, key, faceted: true, ...named });
+}
+
 function buildScrewFeature(feature: Extract<ResolvedFeature, { type: "screw" }>, ctx: BuildContext): void {
   const { bodies, used } = ctx;
   const key = builderKey(feature);
@@ -6526,6 +6565,9 @@ function buildBodies(
           break;
         case "screw":
           buildScrewFeature(feature, ctx);
+          break;
+        case "wormGear":
+          buildWormGearFeature(feature, ctx);
           break;
         case "thread":
           buildThreadFeature(feature, ctx);

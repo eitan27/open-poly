@@ -21,7 +21,16 @@ import { roundWallOfMesh } from "../geom/roundWall";
 import { FOLDED_NAMES_NOTE, foldNames } from "./nameRanges";
 import { DEFAULT_HOLE_PARAMS, DEFAULT_HOLE_SETTINGS, defaultHolePoints } from "../document/hole";
 import { DEFAULT_SCREW_PARAMS, DEFAULT_SCREW_SETTINGS } from "../document/screw";
-import { bakeGear, DEFAULT_GEAR_PARAMS, DEFAULT_GEAR_SETTINGS, gearSizing } from "../document/gear";
+import {
+  bakeGear,
+  bakeWorm,
+  DEFAULT_GEAR_PARAMS,
+  DEFAULT_GEAR_SETTINGS,
+  gearSizing,
+  isWormType,
+  WORM_DEFAULTS,
+  WORM_WHEEL_DEFAULTS,
+} from "../document/gear";
 import { METRIC_SIZES, isMetricSize } from "../geom/metricFasteners";
 import {
   addBoolean,
@@ -1368,16 +1377,24 @@ export async function applyOperation(ctx: AgentContext, given: Operation): Promi
           op.sizeBy ??
           (op.params?.pitchDiameter !== undefined && op.params?.module === undefined ? "pitchDiameter" : "module");
         const plane: SketchPlaneRef = op.plane ? resolvePlaneRef(ctx, op.plane) : { kind: "datum", id: "plane-top" };
+        const wormType = op.gearType === "worm" || op.gearType === "wormWheel";
+        if (op.gearType === "wormWheel" && !op.meshWith)
+          throw new OpError("invalid_op", "addGear: a wormWheel needs meshWith (the worm it meshes with).");
+        if (op.gearType === "worm" && op.meshWith)
+          throw new OpError("invalid_op", "addGear: a worm sets its own size — give its wheel meshWith instead.");
+        if (wormType && sizeBy === "pitchDiameter")
+          throw new OpError("invalid_op", "addGear: a worm is sized by params.module (and params.wormDiameter).");
         const r = addGear(doc, plane, {
           ...DEFAULT_GEAR_SETTINGS,
           gearType: op.gearType ?? DEFAULT_GEAR_SETTINGS.gearType,
           sizeBy,
           ...(op.meshWith ? { meshWith: op.meshWith } : {}),
-          ...(op.meshWith && op.placeBeside ? { placeBeside: true } : {}),
+          ...(op.meshWith && (op.placeBeside || op.gearType === "wormWheel") ? { placeBeside: true } : {}),
           bore: op.bore ?? DEFAULT_GEAR_SETTINGS.bore,
           flip: op.flip ?? false,
           params: {
             ...DEFAULT_GEAR_PARAMS,
+            ...(op.gearType === "worm" ? WORM_DEFAULTS : op.gearType === "wormWheel" ? WORM_WHEEL_DEFAULTS : {}),
             // The old extent "symmetric": centred on the plane.
             ...(op.extent === "symmetric" && op.params?.normalOffset === undefined
               ? { normalOffset: `${op.flip ? "" : "-"}(${op.params?.thickness ?? DEFAULT_GEAR_PARAMS.thickness})/2` }
@@ -1877,11 +1894,27 @@ export function getSceneSummary(ctx: AgentContext): SceneSummary {
   }));
 
   // A gear's sizing as built — a meshed gear's comes from its partner.
-  const gears: NonNullable<SceneSummary["gears"]> = doc.features.flatMap((f) => {
+  const gears: NonNullable<SceneSummary["gears"]> = doc.features.flatMap((f): NonNullable<SceneSummary["gears"]> => {
     if (f.type !== "gear") return [];
     try {
-      const s = gearSizing(doc, f, resolved.scope);
       const r6 = (n: number) => Number(n.toFixed(6));
+      if (isWormType(f.gearType)) {
+        const w = bakeWorm(doc, f, resolved.scope, resolved.planeFrames);
+        return [
+          {
+            id: f.id,
+            name: f.name,
+            gearType: f.gearType,
+            teeth: w.wheel?.teeth ?? w.worm.starts,
+            module: r6(w.worm.module),
+            pitchDiameter: r6(w.wheelDims?.pitchDiameter ?? w.worm.pitchDiameter),
+            pressureAngle: r6(w.worm.pressureAngle),
+            ...(w.wheelDims ? { centerDistance: r6(w.wheelDims.centerDistance) } : {}),
+            ...(f.meshWith ? { meshWith: f.meshWith } : {}),
+          },
+        ];
+      }
+      const s = gearSizing(doc, f, resolved.scope);
       let size: { pitchDiameter: number } | { length: number } = { pitchDiameter: r6(s.module * s.teeth) };
       if (f.gearType === "rack") {
         const b = bakeGear(doc, f, resolved.scope, resolved.planeFrames).outline;
