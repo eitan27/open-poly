@@ -1,25 +1,24 @@
-/* The view cube's roll arrows (Viewport.tsx ViewRoll): small round buttons in
-   the cube's top corners, quiet until hovered like the cube's own faces. */
+/* The view cube's roll arrows (Viewport.tsx ViewRoll): round buttons in the
+   cube's top corners, styled like their peers below the cube (.view-reset:
+   Home, Section, Perspective), a little smaller to leave the cube's corners
+   clear. */
 .view-roll {
   position: absolute;
   z-index: 1;
-  width: 22px;
-  height: 22px;
+  width: 26px;
+  height: 26px;
   padding: 0;
-  display: grid;
-  place-items: center;
-  border: 1px solid transparent;
-  border-radius: 50%;
-  background: transparent;
-  color: var(--text-7);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--text-4);
+  background: rgba(var(--hud-rgb), 0.82);
+  border: 1px solid var(--border);
+  border-radius: 999px;
   cursor: pointer;
+  backdrop-filter: blur(4px);
 }
 .view-roll:hover {
-  color: var(--accent);
-  border-color: var(--border-control);
-  background: var(--bg-control);
-}
-.view-roll:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 1px;
+  color: var(--accent-palest);
+  border-color: var(--accent);
 }

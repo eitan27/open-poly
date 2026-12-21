@@ -1881,6 +1881,19 @@ export function Viewport({
       target: THREE.Vector3,
       roll?: { axis: THREE.Vector3; from: THREE.Vector3; angle: number },
     ) => {
+      // Without a roll given, the up vector still eases to its new direction
+      // (it used to snap, which after a roll jumped the view upright at once).
+      if (!roll) {
+        const from = camera.up.clone().normalize();
+        const next = up.clone().normalize();
+        const d = Math.max(-1, Math.min(1, from.dot(next)));
+        if (d < 1 - 1e-9) {
+          const axis = new THREE.Vector3().crossVectors(from, next);
+          // Upside down: turn about the line of sight at the end.
+          if (axis.lengthSq() < 1e-12) axis.copy(target).sub(to);
+          if (axis.lengthSq() > 1e-12) roll = { axis: axis.normalize(), from, angle: Math.acos(d) };
+        }
+      }
       state.tween = { from: camera.position.clone(), to, up, start: performance.now(), roll };
       controls.target.copy(target);
     };
@@ -4025,8 +4038,13 @@ export function Viewport({
         const t = Math.min(1, (performance.now() - tw.start) / TWEEN_MS);
         const e = 1 - Math.pow(1 - t, 3);
         camera.position.lerpVectors(tw.from, tw.to, e);
-        if (tw.roll && t < 1) camera.up.copy(tw.roll.from).applyAxisAngle(tw.roll.axis, tw.roll.angle * e);
-        else camera.up.copy(tw.up);
+        if (tw.roll && t < 1) {
+          camera.up.copy(tw.roll.from).applyAxisAngle(tw.roll.axis, tw.roll.angle * e);
+          // Never let the up vector line up with the line of sight mid-way
+          // (the camera can't tell which way is up then): take the end's.
+          const look = controls.target.clone().sub(camera.position).normalize();
+          if (Math.abs(camera.up.dot(look)) > 0.98) camera.up.copy(tw.up);
+        } else camera.up.copy(tw.up);
         if (t >= 1) state.tween = null;
       }
       controls.update();
@@ -4955,8 +4973,10 @@ function ViewRoll({ onRoll }: { onRoll: (sign: 1 | -1, degrees: number) => void 
   };
   useEffect(() => stop, []);
   const place = (side: "left" | "right"): CSSProperties => ({
-    top: VIEWCUBE_TOP,
-    right: side === "right" ? VIEWCUBE_RIGHT : VIEWCUBE_RIGHT + VIEWCUBE_DIM - ROLL_BTN,
+    // Above the cube's top corners and pulled in toward each other, clear of
+    // the cube (its corner dots reach the box's top corners when it's square on).
+    top: VIEWCUBE_TOP - ROLL_LIFT,
+    right: side === "right" ? VIEWCUBE_RIGHT + ROLL_INSET : VIEWCUBE_RIGHT + VIEWCUBE_DIM - ROLL_BTN - ROLL_INSET,
   });
   // The arc runs most of the way round a circle, clockwise, with the
   // arrowhead at its end; mirrored, it turns counter-clockwise.
@@ -5020,7 +5040,9 @@ function ViewRoll({ onRoll }: { onRoll: (sign: 1 | -1, degrees: number) => void 
 const ROLL_STEP = 15;
 const ROLL_HOLD_MS = 400;
 const ROLL_REPEAT_MS = 120;
-const ROLL_BTN = 22;
+const ROLL_BTN = 26;
+const ROLL_LIFT = 6;
+const ROLL_INSET = 22;
 
 /** What to do when the browser's 3D graphics failed (see `glFailure`). */
 function GlFailure({ kind }: { kind: "start" | "lost" }) {

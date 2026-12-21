@@ -38,11 +38,14 @@ const canvas = await page.locator("canvas").first().boundingBox();
 const a = await ccw.boundingBox();
 const b = await cw.boundingBox();
 check("both arrows show", (await ccw.isVisible()) && (await cw.isVisible()));
+// The cube's box: 108 px square, 60 px down, 14 px in from the right.
+const cubeLeft = canvas.x + canvas.width - 14 - 108;
+const cubeRight = canvas.x + canvas.width - 14;
 check(
-  "↺ is left of ↻, ↻ at the canvas's right edge less the cube's inset",
-  a.x < b.x && Math.abs(canvas.x + canvas.width - 14 - (b.x + b.width)) < 2,
+  "↺ is left of ↻, both pulled in from the cube's box edges",
+  a.x < b.x && a.x > cubeLeft + 5 && b.x + b.width < cubeRight - 5,
 );
-check("both are level with the cube's top", Math.abs(a.y - (canvas.y + 60)) < 2 && Math.abs(b.y - (canvas.y + 60)) < 2);
+check("both sit above the cube's top, level", a.y < canvas.y + 60 && Math.abs(a.y - b.y) < 1);
 check(
   "their names say which way",
   (await ccw.getAttribute("aria-label")).includes("counter-clockwise") &&
@@ -134,10 +137,18 @@ const pz = await toScreen([0, 0, 50]);
 check("orbiting after a roll leaves a finite view", [p0.x, p0.y, pz.x, pz.y].every(Number.isFinite));
 await shot("orbit-after-roll");
 
-// --- Home still comes back upright.
+// --- Home comes back upright, easing there rather than snapping.
+await read({ read: "screenshot", view: "front" });
+await settle();
+await ccw.click({ modifiers: ["Shift"] });
+await settle();
 await page.keyboard.press("h");
+await page.waitForTimeout(60);
+const homeMid = await zAngle();
+check(`Home eases upright (Z at ${homeMid.toFixed(1)}° part way, not yet 90°)`, !near(homeMid, 90, 3));
 await settle();
 const home = await zAngle();
+await shot("home");
 check(`Home: Z points up again (${home.toFixed(1)}°)`, near(home, 90, 5));
 
 check("no page errors", errors.length === 0, errors.join("\n"));
