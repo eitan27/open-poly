@@ -431,10 +431,6 @@
 }
 
 .isolate-banner {
-  position: absolute;
-  left: 50%;
-  bottom: 18px;
-  transform: translateX(-50%);
   display: flex;
   align-items: center;
   gap: 10px;
@@ -462,15 +458,52 @@
   background: var(--warn-surface-4);
 }
 
-/* Selection-filter chips (what a click can pick), bottom-left of the viewport. */
-.sel-filters {
+/* The viewport's bottom HUD dock: selection filters on the left, the isolate
+   banner in the middle, measure + section view stacked on the right. A
+   wrap-reverse row, so when the viewport is too narrow for all of them the
+   later groups move up a line rather than overlapping (phones). The dock itself
+   lets clicks through to the canvas; only its children catch them. */
+.viewport-hud-bottom {
   position: absolute;
   left: 12px;
-  bottom: 14px;
+  right: 12px;
+  bottom: 12px;
+  display: flex;
+  flex-wrap: wrap-reverse;
+  /* Under wrap-reverse the cross axis runs bottom-up, so flex-start is the
+     bottom edge: every group sits on the viewport's bottom line. */
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+  pointer-events: none;
+  z-index: 15;
+}
+
+.viewport-hud-bottom > * {
+  pointer-events: auto;
+}
+
+/* Right-hand column: measure readout above the section-view strip. Pushed right
+   with an auto margin so it stays right even when it wraps onto its own line. */
+.viewport-hud-right {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 6px;
+  margin-left: auto;
+  max-width: 100%;
+  min-width: 0;
+}
+
+.viewport-hud-right:empty {
+  display: none;
+}
+
+/* Selection-filter chips (what a click can pick), bottom-left of the viewport. */
+.sel-filters {
   display: flex;
   flex-direction: column;
   gap: 4px;
-  z-index: 15;
 }
 
 .sel-filters-label {
