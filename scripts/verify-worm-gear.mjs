@@ -106,7 +106,27 @@ const docFeatures = await op.features();
 const latestWorm = docFeatures.filter((f) => f.type === "gear" && f.gearType === "worm").at(-1);
 check("a new wheel picks the latest worm", pickedWorm === latestWorm?.id, `${pickedWorm} vs ${latestWorm?.id}`);
 check("its readout gives the ratio", /Ratio 1:30/.test(text), text.slice(0, 400));
+const rangeHint = dialog.locator(".gear-slide-range");
+const hintText = (await rangeHint.textContent()) ?? "";
+check(
+  "it says how far the wheel can slide",
+  /^Within ±[\d.]+ mm, so the wheel stays on the worm/.test(hintText),
+  hintText,
+);
 await shot("3-wheel-dialog");
+// Out of range: the hint stays, a warning says why, and Create waits.
+const along = dialog.locator(".ed-field", { hasText: "Along worm" }).locator("input").first();
+await along.fill("99");
+await page.waitForTimeout(500);
+check(
+  "too far: warned, the range still shown, Create disabled",
+  (await dialog.locator(".ed-warning").textContent())?.includes("runs off the end") &&
+    (await rangeHint.textContent()) === hintText &&
+    (await dialog.locator("button.ed-primary").isDisabled()),
+  await dialog.locator(".ed-warning").textContent(),
+);
+await along.fill("0");
+await page.waitForTimeout(500);
 await dialog.locator("button.ed-primary").click();
 await op.settle();
 check("the dialog's wheel builds", (await op.featureErrors()).length === 0, (await op.featureErrors()).join("; "));

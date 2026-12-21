@@ -506,6 +506,34 @@ export interface BakedWorm {
   frame: PlaneFrameData;
 }
 
+/** How far along its worm a wheel's teeth reach each side of its middle:
+ *  about 2√(r2·m), where the throat's tips cross the worm's tip cylinder.
+ *  That stretch must lie on the worm, or the wheel is cut by thread that
+ *  isn't there. */
+const wheelReach = (teeth: number, module: number) => 2 * Math.sqrt(((module * teeth) / 2) * module);
+
+/** For the dialog: how far (mm) a worm wheel's "Along worm" can go each way
+ *  on its worm, from the worm's length and the wheel's teeth alone (so it
+ *  shows even while the slide typed is out of range). Null when it can't be
+ *  worked out yet; negative when the worm is too short for the wheel. */
+export function wheelSlideRange(
+  doc: Document,
+  g: Pick<GearFeature, "id" | "gearType" | "meshWith" | "params">,
+  scope: Scope,
+  planeFrames?: Map<string, PlaneFrameData>,
+): number | null {
+  if (g.gearType !== "wormWheel" || !g.meshWith) return null;
+  const partner = doc.features.find((f): f is GearFeature => f.id === g.meshWith && f.type === "gear");
+  if (!partner || partner.gearType !== "worm") return null;
+  try {
+    const w = bakeWorm(doc, partner, scope, planeFrames, new Set([g.id]));
+    const teeth = num("teeth", g.params.teeth, scope);
+    return Number((w.length! / 2 - wheelReach(teeth, w.worm.module)).toFixed(2));
+  } catch {
+    return null;
+  }
+}
+
 /** Evaluate a worm or a worm wheel. A worm lies along its plane's normal
  *  (Flip: against it) from its centre, moved `normalOffset` along it, for
  *  `thickness`; `rotation` turns its thread about its axis. A worm wheel sits
@@ -593,10 +621,7 @@ export function bakeWorm(
   const problem = wheelProblem(wheel);
   if (problem) throw new Error(`gear: ${problem}`);
   const dims = wheelDims(wheel);
-  // The wheel's teeth reach the worm over about 2√(r2·m) each side of its
-  // middle (where the throat's tips cross the worm's tip cylinder): that
-  // stretch must lie on the worm, or the wheel is cut by thread that isn't there.
-  const reach = 2 * Math.sqrt((dims.pitchDiameter / 2) * w.worm.module);
+  const reach = wheelReach(teeth, w.worm.module);
   const slideMax = w.length! / 2 - reach;
   if (Math.abs(along - w.length! / 2) > slideMax + 1e-9)
     throw new Error(

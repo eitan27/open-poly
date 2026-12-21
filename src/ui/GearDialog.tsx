@@ -33,6 +33,8 @@ interface Props {
   /** Live dimensions (null when the settings don't make a gear) + its error. */
   readout: GearReadout | null;
   error: string | null;
+  /** A worm wheel: how far "Along worm" can go each way (mm), or null. */
+  slideRange?: number | null;
   onArmLocation: () => void;
   onChange: (patch: Partial<GearSettings>) => void;
   /** Size by its own module / pitch diameter (unlinking a meshed gear in place). */
@@ -59,6 +61,7 @@ export function GearDialog({
   meshName,
   readout,
   error,
+  slideRange = null,
   onArmLocation,
   onChange,
   onSizeBy,
@@ -191,6 +194,7 @@ export function GearDialog({
           settings={settings}
           meshOptions={meshOptions}
           readout={readout}
+          slideRange={slideRange}
           field={field}
           onChange={onChange}
         />
@@ -465,12 +469,14 @@ function WheelControls({
   settings,
   meshOptions,
   readout,
+  slideRange,
   field,
   onChange,
 }: {
   settings: GearSettings;
   meshOptions: Pick<GearFeature, "id" | "name">[];
   readout: GearReadout | null;
+  slideRange: number | null;
   field: (name: keyof GearParams, label: string, opts?: { autoFocus?: boolean; title?: string }) => React.ReactNode;
   onChange: (patch: Partial<GearSettings>) => void;
 }) {
@@ -506,6 +512,15 @@ function WheelControls({
       {field("slide", "Along worm (mm)", {
         title: "How far from the middle of the worm the wheel sits, along it. Its teeth are cut where it is.",
       })}
+      {slideRange !== null && (
+        <div className="ed-hint gear-slide-range">
+          {slideRange > 0
+            ? `Within ±${fmt(slideRange)} mm, so the wheel stays on the worm`
+            : slideRange === 0
+              ? "Only 0 on this worm: it's just long enough for this wheel"
+              : `This worm is ${fmt(-2 * slideRange)} mm too short for this wheel`}
+        </div>
+      )}
       {field("thickness", "Face width", {
         title: "Along the wheel's axis. It can't be much more than the worm's pitch diameter less 2 modules.",
       })}

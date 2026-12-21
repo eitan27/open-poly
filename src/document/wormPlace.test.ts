@@ -6,6 +6,7 @@ import {
   resolveGear,
   WORM_DEFAULTS,
   WORM_WHEEL_DEFAULTS,
+  wheelSlideRange,
   type GearSettings,
 } from "./gear";
 import type { SketchPlaneRef } from "./planes";
@@ -132,5 +133,15 @@ describe("worm and wheel, placed", () => {
     expect(() => pair({}, {}, { slide: "13" })).not.toThrow();
     expect(() => pair({}, {}, { slide: "-14" })).toThrow(/runs off the end .* ±13\.68 mm/);
     expect(() => pair({}, { thickness: "10" })).toThrow(/too short .* at least 12\.65 mm/);
+  });
+  it("tells the dialog how far the wheel can slide, even while it's out of range", () => {
+    const p = pair();
+    const wheel = p.doc.features.find((f) => f.id === p.ids[1]) as GearFeature;
+    const scope = evaluateVariables(p.doc.variables).scope;
+    const frames = resolveDocument(p.doc).planeFrames;
+    expect(wheelSlideRange(p.doc, wheel, scope, frames)).toBe(13.68);
+    const far = { ...wheel, params: { ...wheel.params, slide: "30" } };
+    expect(wheelSlideRange(p.doc, far, scope, frames)).toBe(13.68);
+    expect(wheelSlideRange(p.doc, { ...wheel, params: { ...wheel.params, teeth: "300" } }, scope, frames)).toBe(-4.49);
   });
 });
