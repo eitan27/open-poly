@@ -328,6 +328,7 @@ import { RelationDialog } from "./assembly/RelationDialog";
 import { ConfirmDialog } from "./ui/ConfirmDialog";
 import { DuplicateDialog } from "./assembly/DuplicateDialog";
 import { MeasurePanel } from "./ui/MeasurePanel";
+import { SelectionFilters } from "./ui/SelectionFilters";
 import { animatableDofs } from "./assembly/animate";
 import { renameInMates, removeInstances, updateInstance, updateMate } from "./assembly/assembly";
 import { MateDialog } from "./assembly/MateDialog";
@@ -9780,22 +9781,7 @@ export default function App() {
               a phone all three ran into each other. As one wrap-reverse flex row,
               anything that doesn't fit moves up a line instead of overlapping. */}
               <div className="viewport-hud-bottom">
-                {!editingSketch && !picking && (
-                  <div className="sel-filters" title="Selection filters — what a click can pick">
-                    <span className="sel-filters-label">Selection filters</span>
-                    <div className="sel-filters-row">
-                      {(["body", "face", "edge", "vertex"] as const).map((k) => (
-                        <button
-                          key={k}
-                          className={selFilter[k] ? "active" : ""}
-                          onClick={() => setSelFilter((f) => ({ ...f, [k]: !f[k] }))}
-                        >
-                          {k}
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-                )}
+                {!editingSketch && !picking && <SelectionFilters filter={selFilter} onChange={setSelFilter} />}
                 {isolatedBodyId && (
                   <div className="isolate-banner">
                     <span>

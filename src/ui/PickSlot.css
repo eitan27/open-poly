@@ -538,6 +538,83 @@
   background: rgba(var(--hud-accent-rgb), 0.9);
 }
 
+/* The funnel button that stands in for the chips on a phone (below). */
+.sel-filters .sel-filters-toggle {
+  display: none;
+  align-items: center;
+  gap: 4px;
+  align-self: flex-start;
+  padding: 6px 8px;
+  color: var(--text-4);
+  text-transform: none;
+}
+
+.sel-filters .sel-filters-toggle.open,
+.sel-filters .sel-filters-toggle.filtered {
+  color: var(--accent-palest);
+  border-color: var(--accent);
+  background: rgba(var(--hud-accent-rgb), 0.9);
+}
+
+.sel-filters-count {
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Phones: the chips are rarely changed and took a whole row of the bottom
+   dock, so they collapse behind the funnel button and open as a popover
+   above it. */
+@media (max-width: 600px) {
+  .sel-filters {
+    position: relative;
+  }
+
+  /* Open, the popover overhangs the measure box in the right column; keep it
+     on top. */
+  .sel-filters.open {
+    z-index: 2;
+  }
+
+  .sel-filters .sel-filters-toggle {
+    display: inline-flex;
+  }
+
+  .sel-filters > .sel-filters-label,
+  .sel-filters > .sel-filters-row {
+    display: none;
+  }
+
+  .sel-filters.open > .sel-filters-label,
+  .sel-filters.open > .sel-filters-row {
+    display: flex;
+  }
+
+  /* The popover: label + chips in a panel just above the button, so opening
+     it doesn't reflow the rest of the dock. */
+  .sel-filters.open > .sel-filters-label {
+    position: absolute;
+    left: 10px;
+    bottom: calc(100% + 40px);
+    white-space: nowrap;
+    z-index: 1;
+  }
+
+  .sel-filters.open > .sel-filters-row {
+    position: absolute;
+    left: 0;
+    bottom: calc(100% + 6px);
+    padding: 26px 8px 8px;
+    background: rgba(var(--hud-rgb), 0.92);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    backdrop-filter: blur(4px);
+  }
+
+  .sel-filters.open > .sel-filters-row button {
+    padding: 6px 12px;
+  }
+}
+
 .sketch-start {
   width: 100%;
   margin-bottom: 6px;
