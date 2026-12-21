@@ -1875,12 +1875,27 @@ export function Viewport({
     };
     applyHighlightsRef.current = applyHighlights;
 
+    // The pole an orbit turns about: world Z, but after a roll the rolled view's
+    // own up, so a sideways drag still turns the model about the screen's
+    // vertical (about Z it would tumble it, then flip it where the line of
+    // sight meets the rolled up). OrbitControls fixes its pole when it's made,
+    // so it's set afresh each time a drag starts.
+    let rolledUp: THREE.Vector3 | null = null;
+    const orbitPole = controls as unknown as { _quat: THREE.Quaternion; _quatInverse: THREE.Quaternion };
+    controls.addEventListener("start", () => {
+      orbitPole._quat.setFromUnitVectors(rolledUp ?? new THREE.Vector3(0, 0, 1), new THREE.Vector3(0, 1, 0));
+      orbitPole._quatInverse.copy(orbitPole._quat).invert();
+    });
+
     const startTween = (
       to: THREE.Vector3,
       up: THREE.Vector3,
       target: THREE.Vector3,
       roll?: { axis: THREE.Vector3; from: THREE.Vector3; angle: number },
     ) => {
+      // Any view change but a roll (which sets it again) brings orbits back
+      // to turning about Z.
+      rolledUp = null;
       // Without a roll given, the up vector still eases to its new direction
       // (it used to snap, which after a roll jumped the view upright at once).
       if (!roll) {
@@ -2134,6 +2149,7 @@ export function Viewport({
         // all still go the way they were asked to.
         const left = Math.atan2(new THREE.Vector3().crossVectors(fromAcross, up).dot(look), fromAcross.dot(up));
         startTween(pos, next, controls.target.clone(), { axis: look, from, angle: left + step });
+        rolledUp = next.clone();
       },
       homeView() {
         const dir = new THREE.Vector3(...VIEWS.iso.dir).normalize();

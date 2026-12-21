@@ -130,22 +130,43 @@ await settle();
 check(`Shift+↻ from Top: Y points right (${(await yAngle()).toFixed(1)}°)`, near(await yAngle(), 0));
 await shot("top-cw");
 
-// --- An orbit after a roll still gives a finite, usable view.
+// --- An orbit after a roll turns about the rolled view's own up: dragging
+// sideways from Front after Shift+↺ (world X now points up on screen) turns
+// the model about X, which keeps its full length on screen all the way round.
+// About world Z instead, X would tumble toward the viewer (shrink to nothing)
+// and the view would flip where the line of sight met it.
+const cx = canvas.x + canvas.width / 2;
+const cy = canvas.y + canvas.height / 2;
+/** Drag sideways in steps; the range of `axis`'s on-screen length on the way. */
+const dragSideways = async (axis) => {
+  const lens = [];
+  await page.mouse.move(cx - 300, cy);
+  await page.mouse.down();
+  for (let i = 1; i <= 60; i++) {
+    await page.mouse.move(cx - 300 + i * 10, cy);
+    const p0 = await toScreen([0, 0, 0]);
+    const p1 = await toScreen(axis);
+    lens.push(Math.hypot(p1.x - p0.x, p1.y - p0.y));
+  }
+  await page.mouse.up();
+  return [Math.min(...lens), Math.max(...lens)];
+};
 await read({ read: "screenshot", view: "front" });
 await settle();
 await ccw.click({ modifiers: ["Shift"] });
 await settle();
-const cx = canvas.x + canvas.width / 2;
-const cy = canvas.y + canvas.height / 2;
-await page.mouse.move(cx, cy);
-await page.mouse.down();
-for (let i = 1; i <= 10; i++) await page.mouse.move(cx + i * 15, cy + i * 4);
-await page.mouse.up();
+const [xMin, xMax] = await dragSideways([50, 0, 0]);
+check(
+  `orbiting after a roll turns about the rolled up (X stays ${xMin.toFixed(0)}–${xMax.toFixed(0)} px long)`,
+  xMin > 0.98 * xMax && Number.isFinite(xMin),
+);
 await settle();
-const p0 = await toScreen([0, 0, 0]);
-const pz = await toScreen([0, 0, 50]);
-check("orbiting after a roll leaves a finite view", [p0.x, p0.y, pz.x, pz.y].every(Number.isFinite));
 await shot("orbit-after-roll");
+// After Home, orbits turn about Z again.
+await page.keyboard.press("h");
+await settle();
+const [zMin, zMax] = await dragSideways([0, 0, 50]);
+check(`after Home, orbiting turns about Z (Z stays ${zMin.toFixed(0)}–${zMax.toFixed(0)} px long)`, zMin > 0.98 * zMax);
 
 // --- Home comes back upright, easing there rather than snapping.
 await read({ read: "screenshot", view: "front" });
