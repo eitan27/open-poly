@@ -76,6 +76,31 @@ if (wb?.bbox) {
 await fit();
 await shot("1-pair");
 
+// 2b. The worm's end cap is flat, so a sketch can go on it (its shading
+// normals are blended into the thread flanks, which once read it as curved).
+const onCap = await op.applySettled({
+  op: "addSketch",
+  plane: { bodyId: wormId, faceName: `${wormId}/end` },
+  entities: [{ shape: "circle", c: [0, 0], r: 3 }],
+});
+check("a sketch goes on the worm's end cap", onCap?.ok === true, JSON.stringify(onCap).slice(0, 200));
+if (onCap?.ok) await op.apply({ op: "delete", featureId: onCap.createdId });
+// A wheel's extra rotation turns it about its own axis, in place.
+const turned = await op.applySettled({ op: "setParam", featureId: wheelId, name: "rotation", value: "6" });
+const wb2 = (await op.bodies()).find((b) => b.id === wheelId);
+check(
+  "extra rotation rebuilds the wheel in place",
+  turned?.ok && (await op.featureErrors()).length === 0 && JSON.stringify(wb2?.bbox) !== JSON.stringify(wb?.bbox),
+  JSON.stringify([turned, wb?.bbox, wb2?.bbox]).slice(0, 300),
+);
+const c = (b) => b.bbox.min.map((v, i) => (v + b.bbox.max[i]) / 2);
+check(
+  "…about its own centre",
+  c(wb2).every((v, i) => Math.abs(v - c(wb)[i]) < 0.3),
+  JSON.stringify([c(wb), c(wb2)]),
+);
+await op.applySettled({ op: "setParam", featureId: wheelId, name: "rotation", value: "0" });
+
 // 3. The dialog: a Worm, then a Worm wheel that picks it.
 const dialog = page.locator(".gear-dialog");
 const fieldSelect = (label) => dialog.locator(".ed-field", { hasText: label }).locator("select").first();

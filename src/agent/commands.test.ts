@@ -1328,6 +1328,28 @@ describe("while an assembly is open", () => {
     expect(readSceneSummary(ctx)).toMatchObject({ kind: "assembly", documentId: "asm", documentName: "Arm" });
   });
 
+  it("gives a mated instance's transform as solved, not the stale one it was stored with", async () => {
+    const { ctx } = assemblyCtx();
+    const I = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
+    const moved = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 5, -8, 2, 1];
+    const inst = (id: string) => ({ id, name: id, source: { docId: "p", partId: "q" }, transform: I });
+    const assembly = { instances: [inst("a"), inst("b")], mates: [], variables: [] };
+    ctx.getAssembly = () =>
+      ({
+        assembly,
+        // The solver placed b elsewhere; a has no placement and keeps its own.
+        solution: { placements: new Map([["b", moved]]) },
+        sources: new Map(),
+        settled: true,
+        warnings: new Map(),
+        selection: [],
+      }) as unknown as ReturnType<NonNullable<typeof ctx.getAssembly>>;
+    const { getDocument } = await import("./commands");
+    const got = getDocument(ctx) as typeof assembly;
+    expect(got.instances.map((i) => i.transform)).toEqual([I, moved]);
+    expect(assembly.instances[1].transform).toBe(I); // the stored document is untouched
+  });
+
   it("still lets the agent switch to another document", async () => {
     const { ctx } = assemblyCtx();
     const r = await apply(ctx, { op: "newDocument" });

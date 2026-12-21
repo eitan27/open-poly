@@ -10,6 +10,7 @@ import {
   faceCentroid,
   faceNameOf,
   faceNormal,
+  facePlane,
   reflectionMappers,
   reverseWinding,
   rotationMappers,
@@ -291,5 +292,37 @@ describe("rotationMappers", () => {
     expect(p[0]).toBeCloseTo(4);
     expect(p[1]).toBeCloseTo(2);
     expect(p[2]).toBeCloseTo(9);
+  });
+});
+
+describe("facePlane / faceNormal", () => {
+  // A square cap at z = 2, as two triangles, plus a sloped facet (another face)
+  // meeting its rim at ~20°.
+  const vertices = [0, 0, 2, 4, 0, 2, 4, 4, 2, 0, 4, 2, 4, 0, 2, 6, 0, 2.73, 4, 4, 2];
+  const triangles = [0, 1, 2, 0, 2, 3, 4, 5, 6];
+  const faceGroups = [
+    { faceId: 1, start: 0, count: 6, name: "cap" },
+    { faceId: 2, start: 6, count: 3, name: "flank" },
+  ];
+  // Shading normals as the kernel smooths them: the cap's rim vertices are
+  // blended toward the flank, so they're no longer the cap's own +z.
+  const tilt = [-0.17, 0, 0.985];
+  const normals = [0, 0, 1, ...tilt, ...tilt, 0, 0, 1, ...tilt, ...tilt, ...tilt];
+  const faces = { vertices, triangles, normals, faceGroups } as unknown as MeshedFaces;
+  it("reads a cap as flat from its triangles, whatever the smoothed shading normals say", () => {
+    const p = facePlane(faces, 1)!;
+    expect(p.flat).toBe(true);
+    expect(p.normal[0]).toBeCloseTo(0, 12);
+    expect(p.normal[2]).toBeCloseTo(1, 12);
+    expect(faceNormal(faces, 1)).toEqual(p.normal);
+  });
+  it("a bent face is not flat", () => {
+    const bent = {
+      vertices: [0, 0, 0, 4, 0, 0, 4, 4, 0, 0, 4, 1],
+      triangles: [0, 1, 2, 0, 2, 3],
+      faceGroups: [{ faceId: 1, start: 0, count: 6 }],
+    } as unknown as MeshedFaces;
+    expect(facePlane(bent, 1)!.flat).toBe(false);
+    expect(faceNormal(bent, 1)).toBeNull();
   });
 });

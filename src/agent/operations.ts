@@ -538,7 +538,7 @@ export const operationSchema = z.discriminatedUnion("op", [
      *  placed beside it, out from the worm's axis toward params.placeAngle
      *  from the worm plane's +u, params.slide mm along the worm from its
      *  middle; params.thickness = face width, default 12; its curved teeth
-     *  are cut by that worm). Turn ratio = starts/teeth. Worm types take a
+     *  are cut by that worm; params.rotation then turns the wheel about its own axis, out of step with this worm, e.g. to line its teeth up with a worm placed elsewhere in an assembly: one tooth = 360/teeth°). Turn ratio = starts/teeth. Worm types take a
      *  round bore or none. */
     gearType: z.enum(["spur", "internal", "rack", "worm", "wormWheel"]).optional(),
     /** The plane (or planar face) the gear lies on, centred on its origin (or

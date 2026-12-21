@@ -69,7 +69,7 @@ import {
   setVariableByName,
 } from "../document/document";
 import { expandPickToChains } from "../geom/edgeChains";
-import { edgeLine } from "../geom/meshQuery";
+import { edgeLine, faceCentroid, facePlane } from "../geom/meshQuery";
 import { nameToday, refsToday } from "../geom/namedIn";
 import { applyExtend, applyTrim, planExtend, planTrim } from "../document/trimOps";
 import { detectSketchRegions } from "../document/regions";
@@ -253,40 +253,16 @@ interface FaceGeom {
   flat: boolean;
 }
 
-/** Centroid + averaged normal of a named face, from its tessellated group. */
+/** Centroid + normal of a named face, from its tessellated group; the
+ *  normal and flatness come from the triangles, not the smoothed shading
+ *  normals (see facePlane). */
 function faceGeomByName(faces: MeshedFaces, name: string): FaceGeom | null {
   const g = faces.faceGroups?.find((fg) => fg.name === name);
   if (!g) return null;
-  const { triangles, vertices, normals } = faces;
-  let cx = 0,
-    cy = 0,
-    cz = 0,
-    nx = 0,
-    ny = 0,
-    nz = 0,
-    n = 0;
-  for (let k = g.start; k < g.start + g.count; k++) {
-    const vi = triangles[k] * 3;
-    cx += vertices[vi];
-    cy += vertices[vi + 1];
-    cz += vertices[vi + 2];
-    if (normals) {
-      nx += normals[vi];
-      ny += normals[vi + 1];
-      nz += normals[vi + 2];
-    }
-    n++;
-  }
-  if (!n) return null;
-  const center: [number, number, number] = [cx / n, cy / n, cz / n];
-  const len = Math.hypot(nx, ny, nz);
-  const normal: [number, number, number] = len > 1e-9 ? [nx / len, ny / len, nz / len] : [0, 0, 1];
-  let flat = true;
-  for (let k = g.start; normals && flat && k < g.start + g.count; k++) {
-    const i = triangles[k] * 3;
-    flat = normals[i] * normal[0] + normals[i + 1] * normal[1] + normals[i + 2] * normal[2] > 0.9999;
-  }
-  return { faceId: g.faceId, center, normal, flat };
+  const center = faceCentroid(faces, g.faceId);
+  const plane = facePlane(faces, g.faceId);
+  if (!center) return null;
+  return { faceId: g.faceId, center, normal: plane?.normal ?? [0, 0, 1], flat: plane?.flat ?? false };
 }
 
 /** Geometric fingerprint of a named edge from its tessellated polyline — the
@@ -1769,9 +1745,22 @@ export async function applyOperation(ctx: AgentContext, given: Operation): Promi
 // --- Reads ----------------------------------------------------------------
 
 /** The open document's ground truth: a part's Document, or an assembly's
- *  AssemblyDoc (instances, mates, relations, variables). */
+ *  AssemblyDoc (instances, mates, relations, variables). An instance's stored
+ *  transform is only where the solver starts it from, so a mated one carries
+ *  where the mates put it now — as drawn, and as get_scene_summary's bboxes
+ *  say — not a pose from before the last mate edit. */
 export function getDocument(ctx: AgentContext): Document | AssemblyDoc {
-  return ctx.getAssembly()?.assembly ?? ctx.getDoc();
+  const state = ctx.getAssembly();
+  if (!state) return ctx.getDoc();
+  const placed = state.solution?.placements;
+  if (!placed) return state.assembly;
+  return {
+    ...state.assembly,
+    instances: state.assembly.instances.map((i) => {
+      const m = placed.get(i.id);
+      return m ? { ...i, transform: Array.from(m) } : i;
+    }),
+  };
 }
 
 export function getSelection(ctx: AgentContext): Selection[] {

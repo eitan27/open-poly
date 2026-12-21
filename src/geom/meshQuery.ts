@@ -28,61 +28,71 @@ export function faceCentroid(faces: MeshedFaces, faceId: number): [number, numbe
   return n ? [sx / n, sy / n, sz / n] : null;
 }
 
-/** Unit normal of a tessellated body face, or null if the face is non-planar
- *  (vertices not coplanar within tolerance — e.g. a cylinder side). Prefers the
- *  meshed per-vertex normals, falling back to the first non-degenerate triangle's
- *  geometric normal. Used to derive a mirror plane from a picked planar face. */
-export function faceNormal(faces: MeshedFaces, faceId: number): [number, number, number] | null {
+/** A tessellated face's plane, from its triangles themselves: the
+ *  area-weighted unit normal, and whether every triangle faces that way
+ *  (within ~0.8°). Never from the per-vertex normals: those are smoothed for
+ *  SHADING, so a flat cap whose rim meets a wall at a shallow angle (a worm's
+ *  end, where the thread flanks run in at ~20°) has them blended toward the
+ *  wall, and would read as curved and tilted. */
+export function facePlane(
+  faces: MeshedFaces,
+  faceId: number,
+): { normal: [number, number, number]; flat: boolean } | null {
   const g = faces.faceGroups?.find((fg) => fg.faceId === faceId);
   if (!g) return null;
-  const { triangles, vertices, normals } = faces;
-  let n: [number, number, number] | null = null;
-  if (normals && normals.length) {
-    let nx = 0,
-      ny = 0,
-      nz = 0;
-    for (let k = g.start; k < g.start + g.count; k++) {
-      const vi = triangles[k] * 3;
-      nx += normals[vi];
-      ny += normals[vi + 1];
-      nz += normals[vi + 2];
-    }
+  const { triangles, vertices: v } = faces;
+  const tris: [number, number, number, number][] = [];
+  let sx = 0,
+    sy = 0,
+    sz = 0;
+  for (let k = g.start; k + 2 < g.start + g.count; k += 3) {
+    const a = triangles[k] * 3,
+      b = triangles[k + 1] * 3,
+      c = triangles[k + 2] * 3;
+    const ux = v[b] - v[a],
+      uy = v[b + 1] - v[a + 1],
+      uz = v[b + 2] - v[a + 2];
+    const wx = v[c] - v[a],
+      wy = v[c + 1] - v[a + 1],
+      wz = v[c + 2] - v[a + 2];
+    // The cross product's length is twice the area: summing it weights by area.
+    const nx = uy * wz - uz * wy,
+      ny = uz * wx - ux * wz,
+      nz = ux * wy - uy * wx;
     const l = Math.hypot(nx, ny, nz);
-    if (l > 1e-9) n = [nx / l, ny / l, nz / l];
+    if (l < 1e-12) continue;
+    sx += nx;
+    sy += ny;
+    sz += nz;
+    tris.push([nx / l, ny / l, nz / l, l]);
   }
-  if (!n) {
-    for (let k = g.start; k + 2 < g.start + g.count; k += 3) {
-      const a = triangles[k] * 3,
-        b = triangles[k + 1] * 3,
-        c = triangles[k + 2] * 3;
-      const ux = vertices[b] - vertices[a],
-        uy = vertices[b + 1] - vertices[a + 1],
-        uz = vertices[b + 2] - vertices[a + 2];
-      const vx = vertices[c] - vertices[a],
-        vy = vertices[c + 1] - vertices[a + 1],
-        vz = vertices[c + 2] - vertices[a + 2];
-      const nx = uy * vz - uz * vy,
-        ny = uz * vx - ux * vz,
-        nz = ux * vy - uy * vx;
-      const l = Math.hypot(nx, ny, nz);
-      if (l > 1e-9) {
-        n = [nx / l, ny / l, nz / l];
-        break;
-      }
+  const L = Math.hypot(sx, sy, sz);
+  if (L < 1e-12) return null;
+  const normal: [number, number, number] = [sx / L, sy / L, sz / L];
+  // Sliver triangles (a fan into a sharp corner) carry noisy normals; only
+  // ones with real area have a say in flatness.
+  const big = Math.max(...tris.map((t) => t[3])) * 1e-6;
+  let flat = tris.every((t) => t[3] < big || t[0] * normal[0] + t[1] * normal[1] + t[2] * normal[2] > 0.9999);
+  if (!flat) {
+    // Or every vertex within 0.05 mm of the plane: a big face meshed with a
+    // few slightly bent facets is still flat to sketch on.
+    const a0 = triangles[g.start] * 3;
+    flat = true;
+    for (let k = g.start; flat && k < g.start + g.count; k++) {
+      const i = triangles[k] * 3;
+      const d = (v[i] - v[a0]) * normal[0] + (v[i + 1] - v[a0 + 1]) * normal[1] + (v[i + 2] - v[a0 + 2]) * normal[2];
+      flat = Math.abs(d) <= 0.05;
     }
   }
-  if (!n) return null;
-  // Reject a non-planar face: every vertex must lie on the plane (point + n).
-  const a0 = triangles[g.start] * 3;
-  const px = vertices[a0],
-    py = vertices[a0 + 1],
-    pz = vertices[a0 + 2];
-  for (let k = g.start; k < g.start + g.count; k++) {
-    const vi = triangles[k] * 3;
-    const d = (vertices[vi] - px) * n[0] + (vertices[vi + 1] - py) * n[1] + (vertices[vi + 2] - pz) * n[2];
-    if (Math.abs(d) > 0.05) return null; // mm tolerance
-  }
-  return n;
+  return { normal, flat };
+}
+
+/** Unit normal of a tessellated body face, or null if the face is non-planar
+ *  (a cylinder side, a fillet): see facePlane. Used to sketch on, mirror about
+ *  or measure from a picked planar face. */
+export function faceNormal(faces: MeshedFaces, faceId: number): [number, number, number] | null {
+  const p = facePlane(faces, faceId);
+  return p?.flat ? p.normal : null;
 }
 
 /** The persistent topological name of a tessellated face (if it has one). */

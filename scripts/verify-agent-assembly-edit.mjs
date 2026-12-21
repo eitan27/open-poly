@@ -96,6 +96,19 @@ check(
   JSON.stringify(s.instances[1].bbox),
 );
 check("…and the panel lists it", (await page.locator(".asm-mate-row").count()) === 1);
+// get_document gives where the mate put the arm, not where it was inserted
+// (beside the base, along +X): its stored transform is only the solver's start.
+{
+  const d = await read({ read: "document" });
+  const t = d.instances.find((i) => i.id === arm.id).transform;
+  const bc = s.instances[0].bbox;
+  const inside = (k) => t[12 + k] >= bc.min[k] - 1e-6 && t[12 + k] <= bc.max[k] + 1e-6;
+  check(
+    "get_document gives the mated arm's solved transform, over the base",
+    inside(0) && inside(1),
+    JSON.stringify([t.slice(12, 15), bc]),
+  );
+}
 
 // --- Undo and redo, as for a hand-made mate --------------------------------------------
 await page

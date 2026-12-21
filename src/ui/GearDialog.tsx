@@ -435,13 +435,18 @@ export function GearDialog({
               title: "Positive moves the teeth outward: stronger roots on small gears, no undercut.",
             })}
           {!internal && !wormy && field("rootFillet", "Root fillet (×m)", { title: "0.38 × module is standard" })}
-          {rack || wheel
+          {rack
             ? null
             : worm
               ? field("rotation", "Rotation°", { title: "Turn the worm (and its thread) about its axis" })
-              : placed
-                ? field("rotation", "Extra rotation°", { title: "Added to the angle that meshes its teeth" })
-                : field("rotation", "Rotation°", { title: "Turn the teeth to line up with a partner" })}
+              : wheel
+                ? field("rotation", "Extra rotation°", {
+                    title:
+                      "Turn the wheel about its axis, out of step with this worm: to line its teeth up with a worm placed elsewhere, as in an assembly. One tooth is 360 ÷ teeth°.",
+                  })
+                : placed
+                  ? field("rotation", "Extra rotation°", { title: "Added to the angle that meshes its teeth" })
+                  : field("rotation", "Rotation°", { title: "Turn the teeth to line up with a partner" })}
           {!wheel &&
             field("normalOffset", "Normal offset", {
               title: `Move it along its plane's normal. −(thickness)/2${

@@ -116,6 +116,18 @@ describe("worm and wheel, placed", () => {
     const bad = { ...p, wheel: { ...p.wheel, wheel: { ...p.wheel.wheel!, wormAt: p.wheel.wheel!.wormAt + 1.2 } } };
     expect(overlaps(bad)).toBeGreaterThan(20);
   });
+  it("extra rotation turns the wheel about its axis: half a tooth clashes, a whole tooth meshes again", () => {
+    const p = pair();
+    const half = pair({}, {}, { rotation: "9" }); // 20 teeth: 18° a tooth
+    const whole = pair({}, {}, { rotation: "18" });
+    expect(overlaps(half)).toBeGreaterThan(20);
+    expect(overlaps(whole)).toBe(0);
+    // Turned about its own axis, in place: same centre and axis, u turned 9°.
+    expect(half.wheel.origin).toEqual(p.wheel.origin);
+    expect(half.wheel.axis).toEqual(p.wheel.axis);
+    expect(Math.acos(Math.min(1, dot(half.wheel.u, p.wheel.u)))).toBeCloseTo(Math.PI / 20, 9);
+    expect(Math.abs(dot(half.wheel.u, half.wheel.axis))).toBeLessThan(1e-12);
+  });
   it("lowers to a wormGear feature with a bore", () => {
     const p = pair({ bore: "round" }, { boreDiameter: "6" });
     const scope = evaluateVariables(p.doc.variables).scope;
