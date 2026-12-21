@@ -4973,11 +4973,11 @@ function ViewRoll({ onRoll }: { onRoll: (sign: 1 | -1, degrees: number) => void 
   };
   useEffect(() => stop, []);
   const place = (side: "left" | "right"): CSSProperties => ({
-    // Above the cube's box, at its outer corners: clear of everything the
-    // cube can reach turned any way (its corner nubs sweep a circle ~58 px
-    // round its centre, touching the box's edges), and below the toolbar.
+    // Over the cube's top corners, just in from its box: as close as they go
+    // while clear of everything the cube can reach turned any way (its corner
+    // nubs sweep a circle ~56 px round its centre), and below the toolbar.
     top: VIEWCUBE_TOP - ROLL_LIFT,
-    right: side === "right" ? VIEWCUBE_RIGHT : VIEWCUBE_RIGHT + VIEWCUBE_DIM - ROLL_BTN,
+    right: side === "right" ? VIEWCUBE_RIGHT + ROLL_INSET : VIEWCUBE_RIGHT + VIEWCUBE_DIM - ROLL_BTN - ROLL_INSET,
   });
   // The arc runs most of the way round a circle, clockwise, with the
   // arrowhead at its end; mirrored, it turns counter-clockwise.
@@ -5042,7 +5042,8 @@ const ROLL_STEP = 15;
 const ROLL_HOLD_MS = 400;
 const ROLL_REPEAT_MS = 120;
 const ROLL_BTN = 26;
-const ROLL_LIFT = 24;
+const ROLL_LIFT = 22;
+const ROLL_INSET = 2;
 
 /** What to do when the browser's 3D graphics failed (see `glFailure`). */
 function GlFailure({ kind }: { kind: "start" | "lost" }) {
