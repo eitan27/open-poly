@@ -593,6 +593,17 @@ export function bakeWorm(
   const problem = wheelProblem(wheel);
   if (problem) throw new Error(`gear: ${problem}`);
   const dims = wheelDims(wheel);
+  // The wheel's teeth reach the worm over about 2√(r2·m) each side of its
+  // middle (where the throat's tips cross the worm's tip cylinder): that
+  // stretch must lie on the worm, or the wheel is cut by thread that isn't there.
+  const reach = 2 * Math.sqrt((dims.pitchDiameter / 2) * w.worm.module);
+  const slideMax = w.length! / 2 - reach;
+  if (Math.abs(along - w.length! / 2) > slideMax + 1e-9)
+    throw new Error(
+      slideMax > 0
+        ? `gear: the wheel runs off the end of ${partner.name} — Along worm must be within ±${fmtMM(slideMax)} mm`
+        : `gear: ${partner.name} is too short for this wheel — make it at least ${fmtMM(2 * reach)} mm long`,
+    );
   if (bore !== undefined && bore > dims.rootDiameter - 2 * w.worm.module)
     throw new Error(`gear: bore must be less than ${fmtMM(dims.rootDiameter - 2 * w.worm.module)}, inside the teeth`);
   if (!(backlash >= 0)) throw new Error("gear: backlash can't be negative");

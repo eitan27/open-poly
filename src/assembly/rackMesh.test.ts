@@ -219,6 +219,22 @@ describe("rack relation: value, Reverse and Align teeth", () => {
     const back = run("railBack", "shoeBack", false);
     expect(back).toBe(!fwd);
   });
+
+  it("takes no worm for its pinion", () => {
+    const a0: AssemblyDoc = {
+      instances: [inst("G", true), inst("P"), inst("R")],
+      mates: [
+        { id: "rp", name: "rp", type: "revolute", a: conn("G", "axle"), b: conn("P", "hub"), flip: true, values: {} },
+        { id: "sr", name: "sr", type: "slider", a: conn("G", "rail"), b: conn("R", "shoe"), flip: true, values: {} },
+      ],
+      variables: [],
+    };
+    const ends = { driver: { mateId: "rp", dof: "rz" as Dof }, driven: { mateId: "sr", dof: "tz" as Dof } };
+    expect(rackRelationValue(a0, ends, gearOf, solveAt)).not.toBeNull();
+    const WORM: GearGeom = { ...PIN, teeth: 1, worm: "worm" };
+    const wormOf = (id: string) => ({ P: WORM, R: RACK })[id as "P" | "R"] ?? null;
+    expect(rackRelationValue(a0, ends, wormOf, solveAt)).toBeNull();
+  });
 });
 
 describe("gearGeomOf for a rack", () => {

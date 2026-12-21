@@ -322,7 +322,7 @@ export function relationRack(
   const [turnEnd, slideEnd] = isRotation(ends.driver.dof) ? [ends.driver, ends.driven] : [ends.driven, ends.driver];
   const pinion = mateGear(a, turnEnd.mateId, gearOf);
   const rack = mateGear(a, slideEnd.mateId, gearOf);
-  if (!pinion || !rack || pinion.geom.rack || pinion.geom.internal || !rack.geom.rack) return null;
+  if (!pinion || !rack || pinion.geom.rack || pinion.geom.internal || pinion.geom.worm || !rack.geom.rack) return null;
   if (pinion.instanceId === rack.instanceId) return null;
   return { pinion: { ...pinion, end: turnEnd }, rack: { ...rack, end: slideEnd } };
 }

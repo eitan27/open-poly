@@ -128,5 +128,9 @@ describe("worm and wheel, placed", () => {
     expect(() => pair({}, {}, { thickness: "20" })).toThrow(/face width/);
     expect(() => pair({ bore: "dflat" })).toThrow(/round bore/);
     expect(() => pair({}, { thickness: "4" })).toThrow(/length/);
+    // The wheel's teeth reach about 6.3 mm each side along the worm (2√(r2·m)).
+    expect(() => pair({}, {}, { slide: "13" })).not.toThrow();
+    expect(() => pair({}, {}, { slide: "-14" })).toThrow(/runs off the end .* ±13\.68 mm/);
+    expect(() => pair({}, { thickness: "10" })).toThrow(/too short .* at least 12\.65 mm/);
   });
 });

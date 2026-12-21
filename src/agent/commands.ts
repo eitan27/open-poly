@@ -1397,7 +1397,9 @@ export async function applyOperation(ctx: AgentContext, given: Operation): Promi
             ...(op.gearType === "worm" ? WORM_DEFAULTS : op.gearType === "wormWheel" ? WORM_WHEEL_DEFAULTS : {}),
             // The old extent "symmetric": centred on the plane.
             ...(op.extent === "symmetric" && op.params?.normalOffset === undefined
-              ? { normalOffset: `${op.flip ? "" : "-"}(${op.params?.thickness ?? DEFAULT_GEAR_PARAMS.thickness})/2` }
+              ? {
+                  normalOffset: `${op.flip ? "" : "-"}(${op.params?.thickness ?? (op.gearType === "worm" ? WORM_DEFAULTS.thickness : op.gearType === "wormWheel" ? WORM_WHEEL_DEFAULTS.thickness : DEFAULT_GEAR_PARAMS.thickness)})/2`,
+                }
               : {}),
             ...op.params,
           },

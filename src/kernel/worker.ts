@@ -5313,9 +5313,13 @@ function buildWormGearFeature(feature: Extract<ResolvedFeature, { type: "wormGea
     const mesh = feature.worm ? wormMesh(feature.worm) : wormWheelMesh(feature.wheel!);
     let body = meshSolid(mesh, feature.origin, feature.axis, feature.u, id);
     if (feature.boreDiameter && feature.boreDiameter > 0) {
-      const zs = mesh.vertices.map((p) => p[2]);
-      const z0 = Math.min(...zs) - 1;
-      const z1 = Math.max(...zs) + 1;
+      // A loop, not a spread: a big wheel has over 100k vertices.
+      let z0 = Infinity;
+      let z1 = -Infinity;
+      for (const p of mesh.vertices) {
+        z0 = Math.min(z0, p[2] - 1);
+        z1 = Math.max(z1, p[2] + 1);
+      }
       const r = feature.boreDiameter / 2;
       const tool = revolvedSolid(
         feature.origin,
