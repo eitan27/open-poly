@@ -36,7 +36,7 @@ export type V3 = [number, number, number];
  *  lead screws and anything that has to carry load. */
 export type ThreadProfile = "iso" | "printable" | "trapezoid";
 
-interface ProfileDef {
+export interface ProfileDef {
   /** The breakpoints (crest start, flank, root start, flank) in units of P/grid,
    *  so they land on whole station rises (see PHASE). */
   grid: number;
@@ -69,6 +69,9 @@ export interface ThreadSpec {
   startChamfer?: boolean;
   /** Default `iso`. */
   profile?: ThreadProfile;
+  /** A tooth shape of the caller's own (a worm's, geom/worm.ts), in place of
+   *  `profile`. */
+  profileDef?: ProfileDef;
   /** Interleaved helices; the lead is starts × pitch. Default 1. */
   starts?: number;
   leftHand?: boolean;
@@ -142,7 +145,7 @@ export function threadMesh(spec: ThreadSpec): ThreadMesh {
   const { d, pitch: P, offset } = spec;
   const profile = spec.profile ?? "iso";
   const starts = spec.starts ?? 1;
-  const def = PROFILES[profile];
+  const def = spec.profileDef ?? PROFILES[profile];
   if (!(P > 0) || !(d > 0)) throw new Error("thread: bad size");
   if (!Number.isInteger(starts) || starts < 1) throw new Error("thread: starts must be a whole number ≥ 1");
   // Longer than a pitch, so no facet spans both end planes.
@@ -152,9 +155,11 @@ export function threadMesh(spec: ThreadSpec): ThreadMesh {
   if (!(root > 0)) throw new Error("thread: the clearance leaves no core");
   const u = def.u.map((k) => (k * P) / def.grid);
   const r = [R, R, root, root];
-  const N = spec.segments ?? threadSegments(R, 0.02, profile, starts);
-  if (N % segmentsStep(profile, starts) !== 0)
-    throw new Error(`thread: facets per turn must be a multiple of ${segmentsStep(profile, starts)}`);
+  const step = def.grid * starts;
+  const N =
+    spec.segments ??
+    (spec.profileDef ? Math.max(step, Math.ceil(32 / step) * step) : threadSegments(R, 0.02, profile, starts));
+  if (N % step !== 0) throw new Error(`thread: facets per turn must be a multiple of ${step}`);
   const L = P * starts;
   const rise = L / N;
   // The end planes go on the grid midway between vertex levels (see PHASE),

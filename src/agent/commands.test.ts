@@ -1390,6 +1390,14 @@ describe("applyOperation — addGear", () => {
     expect(g && "extent" in g).toBe(false);
   });
 
+  it("centres a worm by its own default length", async () => {
+    const { ctx, doc } = makeCtx();
+    const w = await apply(ctx, { op: "addGear", gearType: "worm", extent: "symmetric" });
+    expect(w.ok).toBe(true);
+    const g = doc().features.find((x) => x.id === w.createdId);
+    expect(g && g.type === "gear" && g.params.normalOffset).toBe("-(40)/2");
+  });
+
   it("adds a rack in mesh beside a pinion, and refuses a rack sized by pitch diameter", async () => {
     const { ctx, doc } = makeCtx();
     const pin = await apply(ctx, { op: "addGear", params: { teeth: 12 } });

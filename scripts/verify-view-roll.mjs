@@ -24,7 +24,7 @@ const screenAngle = async (a, b) => {
   const pb = await toScreen(b);
   return (Math.atan2(-(pb.y - pa.y), pb.x - pa.x) * 180) / Math.PI;
 };
-const near = (got, want, tol = 3) => Math.abs((((got - want) % 360) + 540) % 360 - 180) <= tol;
+const near = (got, want, tol = 3) => Math.abs(((((got - want) % 360) + 540) % 360) - 180) <= tol;
 const zAngle = () => screenAngle([0, 0, 0], [0, 0, 50]);
 const yAngle = () => screenAngle([0, 0, 0], [0, 50, 0]);
 const settle = () => page.waitForTimeout(500);
@@ -38,9 +38,16 @@ const canvas = await page.locator("canvas").first().boundingBox();
 const a = await ccw.boundingBox();
 const b = await cw.boundingBox();
 check("both arrows show", (await ccw.isVisible()) && (await cw.isVisible()));
-check("↺ is left of ↻, ↻ at the canvas's right edge less the cube's inset", a.x < b.x && Math.abs(canvas.x + canvas.width - 14 - (b.x + b.width)) < 2);
+check(
+  "↺ is left of ↻, ↻ at the canvas's right edge less the cube's inset",
+  a.x < b.x && Math.abs(canvas.x + canvas.width - 14 - (b.x + b.width)) < 2,
+);
 check("both are level with the cube's top", Math.abs(a.y - (canvas.y + 60)) < 2 && Math.abs(b.y - (canvas.y + 60)) < 2);
-check("their names say which way", (await ccw.getAttribute("aria-label")).includes("counter-clockwise") && (await cw.getAttribute("aria-label")).includes(" clockwise"));
+check(
+  "their names say which way",
+  (await ccw.getAttribute("aria-label")).includes("counter-clockwise") &&
+    (await cw.getAttribute("aria-label")).includes(" clockwise"),
+);
 
 // --- From Front, Z points up; ↺ turns the model so Z points left.
 await read({ read: "screenshot", view: "front" });

@@ -309,6 +309,25 @@ export type ResolvedFeature =
        *  for a hex head, which is the prism). */
       thread?: ThreadResolved;
     }
+  // A worm or worm wheel (document/gear.ts → geom/worm.ts): a faceted mesh
+  // body in its own frame — local z along `axis` from `origin`, local x along
+  // `u` — with an optional true round bore along that axis.
+  | {
+      id: string;
+      type: "wormGear";
+      origin: [number, number, number];
+      axis: [number, number, number];
+      u: [number, number, number];
+      worm?: { module: number; starts: number; pitchDiameter: number; pressureAngle: number; length: number };
+      wheel?: {
+        teeth: number;
+        faceWidth: number;
+        backlash: number;
+        wormAt: number;
+        worm: { module: number; starts: number; pitchDiameter: number; pressureAngle: number };
+      };
+      boreDiameter?: number;
+    }
   // A thread cut on a round face (document/threadFeature.ts): into a rod's
   // side, or a hole's wall, of the body the face is on — which side is read
   // off the face. It starts at the face's open end (Flip: the other), and runs

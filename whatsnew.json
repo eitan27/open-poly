@@ -6,6 +6,12 @@
     "try": "Click the curved arrows above the view cube"
   },
   {
+    "date": "2026-12-21",
+    "items": ["Worm gears: a worm, and a worm wheel cut to mesh with it, with curved teeth that wrap around the worm"],
+    "bold": ["Worm gears"],
+    "try": "Open Gear and pick Worm, then add a Worm wheel"
+  },
+  {
     "date": "2026-12-20",
     "items": [
       "Faster modeling: a new geometry engine builds parts several times faster",

@@ -75,7 +75,10 @@ export function useRelations({
     if (prev && prev.type === d.type && sameEnd(prev.driver, d.driver) && sameEnd(prev.driven, d.driven)) return d;
     if (d.type === "gear") {
       const g = gearRelationValue(assembly, d, gearOf, solveAt);
-      return g ? { ...d, value: g.value, reverse: g.reverse, align: true } : { ...d, align: undefined };
+      // A worm pair meshes as modelled: nothing to align.
+      return g
+        ? { ...d, value: g.value, reverse: g.reverse, align: g.worm ? undefined : true }
+        : { ...d, align: undefined };
     }
     // A pinion and a rack: the radius and direction, Align teeth on, the rack
     // moved to the pinion when it isn't there, and its travel limited unless

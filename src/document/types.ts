@@ -676,7 +676,10 @@ export interface ImportFeature extends FeatureBase {
  *  to a thickness, so they share every setting but the bore/rim. */
 /** spur: external teeth; internal: a ring gear; rack: a straight toothed bar
  *  (a gear of infinite radius) that meshes with a spur. */
-export type GearType = "spur" | "internal" | "rack";
+/** A worm is a threaded rod (its `teeth` are its thread starts, its
+ *  `thickness` its length, along the plane's normal); a worm wheel is cut by
+ *  the worm it meshes with, and always sits beside it (document/gear.ts). */
+export type GearType = "spur" | "internal" | "rack" | "worm" | "wormWheel";
 
 /** What's cut from the middle of an external gear. */
 export type GearBore = "none" | "round" | "dflat";
@@ -726,8 +729,11 @@ export interface GearParams {
   /** Rack: plain bar past the teeth at each end (mm). */
   endMargin?: string;
   /** Rack placed beside its pinion: how many tooth pitches it's slid along
-   *  from centred on the pinion (whole numbers keep it in mesh). */
+   *  from centred on the pinion (whole numbers keep it in mesh). A worm
+   *  wheel: how far (mm) it sits from the middle of its worm, along it. */
   slide?: string;
+  /** Worm: its pitch diameter (mm). */
+  wormDiameter?: string;
 }
 
 /** A parametric involute gear on a plane. A body *producer*: it resolves to an

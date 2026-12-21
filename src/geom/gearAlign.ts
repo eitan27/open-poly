@@ -33,6 +33,11 @@ export interface GearGeom {
   /** Profile shift coefficient (× module): a shifted pinion sits that much
    *  further from a rack's pitch line. */
   profileShift?: number;
+  /** A worm (its `teeth` are its starts) or a worm wheel. A wheel turns
+   *  starts/teeth of a turn per worm turn, the same way round about its own
+   *  axis as a right-hand worm about its own — the axes as the gear feature
+   *  gives them. */
+  worm?: "worm" | "wheel";
 }
 
 export const add = (a: Vec3, b: Vec3): Vec3 => [a[0] + b[0], a[1] + b[1], a[2] + b[2]];

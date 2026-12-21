@@ -242,6 +242,11 @@ anywhere beside the pinion) and `limitToRack` limits the driver so the pinion
 stays a tooth in from the rack's ends (skipped when the driver already has
 limits). Pass any of them `false` to skip it. The result's note says what each
 did, or why it couldn't. `edit_relation` takes the same three, off unless given.
+A worm and its worm wheel (Gear features `worm` / `wormWheel`) also take
+their ratio (starts/teeth) and direction from the parts; pass
+`alignTeeth: false` — the wheel is cut to mesh with the worm as modelled, so
+insert both parts where the part document has them and mate each with a
+`revolute` on its `bore` face.
 
 They chain (a gear train). The driven DOF's own value becomes a **phase** added
 on top (to line teeth up); its `free` entry shows `drivenBy`. `edit_relation`
