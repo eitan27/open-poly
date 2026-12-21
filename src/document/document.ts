@@ -618,13 +618,15 @@ export function addGear(
   settings: GearSettings,
   id: string = uid(),
 ): { doc: Document; id: string } {
-  // Racks count apart from gears: "Rack 1" beside "Gear 1".
-  const rack = settings.gearType === "rack";
-  const ordinal = doc.features.filter((f) => f.type === "gear" && (f.gearType === "rack") === rack).length + 1;
+  // Racks, worms and worm wheels count apart from gears: "Rack 1" beside "Gear 1".
+  const kind = (t: GearSettings["gearType"]) => (t === "internal" ? "spur" : t);
+  const ordinal =
+    doc.features.filter((f) => f.type === "gear" && kind(f.gearType) === kind(settings.gearType)).length + 1;
+  const noun = { spur: "Gear", rack: "Rack", worm: "Worm", wormWheel: "Worm wheel" }[kind(settings.gearType)];
   const feature: GearFeature = {
     id,
     type: "gear",
-    name: `${rack ? "Rack" : "Gear"} ${ordinal}`,
+    name: `${noun} ${ordinal}`,
     suppressed: false,
     plane,
     ...settings,

@@ -214,7 +214,7 @@ import {
   type HoleDims,
 } from "./document/hole";
 import { screwDims, screwSize, type ScrewDims } from "./document/screw";
-import { gearReadout, gearSizing, meshCandidates } from "./document/gear";
+import { gearReadout, gearSizing, meshCandidates, wheelSlideRange } from "./document/gear";
 import { usePersistedDocuments } from "./hooks/usePersistedDocuments";
 import { useAgentBridge } from "./agent/useAgentBridge";
 import { READ_ONLY, VIEW_SHARE_ID } from "./share/viewMode";
@@ -10151,6 +10151,7 @@ export default function App() {
                       meshOptions={meshCandidates(doc, d.editId, d.settings.gearType)}
                       meshName={doc.features.find((f) => f.id === d.settings.meshWith)?.name}
                       readout={readout}
+                      slideRange={wheelSlideRange(doc, draft, resolved.scope, resolved.planeFrames)}
                       error={error?.replace(/^(gear|rack): /, "") ?? null}
                       onArmLocation={gear.armLocation}
                       onChange={gear.update}

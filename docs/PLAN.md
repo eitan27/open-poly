@@ -121,9 +121,18 @@ usefulness:
   checked, placed as separate parts.
 - **Timing pulley (GT2 / HTD)** — not involute; a table-driven tooth profile.
   High demand for printed motion systems.
-- **Bevel** and **worm / worm wheel** — conical / enveloping geometry; the
-  hardest, and likely blocked on the same B-spline-wall question as smooth
-  teeth. Last.
+- **Bevel** — conical geometry; the hardest, and likely blocked on the same
+  B-spline-wall question as smooth teeth. Last. (Worm and worm wheel are
+  BUILT — `geom/worm.ts`: polygon meshes like threads, so no B-spline wall
+  was needed. The worm is a ZA thread; the wheel is throated, each tooth the
+  envelope of its worm swept past it slice by slice, and it always sits
+  beside its worm. Round bore cut in by boolean. Left: left-hand worms, a
+  D-flat bore, a standalone wheel, a hobbed (involute-helicoid) worm, and
+  build time, nearly all of it OCCT's per-facet cost. Facet counts follow
+  size so every facet stays within 0.05 mm of exact (the wheel's spaces are
+  cut 0.05 mm wide for it): a module-1 set builds in about 2 s (worm) and
+  2.6 s (30-tooth wheel, ~5,000 facets), a module-3 wheel in about 5 s
+  (~17,000).)
 
 **Split (body)** — the largest unbuilt feature. Cut one body into two or more
 **independent** parts with a plane, a planar face, or a sketch line/arc/spline;
