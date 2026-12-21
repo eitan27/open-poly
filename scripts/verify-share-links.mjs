@@ -327,8 +327,8 @@ check(
     .evaluate((el) => el.classList.contains("dim")),
 );
 check("…without the hint", (await third.page.locator(".view-only-hint").count()) === 0);
-// ▶ Animate: at the view's top (no toolbar in a viewer); a click lists the
-// mates, and a second plays them all, or one.
+// ▶ Animate: at the view's top (no toolbar in a viewer); a click plays the
+// mates all together, and its chevron lists them to play one.
 const launch = third.page.locator(".asm-launcher-btn");
 check("▶ Animate shows in the viewer", await launch.isVisible());
 {
@@ -337,17 +337,16 @@ check("▶ Animate shows in the viewer", await launch.isVisible());
   check("…at the view's top left", btn.y - view.y <= 16 && btn.x - view.x <= 16, JSON.stringify([btn, view]));
 }
 await launch.click();
-await third.page.locator(".asm-launcher-all button").click();
 await third.page.locator(".asm-animate-all .asm-animate-pause").waitFor({ timeout: 10000 });
 check(
-  "…and two clicks play them all together",
+  "…and one click plays them all together",
   (await third.page.locator(".asm-animate-all-list li").count()) === 2 &&
     (await third.page.locator(".view-only-hint").count()) === 0,
 );
 await shot(third.page, "viewer-animating-all");
 await third.page.locator(".asm-animate-all .asm-animate-close").click();
-await launch.click();
-await third.page.locator(".asm-launcher-list li:not(.asm-launcher-all) button").first().click();
+await third.page.locator(".asm-launcher-more").click();
+await third.page.locator(".asm-launcher-list li button").first().click();
 await third.page.locator(".asm-animate-pause").waitFor({ timeout: 10000 });
 check(
   "…or one of them",

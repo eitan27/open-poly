@@ -68,6 +68,13 @@ button.share-boot-link {
 .view-only-badge svg {
   flex: none;
 }
+/* A phone's header has no room for the words beside Copy to my workspace:
+   the eye alone says it (its title spells it out). */
+@media (max-width: 600px) {
+  .view-only-text {
+    display: none;
+  }
+}
 
 .share-dialog p {
   margin: 0 0 10px;

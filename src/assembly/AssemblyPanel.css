@@ -503,24 +503,43 @@
   align-items: flex-start;
   gap: 6px;
 }
-.asm-launcher-btn {
+/* One pill in two parts: ▶ Animate (plays) and, with more than one mate, a
+   chevron (lists them), split by a hairline of the border's colour. */
+.asm-launcher-split {
+  display: inline-flex;
+  align-items: stretch;
+  border: 1px solid var(--accent);
+  border-radius: 999px;
+  overflow: hidden;
+  box-shadow: 0 4px 16px var(--shadow-panel);
+}
+.asm-launcher-btn,
+.asm-launcher-more {
   display: inline-flex;
   align-items: center;
+  color: var(--accent-palest);
+  background: var(--accent-surface);
+  border: 0;
+  cursor: pointer;
+}
+.asm-launcher-btn {
   gap: 7px;
   padding: 7px 12px 7px 10px;
   font-size: 13px;
   font-weight: 600;
-  color: var(--accent-palest);
-  background: var(--accent-surface);
-  border: 1px solid var(--accent);
-  border-radius: 999px;
-  cursor: pointer;
-  box-shadow: 0 4px 16px var(--shadow-panel);
+}
+.asm-launcher-more {
+  padding: 0 10px 0 8px;
+  border-left: 1px solid var(--accent);
 }
 .asm-launcher-btn:hover,
-.asm-launcher-btn.open {
+.asm-launcher-more:hover,
+.asm-launcher-split.open .asm-launcher-more {
   background: var(--accent);
   color: var(--text-on-accent);
+}
+.asm-launcher-split.open .asm-launcher-more svg {
+  transform: rotate(180deg);
 }
 .asm-launcher-play {
   font-size: 11px;
@@ -536,8 +555,7 @@
   color: var(--text-on-accent);
 }
 /* On the button's own accent fill (hovered, or its list open), inverted. */
-.asm-launcher-btn:hover .asm-launcher-count,
-.asm-launcher-btn.open .asm-launcher-count {
+.asm-launcher-btn:hover .asm-launcher-count {
   background: var(--accent-surface);
   color: var(--accent-palest);
 }
@@ -587,22 +605,7 @@
   overflow: hidden;
   text-overflow: ellipsis;
 }
-/* All together: the list's first row, set off from the single mates below. */
-.asm-launcher-all {
-  margin-bottom: 4px;
-  padding-bottom: 4px;
-  border-bottom: 1px solid var(--border-strong);
-}
-.asm-launcher-all .asm-launcher-name {
-  font-weight: 600;
-  color: var(--accent-palest);
-}
-.asm-launcher-all-icon {
-  font-size: 11px;
-  color: var(--accent);
-}
-
-/* The All together dialog's list of the mates moving. */
+/* The Animate all mates dialog's list of the mates moving. */
 .asm-animate-all-list {
   list-style: none;
   margin: 0 0 6px;
