@@ -5,7 +5,7 @@
 // the document; Stop, closing the dialog, or any edit to the assembly puts
 // every part back. Pause holds the frame on screen; Resume goes on from it.
 //
-// It also plays several mates at once (the view's ▶ Animate → All together):
+// It also plays several mates at once (a click on the view's ▶ Animate):
 // each on its default sweep and its own clock, after checkTogether has left
 // out any that fight the rest.
 import { useEffect, useRef, useState } from "react";

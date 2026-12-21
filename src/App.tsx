@@ -8124,8 +8124,16 @@ export default function App() {
             )}
             {READ_ONLY && (
               // A share link's viewer (share/viewMode.ts): nothing to create or
-              // open, just the way to take a copy of your own.
+              // open, just the way to take a copy of your own. The button comes
+              // first so a phone's narrow header clips the badge, not it.
               <div className="doc-actions view-actions">
+                <a
+                  className="text-btn drive-primary"
+                  href={`/?${COPY_PARAM}=${VIEW_SHARE_ID}`}
+                  title="Add a copy of this to your own documents in Open Poly, to edit as you like"
+                >
+                  Copy to my workspace
+                </a>
                 <span className="view-only-badge" title="You're viewing a shared document. Changes aren't saved.">
                   <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
                     <path
@@ -8137,15 +8145,8 @@ export default function App() {
                     />
                     <circle cx="8" cy="8" r="2" fill="currentColor" />
                   </svg>
-                  View only
+                  <span className="view-only-text">View only</span>
                 </span>
-                <a
-                  className="text-btn drive-primary"
-                  href={`/?${COPY_PARAM}=${VIEW_SHARE_ID}`}
-                  title="Add a copy of this to your own documents in Open Poly, to edit as you like"
-                >
-                  Copy to my workspace
-                </a>
               </div>
             )}
             {!READ_ONLY && (

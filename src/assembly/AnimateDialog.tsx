@@ -193,7 +193,7 @@ export function AnimateDialog({ mate, anim, dofs }: { mate: Mate; anim: MateAnim
   );
 }
 
-/** Several mates playing at once (▶ Animate → All together): which ones,
+/** Several mates playing at once (a click on ▶ Animate): which ones,
  *  any left out because they fight the rest, and Play/Pause/Stop. Each mate
  *  runs its default sweep; to tune one, animate it on its own. */
 export function AnimateAllDialog({ mates, anim }: { mates: Mate[]; anim: MateAnimation }) {
@@ -206,7 +206,7 @@ export function AnimateAllDialog({ mates, anim }: { mates: Mate[]; anim: MateAni
       className={"feature-dialog asm-animate asm-animate-all" + (collapsed ? " collapsed" : "")}
       style={{ left: 16, top: 72 }}
     >
-      <AnimateHead title="Animate all together" collapsed={collapsed} onToggle={toggle} />
+      <AnimateHead title="Animate all mates" collapsed={collapsed} onToggle={toggle} />
       {!t ? (
         <p className="ed-hint asm-animate-live">Checking which mates can move together…</p>
       ) : (

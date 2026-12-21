@@ -109,7 +109,7 @@ export function useAssemblyWorkspace({
     setAsmFaces([]);
     animation.open(mateId, opts);
   };
-  /** Play several mates at once (▶ Animate → All together). */
+  /** Play several mates at once (a click on ▶ Animate). */
   const openAnimationAll = (mateIds: string[]) => {
     mates.close();
     relations.close();

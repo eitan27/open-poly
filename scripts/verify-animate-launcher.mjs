@@ -1,8 +1,8 @@
 // ▶ Animate, floating at the view's top left in an assembly with mates that can
 // move. None: no button. One: a click opens Animate on it, already playing.
-// More: a click lists them (with the parts each joins), Escape folds the list,
-// and picking one plays that one. The list's first row, All together, plays
-// every one at once, leaving out (and naming) one a fastened mate holds still.
+// More: a click plays every one at once, leaving out (and naming) one a
+// fastened mate holds still; the chevron joined to it lists them (with the
+// parts each joins), Escape folds the list, and picking one plays that one.
 // It steps aside while a dialog has its corner, and a suppressed mate drops
 // out of it.
 //
@@ -19,6 +19,7 @@ const summary = () => read({ read: "sceneSummary" });
 const docId = async (name) => (await read({ read: "documents" })).find((d) => d.name === name)?.id;
 const launcher = page.locator(".asm-launcher");
 const button = page.locator(".asm-launcher-btn");
+const chevron = page.locator(".asm-launcher-more");
 
 // --- A plate, and cubes that turn on it.
 await op.apply({ op: "newDocument", name: "Cube" });
@@ -56,7 +57,10 @@ await page.waitForTimeout(800);
 
 // --- One mate: a click plays it.
 check("a mate that moves: ▶ Animate shows", await button.isVisible());
-check("…with no count (one click plays it)", (await page.locator(".asm-launcher-count").count()) === 0);
+check(
+  "…with no count and no chevron (one click plays it)",
+  (await page.locator(".asm-launcher-count").count()) === 0 && (await chevron.count()) === 0,
+);
 await shot("one");
 await button.click();
 await page.locator(".asm-animate").waitFor({ timeout: 5000 });
@@ -79,27 +83,24 @@ r = await revolute("B");
 const spinB = r.createdId;
 check("set-up: B turns on the plate", r.ok, JSON.stringify(r));
 await page.waitForTimeout(800);
-check("two mates: the button counts them", (await page.locator(".asm-launcher-count").textContent()) === "2");
-await button.click();
-const rows = page.locator(".asm-launcher-list li:not(.asm-launcher-all)");
-const all = page.locator(".asm-launcher-all button");
+check(
+  "two mates: the button counts them, with a chevron joined to it",
+  (await page.locator(".asm-launcher-count").textContent()) === "2" && (await chevron.isVisible()),
+);
+await chevron.click();
+const rows = page.locator(".asm-launcher-list li");
 await rows.first().waitFor({ timeout: 3000 });
 const texts = (await rows.allTextContents()).map((t) => t.replace(/\s+/g, " ").trim());
 check(
-  "…a click lists them, with the parts each joins",
+  "…the chevron lists them, with the parts each joins (and no Animate all mates row)",
   texts.length === 2 && /Spin A.*Plate ↔ A/.test(texts[0]) && /Spin B.*Plate ↔ B/.test(texts[1]),
   texts.join(" | "),
-);
-check(
-  "…under All together, first",
-  /All together.*Every mate at once/.test((await all.textContent()).replace(/\s+/g, " ")),
-  await all.textContent(),
 );
 await shot("list");
 await page.keyboard.press("Escape");
 await page.waitForTimeout(200);
 check("…Escape folds the list", (await rows.count()) === 0 && (await button.isVisible()));
-await button.click();
+await chevron.click();
 await rows.nth(1).locator("button").click();
 await page.locator(".asm-animate-pause").waitFor({ timeout: 5000 });
 check(
@@ -110,17 +111,16 @@ await shot("playing");
 await page.locator(".asm-animate-close").click();
 await page.waitForTimeout(300);
 
-// --- All together: both turn at once.
+// --- The button itself: both turn at once.
 const view = page.locator(".viewport");
 const frameOfView = async () => (await view.screenshot()).toString("base64");
 await button.click();
-await all.click();
 await page.locator(".asm-animate-all").waitFor({ timeout: 5000 });
 await page.locator(".asm-animate-all .asm-animate-pause").waitFor({ timeout: 10000 });
 const moving = (await page.locator(".asm-animate-all-list li").allTextContents()).map((t) => t.trim());
 check(
-  "All together: one dialog, both mates moving",
-  (await page.locator(".asm-animate-all .ed-title").textContent()) === "Animate all together" &&
+  "one click on ▶ Animate: one dialog, both mates moving",
+  (await page.locator(".asm-animate-all .ed-title").textContent()) === "Animate all mates" &&
     moving.join() === "Spin A,Spin B" &&
     (await page.locator(".asm-animate-all .ed-hint").count()) === 0,
   moving.join(),
@@ -160,7 +160,7 @@ await page.keyboard.press("Escape");
 await page.waitForTimeout(300);
 check("…and Escape closes it", (await page.locator(".asm-animate-all").count()) === 0 && (await button.isVisible()));
 
-// --- A fastened mate holds B: All together leaves Spin B out, and says why.
+// --- A fastened mate holds B: Animate all mates leaves Spin B out, and says why.
 r = await op.apply({
   op: "addMate",
   type: "fastened",
@@ -172,7 +172,6 @@ const holdB = r.createdId;
 check("set-up: B fastened too", r.ok, JSON.stringify(r));
 await page.waitForTimeout(800);
 await button.click();
-await all.click();
 await page.locator(".asm-animate-all .asm-animate-pause").waitFor({ timeout: 10000 });
 const left = await page.locator(".asm-animate-all .asm-animate-blocked").textContent();
 check(
@@ -199,8 +198,11 @@ await page.waitForTimeout(800);
 r = await op.apply({ op: "setSuppressed", id: spinB, suppressed: true });
 await page.waitForTimeout(800);
 check(
-  "a suppressed mate drops out: one left, no count",
-  r.ok && (await button.isVisible()) && (await page.locator(".asm-launcher-count").count()) === 0,
+  "a suppressed mate drops out: one left, no count, no chevron",
+  r.ok &&
+    (await button.isVisible()) &&
+    (await page.locator(".asm-launcher-count").count()) === 0 &&
+    (await chevron.count()) === 0,
   JSON.stringify(r),
 );
 
