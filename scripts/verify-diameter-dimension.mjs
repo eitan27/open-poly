@@ -23,7 +23,7 @@
 //   7. the Settings choice governs which measure a NEW dimension states, and
 //      survives a reload — while an existing dimension reopens as the kind it
 //      was made with, so changing the setting never rewrites finished work
-import { launch, openPoly } from "./lib/harness.mjs";
+import { clickWorld as clickWorldIn, launch, openPoly } from "./lib/harness.mjs";
 
 const { page, close } = await launch({ collectErrors: false });
 const { waitIdle, apply, read } = openPoly(page);
@@ -132,12 +132,9 @@ check(
   const ui = await shapeSketch("top", { shape: "circle", c: [0, 60], r: 9 });
   await page.locator(".tree-row", { hasText: "Sketch" }).last().dblclick();
   await page.waitForTimeout(700);
-  const canvas = await page.locator("canvas").first().boundingBox();
-  const clickWorld = async (w) => {
-    const pt = await page.evaluate((q) => window.__openpoly.worldToScreen(q), w);
-    await page.mouse.click(canvas.x + pt.x, canvas.y + pt.y);
-    await page.waitForTimeout(250);
-  };
+  // Entering a sketch zooms in, which can leave this circle off-screen:
+  // clickWorld fits the view first.
+  const clickWorld = (w) => clickWorldIn(page, w);
   // Click the circle's rim (its centre is empty space), then press D.
   await clickWorld([9, 60, 0]);
   await page.evaluate(() => document.activeElement?.blur());

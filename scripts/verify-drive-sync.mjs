@@ -1,3 +1,4 @@
+// @needs api  (read by verify-all.mjs: see scripts/README.md)
 // Google Drive sync, end to end, against the MOCK Google (no Google project or
 // account needed). Two browser contexts are two devices of one user:
 //   connect via the popup → first-connect upload with nothing to ask → same-name

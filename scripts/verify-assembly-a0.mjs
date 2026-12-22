@@ -2,9 +2,6 @@
 // Assembly, the assembly side panel in place of the part UI, part shortcuts
 // standing down, persistence across a reload, the Documents tabs, rename,
 // duplicate, the agent guard, and switching back to a part.
-// NB if the local open-poly MCP hub is running, this headless tab connects to
-// it ("Agent connected" in the screenshots) and can take the bridge from your
-// own tab; reload yours afterwards.
 import { chromium } from "playwright";
 
 const URL = process.env.URL ?? "http://localhost:5173/";

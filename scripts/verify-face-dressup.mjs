@@ -8,7 +8,7 @@
 // summary's `faces` is a list of distinct NAMES, not a face count — equal here
 // because every face of these bodies is named, and a missing name is itself a
 // defect worth failing on.
-import { launch, openPoly } from "./lib/harness.mjs";
+import { clickWorld, launch, openPoly } from "./lib/harness.mjs";
 
 const { page, close } = await launch({ deviceScaleFactor: 2, collectErrors: false, width: 1400, height: 900 });
 const { waitIdle, apply, read } = openPoly(page);
@@ -125,12 +125,10 @@ await waitIdle();
   await page.evaluate(() => document.activeElement?.blur());
   await page.keyboard.press("7");
   await page.waitForTimeout(500);
-  const canvas = await page.locator("canvas").first().boundingBox();
-  // Well inside the top cap — nowhere near the rim.
-  const s = await page.evaluate((p) => window.__openpoly.worldToScreen(p), [4, 4, 40]);
+  // Well inside the top cap — nowhere near the rim. A new document keeps the
+  // last view, which can leave the cap off-screen: clickWorld fits it first.
   await apply({ op: "select", refs: [] });
-  await page.mouse.click(canvas.x + s.x, canvas.y + s.y);
-  await page.waitForTimeout(250);
+  await clickWorld(page, [4, 4, 40]);
   const sel = await read({ read: "selection" });
   check("clicking the middle of the top cap selects a face", sel[0]?.kind === "face", sel[0]?.kind ?? "none");
 

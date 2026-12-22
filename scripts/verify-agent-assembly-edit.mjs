@@ -6,8 +6,7 @@
 // a mate the solver can't hold reported and deleted, and delete removing an
 // instance; then two arms geared together, driven by set_mate_value from
 // either end and by an assembly variable; animate_mate's stills of it; and
-// edit_mate / edit_relation changing them in place. NB if the local open-poly MCP hub is running, this headless tab
-// connects to it and can take the bridge from your own tab; reload yours after.
+// edit_mate / edit_relation changing them in place.
 import { chromium } from "playwright";
 
 const URL = process.env.URL ?? "http://localhost:5173/";

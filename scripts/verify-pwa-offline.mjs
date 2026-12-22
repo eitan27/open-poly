@@ -1,3 +1,4 @@
+// @needs build  (read by verify-all.mjs: see scripts/README.md)
 // The app opens and models with no connection after one online visit, and a new
 // deploy reaches an installed service worker through the update banner.
 //

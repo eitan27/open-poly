@@ -2,9 +2,6 @@
 // them from the parts' saved builds, picking, moving one with the gizmo,
 // grounding, hiding, removing, live references to an edited part, the
 // "unbuilt" path (a part never built on this device), and the delete warning.
-// NB if the local open-poly MCP hub is running, this headless tab connects to
-// it ("Agent connected" in the screenshots) and can take the bridge from your
-// own tab; reload yours afterwards.
 import { chromium } from "playwright";
 
 const URL = process.env.URL ?? "http://localhost:5173/";

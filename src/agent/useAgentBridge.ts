@@ -111,6 +111,13 @@ function isLocalDeployment(): boolean {
   return h === "localhost" || h === "127.0.0.1" || h === "::1" || h === "[::1]" || h.endsWith(".local");
 }
 
+/** A browser driven by automation (Playwright, WebDriver) that wasn't opened
+ *  with `?agent` in its URL. */
+function isAutomatedWithoutOptIn(): boolean {
+  if (typeof navigator === "undefined" || !navigator.webdriver) return false;
+  return !new URLSearchParams(window.location.search).has("agent");
+}
+
 export function useAgentBridge(deps: BridgeDeps): AgentBridge {
   // Refs always hold the latest committed state, so ctx getters never close over
   // stale values. `setDoc` also writes docRef synchronously so a chain of ops in
@@ -222,6 +229,10 @@ export function useAgentBridge(deps: BridgeDeps): AgentBridge {
     if (!isLocalDeployment()) return;
     // Nor in a share link's viewer, which is read-only.
     if (READ_ONLY) return;
+    // Nor in a test browser (Playwright sets navigator.webdriver): the hub
+    // serves one tab at a time, so a verify script would take the bridge from
+    // the user's own tab. The bridge's own tests opt back in with `?agent`.
+    if (isAutomatedWithoutOptIn()) return;
     const client = new BridgeClient({
       sessionId: sessionIdRef.current,
       conventions: { units: "mm", up: "z", operations: OPERATION_NAMES, reads: READ_NAMES },

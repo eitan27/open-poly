@@ -74,10 +74,37 @@ done(); // prints the tally, exits non-zero on failure
 
 ## Current state
 
-Some scripts need more than a plain dev server, and say so at the top: the Drive
-and share-link ones need `npm run dev:api` beside it, and `verify-whats-new` and
-`verify-drive-sw` a production build (`npm run build && npx vite preview --port
-4173`). Run a red script on the code you started from before blaming your change.
+Some scripts need more than a plain dev server, and say so in their first line,
+which `npm run verify` reads:
+
+- `// @needs api`: the Drive and share-link scripts, which need `npm run dev:api`
+  (Pages Functions and a mock Google Drive on :8788) beside the dev server.
+- `// @needs build`: `verify-whats-new`, `verify-drive-sw` and
+  `verify-pwa-offline`, which need a production build (`npm run build && npx
+vite preview --port 4173`). The runner points these at `PREVIEW_URL`
+  (default http://localhost:4173/), not at the dev server, where they hang.
+
+A script whose server isn't up is skipped, naming the command that starts it.
+
+Last checked 2026-12-23, on OCCT 8: the 17 scripts that had gone red after the
+engine upgrade (two of them stale clicks, now fixed) pass, as do
+`verify-screw`, `verify-drive-sw`, `verify-whats-new` and `verify-pwa-offline`.
+The full suite wasn't re-run then.
+Give a new script the line too if it needs either. Run a red script on the code
+you started from before blaming your change.
+
+Two habits that keep scripts from going stale:
+
+- **Click world points with `op.clickWorld([x, y, z])`** (or `clickWorld(page, …)`)
+  from `lib/harness.mjs`, not `worldToScreen` and a raw click. A new document keeps
+  the last view and entering a sketch zooms in, so a point that was on screen
+  when the script was written may not be now; `clickWorld` fits the view
+  first, and throws naming the point if it's still off-screen, instead of
+  clicking whatever is at the clamped position.
+- **The test browser stays off the agent bridge.** An automated browser
+  (`navigator.webdriver`) doesn't dial the MCP hub, so a run can't take the
+  bridge from your own tab. `bridge-e2e.mjs` and `mcp-e2e.mjs` open the app
+  with `?agent` to opt back in.
 
 Two things to expect when you run it:
 
