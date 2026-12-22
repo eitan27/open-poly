@@ -518,10 +518,21 @@
   overflow-y: auto;
 }
 
-/* Short viewports (a phone in landscape): stacking the measure box on the
-   section strip leaves it almost no height under the view buttons, so put the
-   two side by side instead. */
+/* Short viewports (a phone in landscape): there's no height to spare under
+   the view cube and its buttons, so use the width instead.
+   - The dock stops short of the right-hand column the cube and the
+     Home / section / perspective buttons live in (about 120px wide), so
+     nothing in it can reach them however short the view gets. Its top moves
+     up to just under the toolbar.
+   - The measure box sits beside the section strip rather than on top of it.
+   - The selection filters collapse to the funnel button (see below), so
+     funnel, measure box and section strip fit on one line. */
 @media (max-height: 500px) {
+  .viewport-hud-bottom {
+    top: 64px;
+    right: 132px;
+  }
+
   .viewport-hud-right {
     flex-direction: row;
     flex-wrap: wrap-reverse;
@@ -597,10 +608,10 @@
   font-variant-numeric: tabular-nums;
 }
 
-/* Phones: the chips are rarely changed and took a whole row of the bottom
-   dock, so they collapse behind the funnel button and open as a popover
-   above it. */
-@media (max-width: 600px) {
+/* Phones (portrait, or landscape via the height test): the chips are rarely
+   changed and took a whole row of the bottom dock, so they collapse behind the
+   funnel button and open as a popover above it. */
+@media (max-width: 600px), (max-height: 500px) {
   .sel-filters {
     position: relative;
   }
