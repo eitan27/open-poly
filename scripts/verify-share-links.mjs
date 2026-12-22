@@ -1,3 +1,4 @@
+// @needs api  (read by verify-all.mjs: see scripts/README.md)
 // Public read-only share links, end to end, against the MOCK Google
 // (docs/SHARING-PLAN.md):
 //   owner connects Drive → shares a part → an anonymous visitor opens the link

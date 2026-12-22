@@ -158,15 +158,9 @@ export function openPoly(page) {
       const p = await page.evaluate((q) => window.__openpoly.worldToScreen(q), world);
       return { x: box.x + p.x, y: box.y + p.y };
     },
+    // Fits the view first if the point is off-screen (see clickWorld below).
     clickWorld: async (world, pauseMs = 500) => {
-      const p = await (async () => {
-        const box = await page.locator("canvas").first().boundingBox();
-        const s = await page.evaluate((q) => window.__openpoly.worldToScreen(q), world);
-        return { x: box.x + s.x, y: box.y + s.y };
-      })();
-      await page.mouse.click(p.x, p.y);
-      await page.waitForTimeout(pauseMs);
-      return p;
+      return clickWorld(page, world, { settleMs: pauseMs });
     },
   };
 }
@@ -189,4 +183,34 @@ export function checker() {
       process.exit(failures ? 1 : 0);
     },
   };
+}
+
+/** Click the world point `p` ([x, y, z], mm) in the viewport. If it's off the
+ *  canvas (a new document keeps the last view; entering a sketch zooms in) the
+ *  view is fitted first: H (fit all), then scrolling out if that wasn't enough
+ *  (in a sketch, H alone left the point off-screen). Throws, naming the point, if it's still off-screen, rather
+ *  than clicking whatever happens to be at the clamped position.
+ *  `canvas` defaults to the first <canvas>. Returns the page point clicked. */
+export async function clickWorld(page, p, { canvas, settleMs = 250 } = {}) {
+  const box = canvas ?? (await page.locator("canvas").first().boundingBox());
+  const at = () => page.evaluate((q) => window.__openpoly.worldToScreen(q), p);
+  const inside = (s) => s && s.x >= 4 && s.y >= 4 && s.x <= box.width - 4 && s.y <= box.height - 4;
+  let s = await at();
+  if (!inside(s)) {
+    await page.evaluate(() => document.activeElement?.blur());
+    await page.keyboard.press("h");
+    await page.waitForTimeout(900);
+    s = await at();
+  }
+  for (let i = 0; i < 12 && !inside(s); i++) {
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    await page.mouse.wheel(0, 400);
+    await page.waitForTimeout(120);
+    s = await at();
+  }
+  if (!inside(s)) throw new Error(`clickWorld: [${p.join(", ")}] is off-screen even after fitting the view`);
+  const at_ = { x: box.x + s.x, y: box.y + s.y };
+  await page.mouse.click(at_.x, at_.y);
+  await page.waitForTimeout(settleMs);
+  return at_;
 }

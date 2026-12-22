@@ -4,6 +4,13 @@
 //   npm run verify                    # everything
 //   npm run verify -- shell transform # only scripts whose name contains one of these
 //
+// A script that needs more than the dev server says so in its first line:
+//   // @needs api          the local Pages Functions + mock Drive (`npm run dev:api`, :8788)
+//   // @needs build        a production build (`npm run build && npx vite preview --port 4173`)
+// A `build` script runs against PREVIEW_URL (default http://localhost:4173/), not
+// URL. One whose server isn't up is SKIPPED, with the command that starts it,
+// rather than left to hang until the timeout against the wrong server.
+//
 // Sequential on purpose. These are wall-clock scripts that poll the app's status
 // chip, so anything else competing for the CPU changes their answers — a lesson
 // migrating these scripts learned twice (see PLAN, "What it taught us"). For the same
@@ -40,13 +47,42 @@ if (!scripts.length) {
   process.exit(1);
 }
 
-// Fail loudly up front rather than letting 66 scripts each time out on a dead port.
-try {
-  const res = await fetch(URL_, { signal: AbortSignal.timeout(4000) });
-  if (!res.ok) throw new Error(`HTTP ${res.status}`);
-} catch (e) {
-  console.error(`Dev server not reachable at ${URL_} (${e.message}).\nStart it with \`npm run dev\`, or set URL=.`);
-  process.exit(1);
+const PREVIEW_URL = process.env.PREVIEW_URL ?? "http://localhost:4173/";
+const API_URL = process.env.API_URL ?? "http://localhost:8788/";
+/** What a script's `// @needs …` line asks for, e.g. ["api", "build"]. */
+const needsOf = (file) => {
+  const head = fs.readFileSync(path.join(dir, file), "utf8").slice(0, 2000);
+  return /^\/\/ @needs ([\w ]+?)(?:\s{2}|\s*\(|$)/m.exec(head)?.[1].split(/\s+/) ?? [];
+};
+/** Whether anything answers at `url` (any HTTP status: the API's root 404s). */
+const answers = async (url) => {
+  try {
+    await fetch(url, { signal: AbortSignal.timeout(4000) });
+    return true;
+  } catch {
+    return false;
+  }
+};
+const START = {
+  api: "npm run dev:api",
+  build: "npm run build && npx vite preview --port 4173",
+};
+const up = {
+  api: await answers(API_URL),
+  build: await answers(PREVIEW_URL),
+};
+
+// Fail loudly up front rather than letting 66 scripts each time out on a dead
+// port: unless every script picked runs against the preview build.
+const wantsDev = scripts.some((f) => !needsOf(f).includes("build"));
+if (wantsDev) {
+  try {
+    const res = await fetch(URL_, { signal: AbortSignal.timeout(4000) });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  } catch (e) {
+    console.error(`Dev server not reachable at ${URL_} (${e.message}).\nStart it with \`npm run dev\`, or set URL=.`);
+    process.exit(1);
+  }
 }
 
 /** The few lines worth printing next to a failure.
@@ -81,14 +117,14 @@ function whyItFailed(lines) {
 }
 
 /** Resolves to { code, ms, timedOut, tail } — never rejects. */
-function run(file) {
+function run(file, url) {
   return new Promise((resolve) => {
     const t0 = Date.now();
     // Its own process group, so a timeout can take the script's Chromium down
     // with it. Killing just the node process orphans the browser, and an
     // orphaned browser goes on competing for the CPU with every script after it.
     const child = spawn(process.execPath, [path.join(dir, file)], {
-      env: { ...process.env, URL: URL_ },
+      env: { ...process.env, URL: url },
       stdio: ["ignore", "pipe", "pipe"],
       detached: true,
     });
@@ -121,10 +157,19 @@ function run(file) {
 
 console.log(`${scripts.length} script(s) against ${URL_}\n`);
 const failed = [];
+const skipped = [];
 const t0 = Date.now();
 for (const [i, file] of scripts.entries()) {
   process.stdout.write(`[${String(i + 1).padStart(2)}/${scripts.length}] ${file.padEnd(38)}`);
-  const r = await run(file);
+  const needs = needsOf(file);
+  const missing = needs.filter((n) => !up[n]);
+  if (missing.length) {
+    const why = missing.map((n) => `\`${START[n]}\``).join(" and ");
+    console.log(`SKIP    needs ${why}`);
+    skipped.push({ file, why });
+    continue;
+  }
+  const r = await run(file, needs.includes("build") ? PREVIEW_URL : URL_);
   const secs = (r.ms / 1000).toFixed(1).padStart(5);
   if (r.timedOut) {
     console.log(`TIMEOUT ${secs}s`);
@@ -138,9 +183,12 @@ for (const [i, file] of scripts.entries()) {
   if (process.env.VERBOSE) console.log(r.out);
 }
 
+const ran = scripts.length - skipped.length;
 console.log(
-  `\n${scripts.length - failed.length}/${scripts.length} passed in ${((Date.now() - t0) / 1000).toFixed(0)}s`,
+  `\n${ran - failed.length}/${ran} passed in ${((Date.now() - t0) / 1000).toFixed(0)}s` +
+    (skipped.length ? `, ${skipped.length} skipped (a server they need isn't running)` : ""),
 );
+for (const s of skipped) console.log(`  skipped ${s.file} — needs ${s.why}`);
 if (failed.length) {
   console.log(`\n${failed.length} failing:`);
   for (const f of failed) console.log(`  ${f.file} — ${f.why}`);

@@ -20,7 +20,8 @@ const browser = await chromium.launch();
 const ctx = await browser.newContext({ viewport: { width: 1400, height: 900 }, deviceScaleFactor: 2 });
 const page = await ctx.newPage();
 page.on("pageerror", (e) => console.log("[pageerror]", e.message));
-await page.goto(URL, { waitUntil: "domcontentloaded" });
+// `?agent`: an automated browser stays off the bridge unless asked (useAgentBridge).
+await page.goto(new globalThis.URL("?agent", URL).href, { waitUntil: "domcontentloaded" });
 await page.locator(".agent-badge").waitFor({ timeout: 20000 });
 
 let failures = 0;

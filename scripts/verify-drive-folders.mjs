@@ -1,3 +1,4 @@
+// @needs api  (read by verify-all.mjs: see scripts/README.md)
 // Folders over Google Drive sync, end to end
 // against the MOCK Google: two browser contexts are two devices of one user.
 //   laptop files a document in a folder, connects → desktop connects and gets

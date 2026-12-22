@@ -1,3 +1,4 @@
+// @needs api build  (read by verify-all.mjs: see scripts/README.md)
 // Drive sign-in under the offline service worker, which the dev server never
 // registers (so verify-drive-sync.mjs can't see it). Its navigation preload
 // once made the browser send the sign-in callback TWICE — one copy connected,

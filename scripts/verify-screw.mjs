@@ -242,6 +242,11 @@ await locBtn.click(); // listen again
   await page.mouse.move(p.x, p.y, { steps: 4 });
   await page.waitForTimeout(500);
   const before = await page.screenshot({ clip });
+  // A screenshot of this page takes ~0.8 s in headless Chromium (no GPU), so
+  // that is the floor of what this can measure: time one first.
+  const s0 = Date.now();
+  await page.screenshot({ clip });
+  const shotMs = Date.now() - s0;
   await page.mouse.down();
   await page.mouse.up();
   // How long until it shows: poll the spot (a screenshot is ~50 ms itself).
@@ -254,8 +259,12 @@ await locBtn.click(); // listen again
     }
   }
   // Rebuilding it in the kernel took 1.4 s here; the copy is ~1 ms, the rest
-  // is drawing it and these screenshots.
-  check(`a modelled ghost appears at a new spot at once (${ms} ms)`, ms >= 0 && ms < 800);
+  // is drawing it and these screenshots. So it should be there by the first
+  // screenshot or so: a rebuild would add over a second on top.
+  check(
+    `a modelled ghost appears at a new spot at once (${ms} ms, a screenshot takes ${shotMs} ms)`,
+    ms >= 0 && ms < shotMs + 600,
+  );
   await shot("modelled-ghost");
   check("…three screws now", (await rows.count()) === 3, (await rowTexts()).join("|"));
   await page.mouse.down(); // and off again

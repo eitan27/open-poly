@@ -1,3 +1,4 @@
+// @needs build  (read by verify-all.mjs: see scripts/README.md)
 // "What's new" in the production build (run against `npm run build && npx
 // vite preview --port 4173`; the dev server shows neither banner).
 // - A first visit shows nothing and records the current entries as seen.

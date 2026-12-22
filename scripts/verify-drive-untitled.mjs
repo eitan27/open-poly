@@ -1,3 +1,4 @@
+// @needs api  (read by verify-all.mjs: see scripts/README.md)
 // Auto-named documents across devices, against the MOCK Google:
 //   B (has work of its own): an untouched "Untitled" neither uploads nor
 //     clashes with A's "Untitled"; once edited it renames itself "Untitled 2"
