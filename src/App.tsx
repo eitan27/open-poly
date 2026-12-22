@@ -328,6 +328,7 @@ import { RelationDialog } from "./assembly/RelationDialog";
 import { ConfirmDialog } from "./ui/ConfirmDialog";
 import { DuplicateDialog } from "./assembly/DuplicateDialog";
 import { MeasurePanel } from "./ui/MeasurePanel";
+import { SelectionFilters } from "./ui/SelectionFilters";
 import { animatableDofs } from "./assembly/animate";
 import { renameInMates, removeInstances, updateInstance, updateMate } from "./assembly/assembly";
 import { MateDialog } from "./assembly/MateDialog";
@@ -9772,70 +9773,67 @@ export default function App() {
                   <path d="M2 12h20" />
                 </svg>
               </button>
-              {sectionView.enabled && (
-                <div className="section-view-panel" title="Section view">
-                  <span className="section-view-label">{planeRefLabel(sectionView.ref)}</span>
-                  <input
-                    type="number"
-                    className="section-view-offset"
-                    value={sectionView.offset.toFixed(2)}
-                    onChange={(e) => {
-                      const v = Number(e.target.value);
-                      if (Number.isFinite(v)) setSectionView((s) => ({ ...s, offset: v }));
-                    }}
-                  />
-                  <button
-                    className={sectionView.flip ? "active" : ""}
-                    title="Flip which side is kept"
-                    onClick={() => setSectionView((s) => ({ ...s, flip: !s.flip }))}
-                  >
-                    ⇅ Flip
-                  </button>
-                  {/* The one arming affordance outside a dialog. It follows the same
-                  vocabulary as the pick slots: the label stays "Select …" and a
-                  dashed pulse says it's waiting; clicking again calls the pick
-                  off. */}
-                  <button
-                    className={picking && pickPurpose === "sectionPlane" ? "arming" : undefined}
-                    title="Pick a different plane or face to cut through"
-                    onClick={() => {
-                      if (picking && pickPurpose === "sectionPlane") {
-                        setPicking(false);
-                        setPickPurpose("sketch");
-                        return;
-                      }
-                      setPickPurpose("sectionPlane");
-                      setPicking(true);
-                    }}
-                  >
-                    ⌖ Select plane
-                  </button>
-                </div>
-              )}
-              {!editingSketch && !picking && (
-                <div className="sel-filters" title="Selection filters — what a click can pick">
-                  <span className="sel-filters-label">Selection filters</span>
-                  <div className="sel-filters-row">
-                    {(["body", "face", "edge", "vertex"] as const).map((k) => (
-                      <button
-                        key={k}
-                        className={selFilter[k] ? "active" : ""}
-                        onClick={() => setSelFilter((f) => ({ ...f, [k]: !f[k] }))}
-                      >
-                        {k}
-                      </button>
-                    ))}
+              {/* One bottom dock for the viewport's resting HUD: selection filters
+              (left), the isolate banner (centre) and a right-hand column with the
+              measure readout stacked above the section-view strip. These used to be
+              absolutely positioned on their own and collided — the measure box and
+              the section strip shared the same bottom-right corner outright, and on
+              a phone all three ran into each other. As one wrap-reverse flex row,
+              anything that doesn't fit moves up a line instead of overlapping. */}
+              <div className="viewport-hud-bottom">
+                {!editingSketch && !picking && <SelectionFilters filter={selFilter} onChange={setSelFilter} />}
+                {isolatedBodyId && (
+                  <div className="isolate-banner">
+                    <span>
+                      Isolated · <strong>{doc.features.find((f) => f.id === isolatedBodyId)?.name ?? "body"}</strong>
+                    </span>
+                    <button onClick={() => setIsolatedBodyId(null)}>Exit isolate</button>
                   </div>
+                )}
+                <div className="viewport-hud-right">
+                  {measure && <MeasurePanel info={measure} />}
+                  {sectionView.enabled && (
+                    <div className="section-view-panel" title="Section view">
+                      <span className="section-view-label">{planeRefLabel(sectionView.ref)}</span>
+                      <input
+                        type="number"
+                        className="section-view-offset"
+                        value={sectionView.offset.toFixed(2)}
+                        onChange={(e) => {
+                          const v = Number(e.target.value);
+                          if (Number.isFinite(v)) setSectionView((s) => ({ ...s, offset: v }));
+                        }}
+                      />
+                      <button
+                        className={sectionView.flip ? "active" : ""}
+                        title="Flip which side is kept"
+                        onClick={() => setSectionView((s) => ({ ...s, flip: !s.flip }))}
+                      >
+                        ⇅ Flip
+                      </button>
+                      {/* The one arming affordance outside a dialog. It follows the same
+                      vocabulary as the pick slots: the label stays "Select …" and a
+                      dashed pulse says it's waiting; clicking again calls the pick
+                      off. */}
+                      <button
+                        className={picking && pickPurpose === "sectionPlane" ? "arming" : undefined}
+                        title="Pick a different plane or face to cut through"
+                        onClick={() => {
+                          if (picking && pickPurpose === "sectionPlane") {
+                            setPicking(false);
+                            setPickPurpose("sketch");
+                            return;
+                          }
+                          setPickPurpose("sectionPlane");
+                          setPicking(true);
+                        }}
+                      >
+                        ⌖ Select plane
+                      </button>
+                    </div>
+                  )}
                 </div>
-              )}
-              {isolatedBodyId && (
-                <div className="isolate-banner">
-                  <span>
-                    Isolated · <strong>{doc.features.find((f) => f.id === isolatedBodyId)?.name ?? "body"}</strong>
-                  </span>
-                  <button onClick={() => setIsolatedBodyId(null)}>Exit isolate</button>
-                </div>
-              )}
+              </div>
               {editingSketch ? (
                 <div className="sketch-banner">
                   <span>
@@ -10452,7 +10450,6 @@ export default function App() {
                   onCancel={transform.cancelArming}
                 />
               )}
-              {measure && <MeasurePanel info={measure} />}
             </main>
           </div>
           {booleanDialog && (

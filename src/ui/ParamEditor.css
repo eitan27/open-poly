@@ -154,13 +154,13 @@
   background: rgba(var(--hud-accent-rgb), 0.9);
 }
 
-/* The offset/flip/re-pick strip, shown while section view is on. Bottom-right —
-   mirrors .sel-filters' bottom-left placement, so the two never collide. */
+/* The offset/flip/re-pick strip, shown while section view is on. Lives in
+   .viewport-hud-right (bottom of the measure column), so it never overlaps the
+   measure readout or the selection filters. */
 .section-view-panel {
-  position: absolute;
-  right: 12px;
-  bottom: 14px;
   display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
   align-items: center;
   gap: 6px;
   padding: 5px 8px;

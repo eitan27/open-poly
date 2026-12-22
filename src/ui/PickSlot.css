@@ -431,10 +431,6 @@
 }
 
 .isolate-banner {
-  position: absolute;
-  left: 50%;
-  bottom: 18px;
-  transform: translateX(-50%);
   display: flex;
   align-items: center;
   gap: 10px;
@@ -462,15 +458,99 @@
   background: var(--warn-surface-4);
 }
 
+/* The viewport's bottom HUD dock: selection filters on the left, the isolate
+   banner in the middle, measure + section view stacked on the right. A
+   wrap-reverse row, so when the viewport is too narrow for all of them the
+   later groups move up a line rather than overlapping (phones). The dock itself
+   lets clicks through to the canvas; only its children catch them. */
+.viewport-hud-bottom {
+  position: absolute;
+  /* Spans from just under the Home / section / perspective buttons
+     (.view-reset: top 176px, 30px tall) to the bottom, so on a short viewport
+     (phone in landscape) the right column is capped below them instead of
+     growing over them. Content packs to the bottom (align-content below). */
+  top: 218px;
+  left: 12px;
+  right: 12px;
+  bottom: 12px;
+  display: flex;
+  flex-wrap: wrap-reverse;
+  /* wrap-reverse flips the cross axis, so flex-start packs lines at the
+     bottom. */
+  align-content: flex-start;
+  /* Under wrap-reverse the cross axis runs bottom-up, so flex-start is the
+     bottom edge: every group sits on the viewport's bottom line. */
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+  pointer-events: none;
+  z-index: 15;
+}
+
+.viewport-hud-bottom > * {
+  pointer-events: auto;
+}
+
+/* Keep the isolate banner off the edges: with space-between alone it slid to
+   the right edge when the right column was empty, and to the left edge when the
+   filters were hidden (mid-pick). */
+.viewport-hud-bottom > .isolate-banner {
+  margin-inline: auto;
+}
+
+/* Right-hand column: measure readout above the section-view strip. Pushed right
+   with an auto margin so it stays right even when it wraps onto its own line. */
+.viewport-hud-right {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 6px;
+  margin-left: auto;
+  max-width: 100%;
+  max-height: 100%;
+  min-width: 0;
+}
+
+/* The measure readout is the part of the column that gives way when height
+   runs out: it scrolls rather than pushing the column into the view buttons. */
+.viewport-hud-right > .selection-info {
+  min-height: 0;
+  overflow-y: auto;
+}
+
+/* Short viewports (a phone in landscape): there's no height to spare under
+   the view cube and its buttons, so use the width instead.
+   - The dock stops short of the right-hand column the cube and the
+     Home / section / perspective buttons live in (about 120px wide), so
+     nothing in it can reach them however short the view gets. Its top moves
+     up to just under the toolbar.
+   - The measure box sits beside the section strip rather than on top of it.
+   - The selection filters collapse to the funnel button (see below), so
+     funnel, measure box and section strip fit on one line. */
+@media (max-height: 500px) {
+  .viewport-hud-bottom {
+    top: 64px;
+    right: 132px;
+  }
+
+  .viewport-hud-right {
+    flex-direction: row;
+    flex-wrap: wrap-reverse;
+    /* Bottom edge, under wrap-reverse (see .viewport-hud-bottom). */
+    align-items: flex-start;
+    justify-content: flex-end;
+  }
+}
+
+.viewport-hud-right:empty {
+  display: none;
+}
+
 /* Selection-filter chips (what a click can pick), bottom-left of the viewport. */
 .sel-filters {
-  position: absolute;
-  left: 12px;
-  bottom: 14px;
   display: flex;
   flex-direction: column;
   gap: 4px;
-  z-index: 15;
 }
 
 .sel-filters-label {
@@ -503,6 +583,85 @@
   color: var(--accent-palest);
   border-color: var(--accent);
   background: rgba(var(--hud-accent-rgb), 0.9);
+}
+
+/* The funnel button that stands in for the chips on a phone (below). */
+.sel-filters .sel-filters-toggle {
+  display: none;
+  align-items: center;
+  gap: 4px;
+  align-self: flex-start;
+  padding: 6px 8px;
+  color: var(--text-4);
+  text-transform: none;
+}
+
+.sel-filters .sel-filters-toggle.open,
+.sel-filters .sel-filters-toggle.filtered {
+  color: var(--accent-palest);
+  border-color: var(--accent);
+  background: rgba(var(--hud-accent-rgb), 0.9);
+}
+
+.sel-filters-count {
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Phones (portrait, or landscape via the height test): the chips are rarely
+   changed and took a whole row of the bottom dock, so they collapse behind the
+   funnel button and open as a popover above it. */
+@media (max-width: 600px), (max-height: 500px) {
+  .sel-filters {
+    position: relative;
+  }
+
+  /* Open, the popover overhangs the right column (measure box and section
+     strip) and can reach the isolate banner. Those are flex items of the dock
+     with their own z-index (section strip 15, isolate banner 20), so it has to
+     sit above both. */
+  .sel-filters.open {
+    z-index: 25;
+  }
+
+  .sel-filters .sel-filters-toggle {
+    display: inline-flex;
+  }
+
+  .sel-filters > .sel-filters-label,
+  .sel-filters > .sel-filters-row {
+    display: none;
+  }
+
+  .sel-filters.open > .sel-filters-label,
+  .sel-filters.open > .sel-filters-row {
+    display: flex;
+  }
+
+  /* The popover: label + chips in a panel just above the button, so opening
+     it doesn't reflow the rest of the dock. */
+  .sel-filters.open > .sel-filters-label {
+    position: absolute;
+    left: 10px;
+    bottom: calc(100% + 40px);
+    white-space: nowrap;
+    z-index: 1;
+  }
+
+  .sel-filters.open > .sel-filters-row {
+    position: absolute;
+    left: 0;
+    bottom: calc(100% + 6px);
+    padding: 26px 8px 8px;
+    background: rgba(var(--hud-rgb), 0.92);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    backdrop-filter: blur(4px);
+  }
+
+  .sel-filters.open > .sel-filters-row button {
+    padding: 6px 12px;
+  }
 }
 
 .sketch-start {

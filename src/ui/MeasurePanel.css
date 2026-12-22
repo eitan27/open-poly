@@ -1,9 +1,9 @@
-/* The passive measure box (MeasurePanel), bottom right of the view. */
+/* The passive measure box (MeasurePanel), bottom right of the view — placed by
+   .viewport-hud-right, above the section-view strip when that is on. */
 .selection-info {
-  position: absolute;
-  right: 12px;
-  bottom: 12px;
   min-width: 150px;
+  max-width: 100%;
+  box-sizing: border-box;
   padding: 8px 12px;
   font-size: 12px;
   background: rgba(var(--hud-rgb), 0.88);
