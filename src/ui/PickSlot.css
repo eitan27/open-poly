@@ -465,11 +465,19 @@
    lets clicks through to the canvas; only its children catch them. */
 .viewport-hud-bottom {
   position: absolute;
+  /* Spans from just under the Home / section / perspective buttons
+     (.view-reset: top 176px, 30px tall) to the bottom, so on a short viewport
+     (phone in landscape) the right column is capped below them instead of
+     growing over them. Content packs to the bottom (align-content below). */
+  top: 218px;
   left: 12px;
   right: 12px;
   bottom: 12px;
   display: flex;
   flex-wrap: wrap-reverse;
+  /* wrap-reverse flips the cross axis, so flex-start packs lines at the
+     bottom. */
+  align-content: flex-start;
   /* Under wrap-reverse the cross axis runs bottom-up, so flex-start is the
      bottom edge: every group sits on the viewport's bottom line. */
   align-items: flex-start;
@@ -483,6 +491,13 @@
   pointer-events: auto;
 }
 
+/* Keep the isolate banner off the edges: with space-between alone it slid to
+   the right edge when the right column was empty, and to the left edge when the
+   filters were hidden (mid-pick). */
+.viewport-hud-bottom > .isolate-banner {
+  margin-inline: auto;
+}
+
 /* Right-hand column: measure readout above the section-view strip. Pushed right
    with an auto margin so it stays right even when it wraps onto its own line. */
 .viewport-hud-right {
@@ -492,7 +507,28 @@
   gap: 6px;
   margin-left: auto;
   max-width: 100%;
+  max-height: 100%;
   min-width: 0;
+}
+
+/* The measure readout is the part of the column that gives way when height
+   runs out: it scrolls rather than pushing the column into the view buttons. */
+.viewport-hud-right > .selection-info {
+  min-height: 0;
+  overflow-y: auto;
+}
+
+/* Short viewports (a phone in landscape): stacking the measure box on the
+   section strip leaves it almost no height under the view buttons, so put the
+   two side by side instead. */
+@media (max-height: 500px) {
+  .viewport-hud-right {
+    flex-direction: row;
+    flex-wrap: wrap-reverse;
+    /* Bottom edge, under wrap-reverse (see .viewport-hud-bottom). */
+    align-items: flex-start;
+    justify-content: flex-end;
+  }
 }
 
 .viewport-hud-right:empty {
@@ -569,10 +605,12 @@
     position: relative;
   }
 
-  /* Open, the popover overhangs the measure box in the right column; keep it
-     on top. */
+  /* Open, the popover overhangs the right column (measure box and section
+     strip) and can reach the isolate banner. Those are flex items of the dock
+     with their own z-index (section strip 15, isolate banner 20), so it has to
+     sit above both. */
   .sel-filters.open {
-    z-index: 2;
+    z-index: 25;
   }
 
   .sel-filters .sel-filters-toggle {
