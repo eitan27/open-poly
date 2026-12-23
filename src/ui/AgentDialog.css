@@ -8,7 +8,22 @@
   padding: 0;
 }
 
+/* No last line of a single word. */
+.agent-dialog p,
+.agent-dialog li,
+.agent-ask p {
+  text-wrap: pretty;
+}
+.agent-dialog .agent-subtitle {
+  margin: -6px 0 14px;
+}
+
+/* A connected agent stands out from the instructions below it, in the colours
+   of its badge in the top bar. */
 .agent-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
   list-style: none;
   margin: 0 0 12px;
   padding: 0;
@@ -16,12 +31,18 @@
 .agent-list li {
   display: flex;
   align-items: center;
-  justify-content: space-between;
   gap: 12px;
-  padding: 8px 0;
-  border-bottom: 1px solid var(--border);
+  padding: 10px 12px;
+  background: var(--accent-surface-2);
+  border: 1px solid var(--accent-border);
+  border-radius: 8px;
+}
+.agent-list-icon {
+  display: flex;
+  color: var(--accent-bright);
 }
 .agent-list-name {
+  flex: 1;
   display: flex;
   flex-direction: column;
   min-width: 0;

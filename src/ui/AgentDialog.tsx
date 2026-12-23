@@ -135,9 +135,15 @@ export function AgentDialog({ link, available, onClaim, onClose }: DialogProps) 
 
       {relay && (
         <>
+          <p className="share-note agent-subtitle">
+            Agents stay connected, across restarts too, until you disconnect them.
+          </p>
           <ul className="agent-list">
             {link.agents.map((a) => (
               <li key={a.id}>
+                <span className="agent-list-icon">
+                  <AgentIcon />
+                </span>
                 <span className="agent-list-name">
                   <strong>{agentName(a)}</strong>
                   <span className="share-note">
@@ -153,10 +159,11 @@ export function AgentDialog({ link, available, onClaim, onClose }: DialogProps) 
           {link.status !== "connected" ? (
             <p>Reconnecting to Open Poly's server…</p>
           ) : link.driver ? (
-            <p>
-              Agents work in this tab, on whichever document is open. You can undo anything they change in it.
-              {link.lastCall && ` Last command: ${link.lastCall.tool}, ${timeAgo(link.lastCall.at)}.`}
-            </p>
+            link.lastCall && (
+              <p className="share-note">
+                Last command: {link.lastCall.tool}, {timeAgo(link.lastCall.at)}
+              </p>
+            )
           ) : (
             <p className="agent-row">
               Agents are working in another tab: they use one at a time, and a newly opened tab takes over.
@@ -165,7 +172,6 @@ export function AgentDialog({ link, available, onClaim, onClose }: DialogProps) 
               </button>
             </p>
           )}
-          <p className="share-note">Agents stay connected, across restarts too, until you disconnect them.</p>
           {/* Also the way out when the server, which knows who they are, can't be
               reached. */}
           {(link.agents.length !== 1 || link.status !== "connected") && (
