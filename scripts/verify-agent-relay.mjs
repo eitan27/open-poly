@@ -149,9 +149,10 @@ check("a failed operation is an error result", bad.isError === true && /not_foun
 await shot(one, "connected");
 
 // --- the stateless 2026-07-28 protocol, by hand ------------------------------------
-const modern = (method, params, headers = {}) =>
+const modern = (method, params, headers = {}, signal) =>
   fetch(`${ORIGIN}/mcp`, {
     method: "POST",
+    signal,
     headers: {
       authorization: `Bearer ${robo.saved.tokens.access_token}`,
       "content-type": "application/json",
@@ -178,6 +179,34 @@ check("a stateless tools/call works", (await modernCall.json()).result?.resultTy
 check(
   "…and mismatched headers are refused",
   (await modern("tools/call", { name: "list_documents" }, { "mcp-name": "x" })).status === 400,
+);
+
+// It cancels by dropping the request. Keep the tab too busy to start any. (Drop
+// them within a second, before the answer starts: after that, wrangler's dev
+// proxy hides it from the relay. The bare runtime doesn't.)
+const add = (name, signal) =>
+  modern(
+    "tools/call",
+    { name: "add_primitive", arguments: { kind: "box", name } },
+    { "mcp-name": "add_primitive" },
+    signal,
+  );
+const busy = one.evaluate(() => {
+  const until = performance.now() + 5000;
+  while (performance.now() < until);
+});
+const kept = add("Kept");
+await new Promise((r) => setTimeout(r, 500));
+const drop = new AbortController();
+const dropped = [1, 2, 3].map((i) => add(`Dropped${i}`, drop.signal).catch((e) => e.name));
+await new Promise((r) => setTimeout(r, 400));
+drop.abort();
+await Promise.all([busy, kept, ...dropped]);
+const built = JSON.parse(textOf(await call("get_scene_summary"))).bodies.map((b) => b.name);
+check(
+  "requests an agent drops aren't built",
+  built.includes("Kept") && !built.some((n) => n.startsWith("Dropped")),
+  built.join(", "),
 );
 
 // --- several tabs -------------------------------------------------------------------

@@ -39,6 +39,8 @@ export interface McpHost {
 export interface CallId {
   session: string | null;
   request: string | number;
+  /** Fires when the agent drops the request (see `untilDropped`). */
+  signal?: AbortSignal;
 }
 
 interface Rpc {
@@ -93,6 +95,41 @@ function headerProblem(headers: Headers, version: string, rpc: Rpc): string | nu
   if (named !== undefined && decodeHeader(headers.get("mcp-name")) !== named)
     return "Mcp-Name header doesn't match the request";
   return null;
+}
+
+/** How often a waiting answer is checked on. */
+const BEAT = 1000;
+
+/** Answer with `work`, or call `drop` if the agent hangs up first. The runtime
+ *  doesn't tell a Durable Object that a request was dropped. But a streamed
+ *  answer is cancelled once writing to it fails, so one that takes a while
+ *  starts with spaces, which JSON allows. */
+async function untilDropped(work: Promise<Response>, drop: () => void): Promise<Response> {
+  let beat: ReturnType<typeof setInterval> | undefined;
+  const slow = new Promise<null>((resolve) => (beat = setInterval(() => resolve(null), BEAT)));
+  const quick = await Promise.race([work, slow]);
+  clearInterval(beat);
+  if (quick) return quick;
+  const text = new TextEncoder();
+  let open = true;
+  const body = new ReadableStream<Uint8Array>({
+    start(stream) {
+      beat = setInterval(() => stream.enqueue(text.encode(" ")), BEAT);
+      void work.then(async (res) => {
+        clearInterval(beat);
+        const answer = await res.text();
+        if (!open) return;
+        stream.enqueue(text.encode(answer));
+        stream.close();
+      });
+    },
+    cancel() {
+      open = false;
+      clearInterval(beat);
+      drop();
+    },
+  });
+  return new Response(body, { headers: { "content-type": "application/json", "cache-control": "no-store" } });
 }
 
 export async function handleMcp(headers: Headers, bodyText: string, host: McpHost): Promise<Response> {
@@ -188,7 +225,13 @@ export async function handleMcp(headers: Headers, bodyText: string, host: McpHos
       const { name, arguments: args = {} } = params;
       if (typeof name !== "string" || !isObject(args)) return bad("tools/call needs a name and an arguments object");
       if (m && !m.tools.some((t) => t.name === name)) return bad(`Unknown tool: ${name}`);
-      return result((await host.callTool(name, args, { session, request: id })) as Record<string, unknown>);
+      const call = async (signal?: AbortSignal) =>
+        result((await host.callTool(name, args, { session, request: id, signal })) as Record<string, unknown>);
+      // Dropping the request is how a 2026-07-28 client cancels. For older ones
+      // a lost connection isn't a cancel: they send a notification.
+      if (!modern) return call();
+      const dropped = new AbortController();
+      return untilDropped(call(dropped.signal), () => dropped.abort());
     }
     case "resources/list":
       return cacheable({ resources: m ? [m.guide.resource] : [] });

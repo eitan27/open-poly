@@ -276,6 +276,34 @@ describe("OAuth", () => {
     expect((await mcp(second.access_token, rpc("ping"))).status).toBe(401);
   });
 
+  it("ends the grant when two parties turn out to be renewing it", async () => {
+    vi.useFakeTimers({ now: Date.now(), toFake: ["Date"] });
+    const pass = (ms: number) => vi.setSystemTime(Date.now() + ms);
+    const first = await connect();
+    const renew = async (t: string) => (await (await refresh(t)).json()) as Tokens;
+    // A thief trades a copy, and lies low until the agent has moved on.
+    const thief = await renew(first.refresh_token);
+    pass(3600_000);
+    const own = await renew(first.refresh_token);
+    expect((await mcp(own.access_token, rpc("ping"))).status).toBe(200);
+    pass(3600_000);
+    expect((await refresh(thief.refresh_token)).status).toBe(400);
+    expect((await refresh(own.refresh_token)).status).toBe(400);
+  });
+
+  it("lets two surfaces of one agent renew at the same moment, and an idle one much later", async () => {
+    vi.useFakeTimers({ now: Date.now(), toFake: ["Date"] });
+    const first = await connect();
+    const [a, b] = [
+      (await (await refresh(first.refresh_token)).json()) as Tokens,
+      (await (await refresh(first.refresh_token)).json()) as Tokens,
+    ];
+    for (const t of [a, b]) expect((await mcp(t.access_token, rpc("ping"))).status).toBe(200);
+    vi.setSystemTime(Date.now() + 40 * 24 * 3600_000);
+    await connect(); // another agent's sign-in clears out what's long retired
+    for (const t of [a, b]) expect((await refresh(t.refresh_token)).status).toBe(200);
+  });
+
   it("disconnects one agent, or all, and forgets an empty pairing", async () => {
     const a = await connect();
     const b = await connect();
@@ -412,6 +440,30 @@ describe("tool calls", () => {
     expect(tab.cancelled).toEqual([tab.requests[0].id]);
     tab.answer("done");
     expect(await (await theirs).text()).toContain("done");
+  });
+
+  it("are dropped when a 2026-07-28 agent hangs up while waiting", async () => {
+    const { access_token } = await connect();
+    const tab = (await object()).tab("t");
+    const start = () =>
+      mcp(
+        access_token,
+        rpc("tools/call", {
+          name: "add_box",
+          arguments: {},
+          _meta: { "io.modelcontextprotocol/protocolVersion": "2026-07-28" },
+        }),
+        { "mcp-protocol-version": "2026-07-28", "mcp-method": "tools/call", "mcp-name": "add_box" },
+      );
+    // Slow calls start their answer before it's there…
+    const slow = await start();
+    tab.answer("done");
+    expect(await slow.json()).toMatchObject({ result: { content: [{ text: "done" }] } });
+    expect(tab.cancelled).toEqual([]);
+    // …so that hanging up is noticed.
+    const dropped = await start();
+    await dropped.body!.cancel();
+    expect(tab.cancelled).toEqual([tab.requests[1].id]);
   });
 
   it("are dropped when their agent is disconnected, and nobody else's are", async () => {

@@ -180,7 +180,8 @@ There are no secrets. Without the `RELAY` binding it's all off, and the app
 hides the button.
 
 1. **Let CI deploy the Worker:** Cloudflare dashboard → My Profile → API Tokens
-   → the token CI uses → add **Account · Workers Scripts · Edit**.
+   → the token CI uses → add **Account · Workers Scripts · Edit**. (A Workers
+   role limited to editing isn't enough: the first deploy creates the Worker.)
 2. **Deploy it:** happens on every push to `main`. To do it from a branch:
    GitHub → Actions → CI → Run workflow, tick "Deploy the agent relay". (Or, from
    a checkout: `npx wrangler deploy --config relay/wrangler.toml`.)
@@ -189,7 +190,8 @@ hides the button.
    `AgentRelay`. Do it for Production and for Preview: previews share the one
    relay. It takes effect on the next deployment.
 4. **Limit abuse:** openpoly.dev → Security → WAF → Rate limiting rules: by IP,
-   on `/mcp` and `/api/agent/*`, about 100 requests in 10 seconds. Hosted agents
+   on `/mcp` and `/api/agent/*`, about 100 requests in 10 seconds. (The free
+   plan has one such rule, so put both paths in it.) Hosted agents
    call from shared addresses, so don't go much lower. The relay also limits
    each browser's agents to 10 requests a second.
 

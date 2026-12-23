@@ -85,8 +85,10 @@ interface TokenRecord {
   createdAt: number;
   /** Access tokens only. */
   exp?: number;
-  /** The refresh token it replaced, until this one is first used. */
+  /** The refresh token it replaced, until its pair is first used. */
   parent?: string;
+  /** Shared by the access and refresh token issued together. */
+  pair: string;
   /** A refresh token whose replacement is in use. */
   retiredAt?: number;
 }
@@ -175,7 +177,7 @@ export class Relay {
       this.removeGrants(grant.id);
       return invalid("the refresh token was already used");
     }
-    this.retireParent(hash, old);
+    if (!this.inUse(old)) return invalid("the refresh token was already used");
     return this.issue(pairing, grant, hash);
   }
 
@@ -204,7 +206,7 @@ export class Relay {
     if (!token || !grant || (token.exp ?? 0) < this.now() || grant.resource !== resource) {
       return json(401, { error: "invalid_token" });
     }
-    this.retireParent(hash, token);
+    if (!this.inUse(token)) return json(401, { error: "invalid_token" });
     if (!this.takeRate()) {
       const res = rpcError(429, null, -32000, "Too many requests: slow down.");
       res.headers.set("retry-after", "1");
@@ -355,7 +357,7 @@ export class Relay {
     }
     const access = randomToken();
     const refresh = randomToken();
-    const common = { grantId: grant.id, createdAt: now, ...(parent ? { parent } : {}) };
+    const common = { grantId: grant.id, createdAt: now, pair: randomToken(9), ...(parent ? { parent } : {}) };
     const [accessHash, refreshHash] = await Promise.all([sha256Hex(access), sha256Hex(refresh)]);
     if (!store.get(`grant:${grant.id}`)) return json(400, { error: "invalid_grant" }); // disconnected meanwhile
     store.put(`token:${accessHash}`, { kind: "access", exp: now + ACCESS_TTL, ...common } satisfies TokenRecord);
@@ -372,16 +374,30 @@ export class Relay {
 
   /** A token is in use, so the refresh token it came from has done its job.
    *  Not before: if the answer carrying the new ones was lost, the agent must
-   *  be able to ask again with the old. */
-  private retireParent(hash: string, token: TokenRecord): void {
-    if (!token.parent) return;
+   *  be able to ask again with the old. That can leave several replacements for
+   *  one token, of which only one should ever come into use. A second one long
+   *  after means two parties are renewing the same access, so somebody has a
+   *  copy, and there's no telling who: end the grant. Returns false then. */
+  private inUse(token: TokenRecord): boolean {
+    if (!token.parent) return true;
     const { store } = this.host;
+    const now = this.now();
     const parent = store.get<TokenRecord>(`token:${token.parent}`);
-    if (parent && parent.retiredAt === undefined) {
-      store.put(`token:${token.parent}`, { ...parent, retiredAt: this.now() } satisfies TokenRecord);
+    // Two surfaces of one agent may renew at the same moment. (Twice the grace:
+    // a retired token can still be traded within it, and the result needs time
+    // to come into use.) No parent = retired so long ago that it's forgotten.
+    const late = !parent || (parent.retiredAt !== undefined && now - parent.retiredAt > 2 * RETIRED_GRACE);
+    if (late) {
+      this.removeGrants(token.grantId);
+      return false;
     }
-    const { parent: _used, ...rest } = token;
-    store.put(`token:${hash}`, rest satisfies TokenRecord);
+    if (parent.retiredAt === undefined) {
+      store.put(`token:${token.parent}`, { ...parent, retiredAt: now } satisfies TokenRecord);
+    }
+    for (const [key, { parent: _used, ...t }] of store.list<TokenRecord>("token:")) {
+      if (t.pair === token.pair) store.put(key, t satisfies TokenRecord);
+    }
+    return true;
   }
 
   private manifest(): Manifest | undefined {
@@ -437,6 +453,7 @@ export class Relay {
       );
     }
 
+    const { signal } = call;
     const { store } = this.host;
     const key = `document:${grant.id}`;
     const known = store.get<string>(key);
@@ -444,9 +461,12 @@ export class Relay {
     const { result, documentId } = await new Promise<ToolOutcome>((resolve) => {
       const done = (outcome: ToolOutcome) => {
         clearTimeout(timer);
+        signal?.removeEventListener("abort", dropped);
         this.pending.delete(id);
         resolve(outcome);
       };
+      const dropped = () => this.abandon((p) => p.done === done, "Cancelled.");
+      signal?.addEventListener("abort", dropped);
       const timer = setTimeout(
         () =>
           this.abandon(

@@ -18,7 +18,8 @@ The rest of this document is the original design. Where the code differs:
   It's kept in localStorage, which tells the browser's other tabs by itself.
 - **Refresh tokens don't expire**, because a connection lasts until it's
   disconnected. One is retired when its replacement is first used, so an agent
-  that lost the answer can ask again. Replaying a retired one ends the grant.
+  that lost the answer can ask again. Replaying a retired one ends the grant, and so does a
+  second replacement for one token coming into use later than the first.
 - **The tab answers with finished MCP content**, so the relay knows nothing about
   individual tools. The size guard and image scaling are in the tab too
   (`relayTools.ts`). Every call has the same 120 s limit.
@@ -31,7 +32,10 @@ The rest of this document is the original design. Where the code differs:
 - **Stop means stop:** cancelling a call, disconnecting its agent, or losing the
   tab's connection drops the calls the tab hasn't started. To tell conversations'
   calls apart, `initialize` hands out an `Mcp-Session-Id`; it's only a label. A
-  2026-07-28 client cancels by dropping the HTTP request, which isn't noticed.
+  2026-07-28 client cancels by dropping the HTTP request. The runtime doesn't
+  tell a DO that (`request.signal` never fires there, whatever the flags), so an
+  answer that takes over a second is streamed with leading spaces, and the
+  stream is cancelled when the agent has gone.
 - **App-link redirects** show their whole address on the consent page, and ones
   that open a browser are refused.
 - **`report_issue`** files nothing over the relay: it points to the 🐞 dialog.
