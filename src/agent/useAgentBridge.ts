@@ -47,7 +47,7 @@ import {
 } from "./relayProtocol";
 import { forgetPairing, pairingSecret, settleDisconnects, subscribePairing } from "./pairing";
 import { buildManifest } from "./relayManifest";
-import { runRelayTool } from "./relayTools";
+import { relayRunner } from "./relayTools";
 import { narrowSummary } from "./summaryFilter";
 import type { AssemblyAgentState } from "./assemblySummary";
 import type { AssemblyDoc } from "../assembly/types";
@@ -137,6 +137,9 @@ export interface AgentBridge {
 
 /** Well inside the idle limits of the proxies on the way. */
 const PING_EVERY_MS = 50_000;
+/** Each try costs the site a request out of a daily allowance, and a relay that
+ *  is switched off or over its limit can stay away for hours. */
+const RELAY_MAX_BACKOFF_MS = 5 * 60_000;
 
 /** Whether this instance is running locally (so the agent bridge, which dials a
  *  hub on 127.0.0.1, is worth starting). True for the Vite dev server and for a
@@ -281,6 +284,7 @@ export function useAgentBridge(deps: BridgeDeps): AgentBridge {
     // only if it was here before: other tabs reconnect at the same moment.
     let driver = true;
     let sentManifest = false;
+    const run = relayRunner({ handleApply, handleRead, openDocument: () => ctx.documents.info().id });
     const patch = (p: Partial<AgentLink>) => setLink((l) => ({ ...l, via: "relay", ...p }));
     const client = new BridgeClient<RelayRequest>({
       url: url.href,
@@ -293,8 +297,7 @@ export function useAgentBridge(deps: BridgeDeps): AgentBridge {
       }),
       onRequest: (req) => {
         patch({ lastCall: { agent: req.agent, tool: req.payload.name, at: Date.now() } });
-        const openDocument = () => ctx.documents.info().id;
-        return runRelayTool(req.payload, { handleApply, handleRead, openDocument }, req.documentId);
+        return run(req);
       },
       onMessage: (msg) => {
         if (msg.type !== "state") return;
@@ -309,6 +312,7 @@ export function useAgentBridge(deps: BridgeDeps): AgentBridge {
         if (status !== "connected") sentManifest = false;
         patch({ status });
       },
+      maxBackoffMs: RELAY_MAX_BACKOFF_MS,
       ping: { text: RELAY_PING, everyMs: PING_EVERY_MS },
       final: { code: CLOSE_UNPAIRED, then: () => forgetPairing(secret) },
     });

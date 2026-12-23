@@ -11,7 +11,7 @@
 import { publicOrigin } from "../drive/broker";
 import { loadClient, readUpTo, redirectLabel, redirectMatches, registerClient } from "./clients";
 import { parseCredential, pairingId, sha256B64url } from "./tokens";
-import { rpcError } from "./mcp";
+import { interrupted } from "./mcp";
 import { RELAY_KEY_PREFIX } from "../../src/agent/relayProtocol";
 import type { Approval } from "./relay";
 
@@ -143,12 +143,7 @@ export async function handleMcpRequest(request: Request, env: AgentEnv): Promise
     } as RequestInit);
   } catch {
     // The relay restarted halfway (a deploy), or can't be reached.
-    return rpcError(
-      500,
-      null,
-      -32603,
-      "The connection to Open Poly was interrupted. A change may or may not have been made: call get_scene_summary before trying it again.",
-    );
+    return interrupted();
   }
   return res.status === 401 ? unauthorized(true) : res;
 }

@@ -2,7 +2,7 @@
 // and reads as the local bridge, answered as finished MCP content and fitted to
 // what remote agents accept in one result.
 import { TOOL_DEFS, textResult, toolPayload, toToolResult, type ToolResult } from "./mcpTools";
-import type { ToolOutcome } from "./relayProtocol";
+import type { RelayRequest, ToolOutcome } from "./relayProtocol";
 
 /** Remote clients cap a result (~150,000 characters at the ones that say). */
 export const MAX_TEXT = 140_000;
@@ -53,6 +53,27 @@ export async function runRelayTool(
     result = { ...result, content: [note, ...result.content] };
   }
   return { result, documentId: SWITCHES.has(tool.target) ? openDocument() : documentId };
+}
+
+/** Runs a tab's calls in turn, keeping up with agents that send several at
+ *  once. All of those carry the document known when they were sent, so after a
+ *  new_document among them, the rest would seem to be meant for the old one. */
+export function relayRunner(handlers: ToolHandlers) {
+  /** By conversation: its calls still sent for `from` belong in `to`. */
+  const moves = new Map<string, { from: string | undefined; to: string }>();
+  return async ({ payload, documentId: from, conversation }: RelayRequest): Promise<ToolOutcome> => {
+    if (conversation === undefined) return runRelayTool(payload, handlers, from);
+    const move = moves.get(conversation);
+    // The relay has caught up.
+    if (move && move.from !== from) moves.delete(conversation);
+    const known = move && move.from === from ? move.to : from;
+    const outcome = await runRelayTool(payload, handlers, known);
+    const switched = SWITCHES.has(byName.get(payload.name)?.target ?? "");
+    if (switched && outcome.documentId !== undefined && !(outcome.result as ToolResult).isError) {
+      moves.set(conversation, { from, to: outcome.documentId });
+    }
+    return outcome;
+  };
 }
 
 async function fit(name: string, result: ToolResult): Promise<ToolResult> {

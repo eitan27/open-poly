@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 // What the tab does with requests nobody is waiting for any more.
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { BridgeClient, type BridgeRequest } from "./bridgeClient";
@@ -58,5 +59,81 @@ describe("BridgeClient", () => {
     finish();
     await idle();
     expect(ran).toEqual(["1"]);
+  });
+});
+
+describe("reconnecting", () => {
+  const MAX = 5 * 60_000;
+  let tries: number;
+  let client: BridgeClient;
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.spyOn(Math, "random").mockReturnValue(0.5); // waits exactly the backoff
+    tries = 0;
+    class Counting extends FakeWebSocket {
+      constructor() {
+        super();
+        tries++;
+      }
+    }
+    vi.stubGlobal("WebSocket", Counting);
+    client = new BridgeClient({ url: "ws://x", hello: () => ({}), onRequest: () => null, maxBackoffMs: MAX });
+    client.start();
+    return () => {
+      client.close();
+      vi.restoreAllMocks();
+      vi.useRealTimers();
+    };
+  });
+  const drop = () => FakeWebSocket.last.onclose?.({ code: 1006 });
+  /** Fail `n` times in a row, waiting out each delay. */
+  const fail = (n: number) => {
+    for (let i = 0; i < n; i++) {
+      drop();
+      vi.advanceTimersByTime(MAX);
+    }
+  };
+
+  it("slows down to one try per maximum wait, and never gives up", () => {
+    fail(20);
+    expect(tries).toBe(21);
+    drop();
+    vi.advanceTimersByTime(MAX - 1);
+    expect(tries).toBe(21);
+    vi.advanceTimersByTime(1);
+    expect(tries).toBe(22);
+  });
+
+  it("tries at once when the tab is shown or the network returns, but only if it's waiting", () => {
+    fail(20);
+    document.dispatchEvent(new Event("visibilitychange"));
+    expect(tries).toBe(21); // still busy with the last try
+    drop();
+    document.dispatchEvent(new Event("visibilitychange"));
+    expect(tries).toBe(22);
+    drop();
+    window.dispatchEvent(new Event("online"));
+    expect(tries).toBe(23);
+    drop();
+    vi.advanceTimersByTime(1000); // and quickly again if that was too early
+    expect(tries).toBe(24);
+    client.close();
+    window.dispatchEvent(new Event("online"));
+    expect(tries).toBe(24);
+  });
+
+  it("starts afresh after a connection that lasted, not one that was closed at once", () => {
+    fail(20);
+    FakeWebSocket.last.onopen?.();
+    drop();
+    vi.advanceTimersByTime(1000);
+    expect(tries).toBe(21);
+    vi.advanceTimersByTime(MAX);
+    expect(tries).toBe(22);
+    FakeWebSocket.last.onopen?.();
+    vi.advanceTimersByTime(60_000);
+    drop();
+    vi.advanceTimersByTime(1000);
+    expect(tries).toBe(23);
   });
 });

@@ -525,9 +525,10 @@ tab and answers back, and stores no document data.
 - **All tabs stay connected and one drives.** A newly opened tab takes over;
   others offer "Use this tab"; when the driver closes, the previous one resumes.
 - **An agent can't carry on in another document unawares.** The relay remembers
-  which document each agent last worked in and sends its id with each call. If
-  another is open, the tab refuses the agent's changes until it has read
-  something there.
+  which document each of an agent's conversations last worked in and sends its id
+  with each call. If another is open, the tab refuses the agent's changes until it
+  has read something there. Clients that send no `Mcp-Session-Id` (2026-07-28 has
+  none) can't be told apart by conversation, so for them it's per agent.
 - **Stop means stop:** cancelling a call, disconnecting its agent or losing the
   tab drops the calls the tab hasn't started. `Mcp-Session-Id` is only a label,
   to tell conversations' calls apart. A 2026-07-28 client cancels by dropping the

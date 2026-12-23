@@ -109,6 +109,8 @@ export interface RelayRequest {
   payload: { name: string; arguments: Record<string, unknown> };
   /** The calling agent's name. */
   agent: string;
+  /** Which of its conversations this is, if it says; else the same for all. */
+  conversation?: string;
   /** The document it last worked in (ToolOutcome.documentId), in any tab. The
    *  tab won't let it change another one before it has read something there. */
   documentId?: string;

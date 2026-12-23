@@ -4,7 +4,7 @@
 //
 // There is one per pairing, named after the SHA-256 of the pairing secret that
 // only the browser holds. It keeps the browser's tabs' WebSockets, the agents
-// it approved, their tokens (hashed), and the id of the document each last
+// it approved, their tokens (hashed), and the ids of the documents each last
 // worked in. It never stores anything from a model: calls and results pass
 // through memory only.
 //
@@ -79,6 +79,11 @@ interface Pending {
   call: CallId;
   done: (outcome: ToolOutcome) => void;
 }
+/** The document a conversation last worked in, and since when. */
+interface PlaceRecord {
+  id: string;
+  at: number;
+}
 interface TokenRecord {
   kind: "access" | "refresh";
   grantId: string;
@@ -104,6 +109,8 @@ const RETIRED_KEEP = 30 * 24 * 60 * 60_000;
 const UNFINISHED_TTL = 10 * 60_000;
 /** Every client allows more than this for a tool call, or sets its own limit. */
 export const CALL_TIMEOUT = 120_000;
+/** Conversations per agent whose document is remembered; the oldest go first. */
+export const MAX_PLACES = 50;
 const RATE_PER_SECOND = 10;
 const RATE_BURST = 30;
 
@@ -337,6 +344,7 @@ export class Relay {
     if (id !== undefined) {
       store.delete(`grant:${id}`);
       store.delete(`document:${id}`);
+      for (const [key] of store.list(`document:${id}:`)) store.delete(key);
       for (const [key, t] of store.list<TokenRecord>("token:")) if (t.grantId === id) store.delete(key);
       if (this.paired()) {
         this.broadcast();
@@ -454,9 +462,7 @@ export class Relay {
     }
 
     const { signal } = call;
-    const { store } = this.host;
-    const key = `document:${grant.id}`;
-    const known = store.get<string>(key);
+    const known = this.placeOf(grant.id, call.session);
     const id = randomToken(12);
     const { result, documentId } = await new Promise<ToolOutcome>((resolve) => {
       const done = (outcome: ToolOutcome) => {
@@ -482,14 +488,37 @@ export class Relay {
         kind: "tool",
         payload: { name, arguments: args },
         agent: grant.name,
+        conversation: `${grant.id}:${call.session ?? ""}`,
         ...(known === undefined ? {} : { documentId: known }),
       });
       if (!sent) done(failed("The Open Poly tab has just closed. Ask the user to open it again."));
     });
-    if (typeof documentId === "string" && documentId !== known && store.get(`grant:${grant.id}`)) {
-      store.put(key, documentId.slice(0, 64));
-    }
+    if (typeof documentId === "string") this.savePlace(grant.id, call.session, documentId.slice(0, 64));
     return isToolResult(result) ? result : errorResult("The Open Poly tab sent an unreadable answer.");
+  }
+
+  /** The document a conversation last worked in. One the relay hasn't seen
+   *  before (or a client that doesn't label them) goes by the agent's latest. */
+  private placeOf(grantId: string, session: string | null): string | undefined {
+    const { store } = this.host;
+    const own = session === null ? undefined : store.get<PlaceRecord>(placeKey(grantId, session))?.id;
+    return own ?? store.get<string>(`document:${grantId}`);
+  }
+
+  private savePlace(grantId: string, session: string | null, documentId: string): void {
+    const { store } = this.host;
+    if (!store.get(`grant:${grantId}`)) return; // disconnected meanwhile
+    const latest = `document:${grantId}`;
+    if (store.get<string>(latest) !== documentId) store.put(latest, documentId);
+    if (session === null) return;
+    const key = placeKey(grantId, session);
+    const old = store.get<PlaceRecord>(key);
+    if (old?.id === documentId) return;
+    store.put(key, { id: documentId, at: this.now() } satisfies PlaceRecord);
+    if (old) return;
+    const others = store.list<PlaceRecord>(`${latest}:`).filter(([k]) => k !== key);
+    others.sort(([, a], [, b]) => b.at - a.at);
+    for (const [k] of others.slice(MAX_PLACES - 1)) store.delete(k);
   }
 
   /** A token bucket: bursts are fine, a runaway loop isn't. */
@@ -504,6 +533,9 @@ export class Relay {
 }
 
 const attachment = (s: RelaySocket) => (s.deserializeAttachment() ?? undefined) as Attachment | undefined;
+
+/** The session label is the client's to choose, so its length is limited. */
+const placeKey = (grantId: string, session: string) => `document:${grantId}:${session.slice(0, 64)}`;
 
 const isToolResult = (r: unknown): r is { content: unknown[] } =>
   typeof r === "object" && r !== null && Array.isArray((r as { content?: unknown }).content);

@@ -31,12 +31,16 @@ export interface BridgeClientOptions<R extends BridgeRequest = BridgeRequest> {
   /** Keep the connection alive: send this text every so often, and treat
    *  silence in return as a dead connection. */
   ping?: { text: string; everyMs: number };
+  /** The longest wait between tries (default 10 s). */
+  maxBackoffMs?: number;
   /** A close code that means "don't come back", and what to do then. */
   final?: { code: number; then: () => void };
 }
 
 const MIN_BACKOFF = 1000;
 const MAX_BACKOFF = 10000;
+/** A connection that lasted this long worked; the next loss starts afresh. */
+const STABLE_MS = 30_000;
 
 export class BridgeClient<R extends BridgeRequest = BridgeRequest> {
   private ws: WebSocket | null = null;
@@ -44,6 +48,7 @@ export class BridgeClient<R extends BridgeRequest = BridgeRequest> {
   private backoff = MIN_BACKOFF;
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   private closed = false;
+  private openedAt = Infinity;
   // Serial request pipeline: requests append here and drain one at a time.
   private queue: R[] = [];
   private draining = false;
@@ -54,12 +59,15 @@ export class BridgeClient<R extends BridgeRequest = BridgeRequest> {
   /** Begin connecting (and auto-reconnecting until `close()`). */
   start(): void {
     this.closed = false;
+    window.addEventListener("online", this.onOnline);
+    document.addEventListener("visibilitychange", this.onVisible);
     this.connect();
   }
 
   /** Stop for good — no further reconnects. */
   close(): void {
     this.closed = true;
+    this.stopListening();
     if (this.reconnectTimer) clearTimeout(this.reconnectTimer);
     this.reconnectTimer = null;
     this.queue = [];
@@ -92,7 +100,7 @@ export class BridgeClient<R extends BridgeRequest = BridgeRequest> {
     this.ws = ws;
 
     ws.onopen = () => {
-      this.backoff = MIN_BACKOFF;
+      this.openedAt = Date.now();
       this.setStatus("connected");
       this.send(this.opts.hello());
       this.startPing(ws);
@@ -127,6 +135,7 @@ export class BridgeClient<R extends BridgeRequest = BridgeRequest> {
       this.lost();
       if (this.opts.final && ev.code === this.opts.final.code) {
         this.closed = true;
+        this.stopListening();
         this.opts.final.then();
         return;
       }
@@ -139,6 +148,9 @@ export class BridgeClient<R extends BridgeRequest = BridgeRequest> {
   private lost(): void {
     this.queue = [];
     this.stopPing();
+    // Not as soon as it opens: one that's closed again at once must wait too.
+    if (Date.now() - this.openedAt >= STABLE_MS) this.backoff = MIN_BACKOFF;
+    this.openedAt = Infinity;
     this.setStatus("disconnected");
   }
 
@@ -171,12 +183,34 @@ export class BridgeClient<R extends BridgeRequest = BridgeRequest> {
 
   private scheduleReconnect(): void {
     if (this.closed || this.reconnectTimer) return;
-    const delay = this.backoff;
-    this.backoff = Math.min(this.backoff * 2, MAX_BACKOFF);
+    // Spread out, so that tabs cut off together don't all come back together.
+    const delay = this.backoff * (0.75 + Math.random() / 2);
+    this.backoff = Math.min(this.backoff * 2, this.opts.maxBackoffMs ?? MAX_BACKOFF);
     this.reconnectTimer = setTimeout(() => {
       this.reconnectTimer = null;
       this.connect();
     }, delay);
+  }
+
+  // The user is back at this tab, or the network is: don't sit out the wait.
+  private onVisible = (): void => {
+    if (document.visibilityState === "visible") this.retryNow();
+  };
+  private onOnline = (): void => {
+    this.backoff = MIN_BACKOFF; // the first try can come too early
+    this.retryNow();
+  };
+
+  private retryNow(): void {
+    if (!this.reconnectTimer) return;
+    clearTimeout(this.reconnectTimer);
+    this.reconnectTimer = null;
+    this.connect();
+  }
+
+  private stopListening(): void {
+    window.removeEventListener("online", this.onOnline);
+    document.removeEventListener("visibilitychange", this.onVisible);
   }
 
   private async drain(): Promise<void> {

@@ -4,7 +4,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { registerBridgeTools } from "../../mcp-server/src/tools";
 import { buildManifest } from "./relayManifest";
-import { runRelayTool } from "./relayTools";
+import { relayRunner, runRelayTool } from "./relayTools";
 import { narrowSummary } from "./summaryFilter";
 import type { ToolResult } from "./mcpTools";
 import type { AssemblySummary, SceneSummary } from "./operations";
@@ -101,6 +101,61 @@ describe("runRelayTool's payload and document", () => {
     expect(JSON.stringify(read.result)).toContain("another document");
     expect((await call("add_primitive", {}, "a")).documentId).toBe("a");
     expect((await call("open_document", { id: "b" }, "a")).documentId).toBe("b");
+  });
+});
+
+describe("relayRunner", () => {
+  const setup = () => {
+    let open = "a";
+    const run = relayRunner({
+      handleApply: (p) => {
+        const { op, id } = p as { op: string; id?: string };
+        if (id === "missing") return { ok: false, error: "not found" };
+        if (op === "newDocument") open = "new";
+        if (op === "openDocument") open = id!;
+        return { ok: true };
+      },
+      handleRead: () => ({}),
+      openDocument: () => open,
+    });
+    const call = async (name: string, documentId?: string, args = {}, conversation = "g:1") => {
+      const payload = { name, arguments: args };
+      const r = await run({ type: "request", id: "", kind: "tool", agent: "", payload, documentId, conversation });
+      return !(r.result as ToolResult).isError;
+    };
+    return { call, userOpens: (id: string) => (open = id) };
+  };
+
+  it("runs the changes an agent sent together with its own new_document", async () => {
+    const { call } = setup();
+    expect(await call("new_document", "a")).toBe(true);
+    expect(await call("add_primitive", "a")).toBe(true);
+    expect(await call("open_document", "a", { id: "c" })).toBe(true);
+    expect(await call("add_primitive", "a")).toBe(true);
+    // Another conversation didn't switch, so it's still held.
+    expect(await call("add_primitive", "a", {}, "g:2")).toBe(false);
+  });
+
+  it("still holds them if the user switches, or the switch failed", async () => {
+    const { call, userOpens } = setup();
+    await call("new_document", "a");
+    userOpens("x");
+    expect(await call("add_primitive", "a")).toBe(false);
+
+    const other = setup();
+    expect(await other.call("open_document", "a", { id: "missing" })).toBe(false);
+    other.userOpens("x");
+    expect(await other.call("add_primitive", "a")).toBe(false);
+  });
+
+  it("forgets the switch once the relay knows of it", async () => {
+    const { call, userOpens } = setup();
+    await call("new_document", "a");
+    await call("add_primitive", "new");
+    userOpens("a");
+    expect(await call("add_primitive", "a")).toBe(true); // it has read a since
+    userOpens("new");
+    expect(await call("add_primitive", "a")).toBe(false);
   });
 });
 

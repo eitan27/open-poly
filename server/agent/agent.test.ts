@@ -12,7 +12,7 @@ import {
 } from "../../src/agent/relayProtocol";
 import { handleAgentApi, handleMcpRequest, type AgentEnv } from "./http";
 import { loadClient, redirectAllowed, redirectLabel, redirectMatches, registerClient } from "./clients";
-import { ACCESS_TTL, CALL_TIMEOUT, CODE_TTL } from "./relay";
+import { ACCESS_TTL, CALL_TIMEOUT, CODE_TTL, MAX_PLACES } from "./relay";
 import { pairingId, sha256B64url } from "./tokens";
 
 const ORIGIN = "https://openpoly.dev";
@@ -466,6 +466,26 @@ describe("tool calls", () => {
     expect(tab.cancelled).toEqual([tab.requests[1].id]);
   });
 
+  it("end with an error if the relay fails after the answer has started", async () => {
+    const { access_token } = await connect();
+    const o = await object();
+    const tab = o.tab("t");
+    const slow = await mcp(
+      access_token,
+      rpc("tools/call", {
+        name: "add_box",
+        arguments: {},
+        _meta: { "io.modelcontextprotocol/protocolVersion": "2026-07-28" },
+      }),
+      { "mcp-protocol-version": "2026-07-28", "mcp-method": "tools/call", "mcp-name": "add_box" },
+    );
+    o.data.set = () => {
+      throw new Error("storage is over its limit");
+    };
+    tab.answer("done", "doc");
+    expect(await slow.json()).toMatchObject({ id: 1, error: { message: expect.stringContaining("may or may not") } });
+  });
+
   it("are dropped when their agent is disconnected, and nobody else's are", async () => {
     const a = await connect();
     const b = await connect();
@@ -553,6 +573,37 @@ describe("tabs", () => {
     expect(await run(b, x.access_token, "doc2")).toBe("doc1");
     expect(await run(b, x.access_token, "doc2")).toBe("doc2");
     expect(await run(b, y.access_token, "doc2")).toBe("doc1"); // the other agent still doesn't know
+  });
+
+  it("keeps an agent's conversations apart", async () => {
+    const { access_token } = await connect();
+    const o = await object();
+    const tab = o.tab("t");
+    const run = async (session: string, documentId?: string) => {
+      const n = tab.requests.length + 1;
+      const call = mcp(access_token, rpc("tools/call", { name: "add_box" }), { "mcp-session-id": session });
+      await sent(tab, n);
+      tab.answer("ok", documentId);
+      await call;
+      return tab.requests.at(-1)!;
+    };
+    await run("one", "docA");
+    expect((await run("two", "docB")).documentId).toBe("docA"); // new: goes by the agent's latest
+    const one = await run("one");
+    expect(one.documentId).toBe("docA"); // two's move isn't one's
+    const two = await run("two");
+    expect(two.documentId).toBe("docB");
+    expect(one.conversation).not.toBe(two.conversation);
+
+    const places = () => [...o.data.keys()].filter((k) => k.startsWith("document:"));
+    const [{ id }] = tab.state!.agents;
+    for (let i = 0; i < MAX_PLACES + 5; i++) o.data.set(`document:${id}:old${i}`, { id: "x", at: i });
+    await run("three", "docB");
+    expect(places()).toHaveLength(MAX_PLACES + 1);
+    expect((await run("one")).documentId).toBe("docA");
+    await connect(); // so that the pairing outlives the first agent
+    await app("disconnect", { secret: SECRET, id });
+    expect(places()).toEqual([]);
   });
 
   it("replaces a tab's old socket when it dials in again", async () => {

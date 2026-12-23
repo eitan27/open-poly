@@ -55,6 +55,15 @@ const reply = (status: number, body: unknown) =>
     headers: { "content-type": "application/json", "cache-control": "no-store" },
   });
 
+/** The relay failed with a call under way. */
+export const interrupted = (id?: string | number | null) =>
+  rpcError(
+    500,
+    id,
+    -32603,
+    "The connection to Open Poly was interrupted. A change may or may not have been made: call get_scene_summary before trying it again.",
+  );
+
 export const rpcError = (
   status: number,
   id: string | number | null | undefined,
@@ -100,7 +109,7 @@ function headerProblem(headers: Headers, version: string, rpc: Rpc): string | nu
 /** How often a waiting answer is checked on. */
 const BEAT = 1000;
 
-/** Answer with `work`, or call `drop` if the agent hangs up first. The runtime
+/** Answer with `work` (which must not reject), or call `drop` if the agent hangs up first. The runtime
  *  doesn't tell a Durable Object that a request was dropped. But a streamed
  *  answer is cancelled once writing to it fails, so one that takes a while
  *  starts with spaces, which JSON allows. */
@@ -231,7 +240,10 @@ export async function handleMcp(headers: Headers, bodyText: string, host: McpHos
       // a lost connection isn't a cancel: they send a notification.
       if (!modern) return call();
       const dropped = new AbortController();
-      return untilDropped(call(dropped.signal), () => dropped.abort());
+      return untilDropped(
+        call(dropped.signal).catch(() => interrupted(id)),
+        () => dropped.abort(),
+      );
     }
     case "resources/list":
       return cacheable({ resources: m ? [m.guide.resource] : [] });
