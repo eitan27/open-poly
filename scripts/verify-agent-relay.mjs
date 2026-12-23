@@ -183,17 +183,40 @@ check(
 // --- several tabs -------------------------------------------------------------------
 const two = await open();
 await ready(two);
+await two.evaluate(() => window.__openpoly.apply({ op: "newDocument", name: "Other" }));
 check("a newly opened tab takes over", await says(two, "● Robo connected"));
 check("…and the other offers itself", await one.getByRole("button", { name: "Use this tab" }).isVisible());
 await shot(one, "other-tab");
 const refused = await call("add_primitive", { kind: "sphere", name: "Stray" });
-check("the first change after a move isn't run blind", refused.isError && /was not run/.test(textOf(refused)));
-check("…and the next one is", JSON.parse(textOf(await call("add_primitive", { kind: "sphere" }))).ok === true);
+check("a change in another document isn't run blind", refused.isError && /was not run/.test(textOf(refused)));
+check("…nor is trying again", (await call("add_primitive", { kind: "sphere", name: "Stray" })).isError);
+check("a read says it's another document", /another document/.test(textOf(await call("get_scene_summary"))));
+check("…and then changes run", JSON.parse(textOf(await call("add_primitive", { kind: "sphere" }))).ok === true);
 await one.getByRole("button", { name: "Use this tab" }).click();
 check("Use this tab brings it back", (await says(one, "● Robo connected")) && (await says(two, "another tab")));
 await one.reload({ waitUntil: "domcontentloaded" });
 await ready(one);
 check("it's still connected after a reload", await says(one, "● Robo connected"));
+
+// The bar must keep all its buttons in reach at laptop sizes. (Narrower, it can
+// be too full without an agent; then the agent takes no more than its icon.)
+for (const width of [1440, 1280, 1100]) {
+  for (const [page, what] of [
+    [one, "with the agent"],
+    [two, "with the agent elsewhere"],
+  ]) {
+    await page.setViewportSize({ width, height: 800 });
+    const over = await page.evaluate(() => {
+      const bar = document.querySelector(".topbar");
+      const agent = document.querySelector(".agent-elsewhere, .agent-badge");
+      return window.innerWidth < 1280 ? agent.offsetWidth - 30 : bar.scrollWidth - bar.clientWidth;
+    });
+    check(`the agent fits the top bar at ${width}px ${what}`, over <= 0, `${over}px over`);
+    await shot(page, `bar-${width}-${what.replaceAll(" ", "-")}`);
+  }
+}
+for (const page of [one, two]) await page.setViewportSize({ width: 1500, height: 900 });
+
 await one.close();
 check("closing the tab hands over to the one left", await says(two, "● Robo connected"));
 await call("get_scene_summary");

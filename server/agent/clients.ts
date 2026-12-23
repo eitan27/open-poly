@@ -21,9 +21,13 @@ const MAX_ID = 4000;
 const MAX_DOCUMENT = 64 * 1024;
 const FETCH_TIMEOUT = 5000;
 
-/** Schemes a browser gives a meaning of its own. Any other is an app's. */
+/** Schemes a browser gives a meaning of its own, and ones that open a browser
+ *  at any address (`microsoft-edge:https://…`). Any other is an app's. The list
+ *  can't be complete, which is why the consent page shows the whole address. */
 const NOT_AN_APP =
-  /^(?:https?|wss?|ftp|file|filesystem|blob|data|about|javascript|vbscript|view-source|mailto|tel|sms|chrome|edge|intent):$/;
+  /^(?:https?|wss?|ftp|file|filesystem|blob|data|about|javascript|vbscript|view-source|mailto|tel|sms|chrome|edge|intent|googlechromes?|microsoft-edge.*|firefox.*|brave.*|opera.*|x-safari-.*|ms-.*|search-ms):$/;
+/** Another address inside this one, percent-encoded or not. */
+const EMBEDS_URL = /https?(?::|%3a)/i;
 const LOOPBACK = new Set(["localhost", "127.0.0.1", "[::1]"]);
 
 function parse(uri: string): URL | null {
@@ -42,7 +46,7 @@ export function redirectAllowed(uri: unknown): uri is string {
   if (!u || u.username || u.password) return false;
   if (u.protocol === "https:") return true;
   if (u.protocol === "http:") return LOOPBACK.has(u.hostname);
-  return !NOT_AN_APP.test(u.protocol);
+  return !NOT_AN_APP.test(u.protocol) && !EMBEDS_URL.test(uri.slice(u.protocol.length));
 }
 
 /** Exact match, except that a loopback address may use any port (RFC 8252). */
@@ -58,11 +62,11 @@ export function redirectMatches(registered: string, asked: string): boolean {
 export function redirectLabel(uri: string): string {
   const u = new URL(uri);
   if (u.protocol === "https:") return u.host;
-  return u.protocol === "http:" ? "an app on this device" : `the app on this device that opens ${u.protocol} links`;
+  return u.protocol === "http:" ? "an app on this device" : `an app on this device (${u.href})`;
 }
 
 /** One line of plain text: no control or direction-changing characters. */
-const cleanName = (v: unknown) =>
+export const cleanName = (v: unknown) =>
   typeof v === "string"
     ? v
         .replace(/[\p{C}\p{Zl}\p{Zp}]/gu, "")

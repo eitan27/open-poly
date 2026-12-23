@@ -307,11 +307,38 @@ button:disabled .kbd-hint {
   color: var(--text-5);
   border-color: var(--border);
 }
+.agent-badge-icon {
+  display: none;
+}
+/* The words don't fit beside the rest of the bar on a laptop-sized window. */
+@media (max-width: 1440px) {
+  .agent-badge {
+    flex: 0 0 auto;
+    padding: 4px 6px;
+  }
+  .agent-badge-icon {
+    display: flex;
+  }
+  /* Still read out by screen readers. */
+  .agent-badge-text {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+}
 .agent-elsewhere {
   display: inline-flex;
   align-items: center;
   gap: 6px;
   white-space: nowrap;
+}
+/* "Use this tab" is in the dialog behind the icon, too. */
+@media (max-width: 1360px) {
+  .agent-elsewhere .text-btn {
+    display: none;
+  }
 }
 
 .body {

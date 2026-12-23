@@ -39,6 +39,54 @@ export function forgetPairing(secret: string): void {
   listeners.forEach((l) => l());
 }
 
+const LEAVING = "openpoly.agentDisconnects";
+
+function leaving(): string[] {
+  try {
+    const v = JSON.parse(localStorage.getItem(LEAVING) ?? "[]") as unknown;
+    return Array.isArray(v) ? v.filter((s) => typeof s === "string") : [];
+  } catch {
+    return [];
+  }
+}
+
+/** Disconnect every agent. It holds at once, server or no server: without the
+ *  secret no tab answers them. The server is told to delete their records, and
+ *  the secret kept (for that only) until it has. */
+export async function endPairing(secret: string): Promise<void> {
+  try {
+    localStorage.setItem(LEAVING, JSON.stringify([...new Set([...leaving(), secret])]));
+  } catch {
+    /* storage is full: the attempt below is then the only one */
+  }
+  forgetPairing(secret);
+  await settleDisconnects([secret]);
+}
+
+/** Tell the server about disconnects it hasn't confirmed. */
+export async function settleDisconnects(secrets = READ_ONLY ? [] : leaving()): Promise<void> {
+  for (const secret of secrets) {
+    if (!(await requestDisconnect(secret))) continue;
+    const left = leaving().filter((s) => s !== secret);
+    if (left.length) localStorage.setItem(LEAVING, JSON.stringify(left));
+    else localStorage.removeItem(LEAVING);
+  }
+}
+
+/** Ask the server to disconnect one agent, or (no id) all. Whether it did. */
+export async function requestDisconnect(secret: string, id?: string): Promise<boolean> {
+  try {
+    const res = await fetch("/api/agent/disconnect", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ secret, id }),
+    });
+    return res.ok;
+  } catch {
+    return false; // offline
+  }
+}
+
 export function subscribePairing(listener: () => void): () => void {
   const onStorage = (e: StorageEvent) => {
     if (e.key === KEY || e.key === null) listener();

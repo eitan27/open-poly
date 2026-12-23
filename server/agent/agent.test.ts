@@ -3,7 +3,13 @@
 // needs a browser and the real runtime is in scripts/verify-agent-relay.mjs.
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { AgentRelay } from "../../relay/src/index";
-import { CLOSE_UNPAIRED, type Manifest, type RelayRequest, type RelayState } from "../../src/agent/relayProtocol";
+import {
+  CLOSE_UNPAIRED,
+  type Manifest,
+  type RelayRequest,
+  type RelayState,
+  type RelayToTab,
+} from "../../src/agent/relayProtocol";
 import { handleAgentApi, handleMcpRequest, type AgentEnv } from "./http";
 import { loadClient, redirectAllowed, redirectLabel, redirectMatches, registerClient } from "./clients";
 import { ACCESS_TTL, CALL_TIMEOUT, CODE_TTL } from "./relay";
@@ -33,12 +39,12 @@ const manifest: Manifest = {
 };
 
 class FakeSocket {
-  sent: (RelayState | RelayRequest)[] = [];
+  sent: RelayToTab[] = [];
   closedWith: number | undefined;
   private attached: unknown = null;
   constructor(private object: FakeObject) {}
   send(data: string) {
-    this.sent.push(JSON.parse(data) as RelayState | RelayRequest);
+    this.sent.push(JSON.parse(data) as RelayToTab);
   }
   close(code?: number) {
     this.closedWith = code;
@@ -62,12 +68,15 @@ class FakeSocket {
   get requests() {
     return this.sent.filter((m): m is RelayRequest => m.type === "request");
   }
-  answer(text: string) {
+  get cancelled() {
+    return this.sent.filter((m) => m.type === "cancel").map((m) => m.id);
+  }
+  answer(text: string, documentId?: string) {
     this.say({
       type: "result",
       id: this.requests.at(-1)!.id,
       ok: true,
-      payload: { content: [{ type: "text", text }] },
+      payload: { result: { content: [{ type: "text", text }] }, documentId },
     });
   }
 }
@@ -316,6 +325,9 @@ describe("clients", () => {
       "data:text/html,x",
       "https://openpoly.dev@evil.example/",
       "https://a.example/#x",
+      "microsoft-edge:https://evil.example/cb",
+      "googlechromes://evil.example/cb",
+      "someapp://open?url=https%3A%2F%2Fevil.example",
       "nonsense",
       7,
     ])
@@ -333,7 +345,7 @@ describe("clients", () => {
     const c = registerClient({ client_name: "Ro\u202Ebo\n", redirect_uris: [CALLBACK] })!;
     expect(await loadClient(c.id, "openpoly.dev")).toEqual({ id: c.id, name: "Robo", redirectUris: [CALLBACK] });
     expect(registerClient({ redirect_uris: ["javascript:x"] })).toBeNull();
-    expect(redirectLabel("cursor://a")).toContain("cursor:");
+    expect(redirectLabel("cursor://a.b/cb")).toContain("cursor://a.b/cb");
   });
 
   it("reads a client ID metadata document only if it names itself, at a public address", async () => {
@@ -384,6 +396,51 @@ describe("tool calls", () => {
     expect((await slow).text).toContain("didn't answer");
   });
 
+  it("are dropped when the agent cancels them, but only in its own conversation", async () => {
+    const { access_token } = await connect();
+    const tab = (await object()).tab("t");
+    const hello = await mcp(access_token, rpc("initialize", { protocolVersion: "2025-11-25" }));
+    const session = { "mcp-session-id": hello.headers.get("mcp-session-id")! };
+    const other = { "mcp-session-id": "other" };
+    const body = rpc("tools/call", { name: "add_box", arguments: {} });
+    const mine = mcp(access_token, body, session);
+    await sent(tab, 1);
+    const theirs = mcp(access_token, body, other); // the same request id
+    await sent(tab, 2);
+    await mcp(access_token, { jsonrpc: "2.0", method: "notifications/cancelled", params: { requestId: 1 } }, session);
+    expect(await (await mine).text()).toContain("Cancelled");
+    expect(tab.cancelled).toEqual([tab.requests[0].id]);
+    tab.answer("done");
+    expect(await (await theirs).text()).toContain("done");
+  });
+
+  it("are dropped when their agent is disconnected, and nobody else's are", async () => {
+    const a = await connect();
+    const b = await connect();
+    const tab = (await object()).tab("t");
+    const [first] = tab.state!.agents;
+    const stopped = callTool(a.access_token, "add_box");
+    await sent(tab, 1);
+    const kept = callTool(b.access_token, "add_box");
+    await sent(tab, 2);
+    await app("disconnect", { secret: SECRET, id: first.id });
+    expect((await stopped).text).toContain("disconnected");
+    expect(tab.cancelled).toEqual([tab.requests[0].id]);
+    tab.answer("done");
+    expect((await kept).text).toBe("done");
+  });
+
+  it("get a usable error if the relay goes away halfway", async () => {
+    const { access_token, refresh_token } = await connect();
+    env.RELAY!.get = () => ({ fetch: () => Promise.reject(new Error("reset")) });
+    const res = await mcp(access_token, rpc("tools/call", { name: "add_box" }));
+    expect(res.status).toBe(500);
+    expect(await res.json()).toMatchObject({ error: { message: expect.stringContaining("may or may not") } });
+    const token = await refresh(refresh_token);
+    expect([token.status, await token.json()]).toMatchObject([503, { error: "temporarily_unavailable" }]);
+    expect((await app("disconnect", { secret: SECRET })).status).toBe(502);
+  });
+
   it("are limited in rate", async () => {
     const { access_token } = await connect();
     const statuses = await Promise.all(
@@ -391,6 +448,21 @@ describe("tool calls", () => {
     );
     expect(statuses).toContain(200);
     expect(statuses).toContain(429);
+  });
+});
+
+describe("names", () => {
+  it("are cleaned when they come with the first request, too", async () => {
+    const nameless = registerClient({ redirect_uris: [CALLBACK] })!;
+    const query = await authorizeQuery({ client_id: nameless.id });
+    const res = await app("approve", { secret: SECRET, manifest, query });
+    const code = new URL(((await res.json()) as { redirect: string }).redirect).searchParams.get("code")!;
+    const { access_token } = (await (await exchange(code, { client_id: nameless.id })).json()) as Tokens;
+    const tab = (await object()).tab("t");
+    await mcp(access_token, rpc("initialize", { clientInfo: { name: "\u202E\n" } }));
+    expect(tab.state!.agents[0].name).toBe("");
+    await mcp(access_token, rpc("initialize", { clientInfo: { name: "Ro\u202Ebo\n" } }));
+    expect(tab.state!.agents[0].name).toBe("Robo");
   });
 });
 
@@ -409,28 +481,41 @@ describe("tabs", () => {
     expect([b.state!.driver, c.state!.driver]).toEqual([true, false]);
   });
 
-  it("holds the first change after a move to another tab, but not after a reload", async () => {
-    const { access_token } = await connect();
+  it("tells the tab which document each agent last worked in", async () => {
+    const x = await connect();
+    const y = await connect();
     const o = await object();
-    const run = async (tab: FakeSocket, tool: string) => {
+    const run = async (tab: FakeSocket, token: string, documentId?: string) => {
       const n = tab.requests.length + 1;
-      const call = callTool(access_token, tool);
+      const call = callTool(token, "add_box");
       await sent(tab, n);
-      tab.answer("ok");
-      return (await call).text;
+      tab.answer("ok", documentId);
+      await call;
+      return tab.requests.at(-1)!.documentId;
     };
     const a = o.tab("a");
-    await run(a, "add_box");
-    a.gone();
-    const reloaded = o.tab("a");
-    expect(await run(reloaded, "add_box")).toBe("ok");
+    expect(await run(a, x.access_token, "doc1")).toBeUndefined();
+    expect(await run(a, y.access_token, "doc1")).toBeUndefined();
     const b = o.tab("b");
-    expect((await callTool(access_token, "add_box")).text).toContain("was not run");
-    expect(b.requests).toHaveLength(0);
-    expect(await run(b, "add_box")).toBe("ok");
-    reloaded.say({ type: "claim" });
-    expect(await run(reloaded, "get_summary")).toMatch(/different Open Poly tab[\s\S]*ok/);
-    expect(await run(reloaded, "add_box")).toBe("ok");
+    expect(await run(b, x.access_token)).toBe("doc1"); // refused by the tab: nothing learnt
+    expect(await run(b, x.access_token, "doc2")).toBe("doc1");
+    expect(await run(b, x.access_token, "doc2")).toBe("doc2");
+    expect(await run(b, y.access_token, "doc2")).toBe("doc1"); // the other agent still doesn't know
+  });
+
+  it("replaces a tab's old socket when it dials in again", async () => {
+    const { access_token } = await connect();
+    const o = await object();
+    const b = o.tab("b");
+    const dead = o.tab("a");
+    const call = callTool(access_token, "add_box");
+    await sent(dead);
+    const again = o.tab("a");
+    expect(dead.closedWith).toBe(1000);
+    expect((await call).text).toContain("closed while running");
+    expect(again.state!.driver).toBe(true);
+    again.gone(); // the dead one hasn't gone yet, but b drives
+    expect(b.state!.driver).toBe(true);
   });
 
   it("ignores an answer from a tab that wasn't asked", async () => {
@@ -440,7 +525,7 @@ describe("tabs", () => {
     const tab = o.tab("t");
     const call = callTool(access_token, "add_box");
     await sent(tab);
-    other.say({ type: "result", id: tab.requests[0].id, ok: true, payload: { content: [] } });
+    other.say({ type: "result", id: tab.requests[0].id, ok: true, payload: { result: { content: [] } } });
     tab.answer("mine");
     expect((await call).text).toBe("mine");
   });

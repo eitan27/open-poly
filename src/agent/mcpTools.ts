@@ -192,9 +192,10 @@ export const TOOL_DEFS: readonly ToolDef[] = [
   }),
 ];
 
-/** What the bridge sends the tab for a call of `tool`. */
+/** What the bridge sends the tab for a call of `tool`. Its `op` / `read` goes
+ *  last: an argument of that name must not turn it into another tool. */
 export const toolPayload = (tool: ToolDef, args: Record<string, unknown>) =>
-  tool.kind === "apply" ? { op: tool.target, ...args } : { read: tool.target, ...args };
+  tool.kind === "apply" ? { ...args, op: tool.target } : { ...args, read: tool.target };
 
 /** The tools that answer without the tab: the guide, and issue reports. */
 export const GUIDE_TOOL = {

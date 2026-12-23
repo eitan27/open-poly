@@ -6,6 +6,7 @@ import { registerBridgeTools } from "../../mcp-server/src/tools";
 import { buildManifest } from "./relayManifest";
 import { runRelayTool } from "./relayTools";
 import { narrowSummary } from "./summaryFilter";
+import type { ToolResult } from "./mcpTools";
 import type { AssemblySummary, SceneSummary } from "./operations";
 
 describe("the tools agents see", () => {
@@ -32,8 +33,13 @@ describe("the tools agents see", () => {
 });
 
 describe("runRelayTool", () => {
-  const handlers = (result: unknown) => ({ handleApply: () => result, handleRead: () => result });
-  const run = (name: string, result: unknown) => runRelayTool({ name, arguments: {} }, handlers(result));
+  const handlers = (result: unknown) => ({
+    handleApply: () => result,
+    handleRead: () => result,
+    openDocument: () => "doc",
+  });
+  const run = async (name: string, result: unknown) =>
+    (await runRelayTool({ name, arguments: {} }, handlers(result))).result as ToolResult;
 
   it("marks a failed operation, and turns a throw into an error result", async () => {
     expect((await run("add_primitive", { ok: false, error: "no" })).isError).toBe(true);
@@ -44,15 +50,57 @@ describe("runRelayTool", () => {
           throw new Error("bad args");
         },
         handleRead: () => null,
+        openDocument: () => "doc",
       },
     );
-    expect(thrown).toEqual({ content: [{ type: "text", text: "bad args" }], isError: true });
+    expect(thrown.result).toEqual({ content: [{ type: "text", text: "bad args" }], isError: true });
   });
 
   it("refuses a result too big to send rather than cutting it", async () => {
     const r = await run("get_scene_summary", { bodies: "x".repeat(200_000) });
     expect(r.isError).toBe(true);
     expect(JSON.stringify(r)).toMatch(/too large[\s\S]*sections/);
+  });
+});
+
+describe("runRelayTool's payload and document", () => {
+  const setup = () => {
+    const ran: unknown[] = [];
+    let open = "a";
+    const record = (p: unknown) => {
+      ran.push(p);
+      if ((p as { op?: string }).op === "openDocument") open = "b";
+      return { ok: true };
+    };
+    const call = (name: string, args: Record<string, unknown> = {}, known?: string) =>
+      runRelayTool(
+        { name, arguments: args },
+        { handleApply: record, handleRead: record, openDocument: () => open },
+        known,
+      );
+    return { ran, call };
+  };
+
+  it("runs the tool that was called, whatever its arguments say", async () => {
+    const { ran, call } = setup();
+    await call("rename", { op: "delete", featureId: "x" });
+    await call("get_scene_summary", { read: "document" });
+    expect(ran).toMatchObject([{ op: "rename" }, { read: "sceneSummary" }]);
+  });
+
+  it("holds every change in another document until something is read there", async () => {
+    const { ran, call } = setup();
+    for (let i = 0; i < 3; i++) {
+      const refused = await call("add_primitive", {}, "old");
+      expect(refused.documentId).toBeUndefined();
+      expect(JSON.stringify(refused.result)).toContain("was not run");
+    }
+    expect(ran).toHaveLength(0);
+    const read = await call("get_scene_summary", {}, "old");
+    expect(read.documentId).toBe("a");
+    expect(JSON.stringify(read.result)).toContain("another document");
+    expect((await call("add_primitive", {}, "a")).documentId).toBe("a");
+    expect((await call("open_document", { id: "b" }, "a")).documentId).toBe("b");
   });
 });
 

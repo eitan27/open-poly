@@ -45,7 +45,7 @@ import {
   type RelayRequest,
   type RelayState,
 } from "./relayProtocol";
-import { forgetPairing, pairingSecret, subscribePairing } from "./pairing";
+import { forgetPairing, pairingSecret, settleDisconnects, subscribePairing } from "./pairing";
 import { buildManifest } from "./relayManifest";
 import { runRelayTool } from "./relayTools";
 import { narrowSummary } from "./summaryFilter";
@@ -59,6 +59,9 @@ import type { ViewName, ViewportApi } from "../viewport/types";
 import { READ_ONLY } from "../share/viewMode";
 
 interface BridgeDeps {
+  /** The saved document has loaded. Before that, an agent would be working on
+   *  a placeholder that's about to be replaced. */
+  ready: boolean;
   doc: Document;
   /** The useHistory setter — each agent op becomes its own undo step. */
   setDoc: (next: Document) => void;
@@ -134,20 +137,6 @@ export interface AgentBridge {
 
 /** Well inside the idle limits of the proxies on the way. */
 const PING_EVERY_MS = 50_000;
-
-/** This tab, the same across its reloads. */
-function tabId(): string {
-  const KEY = "openpoly.tabId";
-  try {
-    const existing = sessionStorage.getItem(KEY);
-    if (existing) return existing;
-    const id = genId();
-    sessionStorage.setItem(KEY, id);
-    return id;
-  } catch {
-    return genId();
-  }
-}
 
 /** Whether this instance is running locally (so the agent bridge, which dials a
  *  hub on 127.0.0.1, is worth starting). True for the Vite dev server and for a
@@ -272,11 +261,20 @@ export function useAgentBridge(deps: BridgeDeps): AgentBridge {
   if (!sessionIdRef.current) sessionIdRef.current = genId();
   const secret = useSyncExternalStore(subscribePairing, pairingSecret);
   const claimRef = useRef(() => {});
+  const { ready } = deps;
+
+  // Disconnects the server hasn't heard of yet.
+  useEffect(() => {
+    void settleDisconnects();
+    const retry = () => void settleDisconnects();
+    window.addEventListener("online", retry);
+    return () => window.removeEventListener("online", retry);
+  }, []);
 
   // The hosted relay, from the moment the user allows an agent until they
   // disconnect the last one. It wins over the local hub.
   useEffect(() => {
-    if (!secret) return;
+    if (!secret || !ready) return;
     const url = new URL("/api/agent/ws", window.location.href);
     url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
     // Take the agent over when the tab opens, and after a dropped connection
@@ -290,12 +288,13 @@ export function useAgentBridge(deps: BridgeDeps): AgentBridge {
       hello: (): RelayHello => ({
         type: "hello",
         protocolVersion: RELAY_PROTOCOL_VERSION,
-        tabId: tabId(),
+        tabId: sessionIdRef.current,
         claim: driver,
       }),
       onRequest: (req) => {
         patch({ lastCall: { agent: req.agent, tool: req.payload.name, at: Date.now() } });
-        return runRelayTool(req.payload, { handleApply, handleRead });
+        const openDocument = () => ctx.documents.info().id;
+        return runRelayTool(req.payload, { handleApply, handleRead, openDocument }, req.documentId);
       },
       onMessage: (msg) => {
         if (msg.type !== "state") return;
@@ -320,11 +319,11 @@ export function useAgentBridge(deps: BridgeDeps): AgentBridge {
       claimRef.current = () => {};
       setLink(NO_LINK);
     };
-  }, [secret, handleApply, handleRead]);
+  }, [secret, ready, ctx, handleApply, handleRead]);
 
   // The local hub: dial it, auto-reconnect, service requests serially.
   useEffect(() => {
-    if (secret) return;
+    if (secret || !ready) return;
     // It only makes sense when the app runs locally, since the hub it dials
     // lives on 127.0.0.1 (see BRIDGE_URL). On a deployed/public build that
     // connection can never succeed, so skip it — no reconnection churn.
@@ -351,7 +350,7 @@ export function useAgentBridge(deps: BridgeDeps): AgentBridge {
       client.close();
       setLink(NO_LINK);
     };
-  }, [secret, handleApply, handleRead]);
+  }, [secret, ready, handleApply, handleRead]);
   const claim = useMemo(() => () => claimRef.current(), []);
 
   // Dev-only console handle for manual testing before any networking is up.

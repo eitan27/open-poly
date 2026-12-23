@@ -11,6 +11,7 @@
 import { publicOrigin } from "../drive/broker";
 import { loadClient, readUpTo, redirectLabel, redirectMatches, registerClient } from "./clients";
 import { parseCredential, pairingId, sha256B64url } from "./tokens";
+import { rpcError } from "./mcp";
 import { RELAY_KEY_PREFIX } from "../../src/agent/relayProtocol";
 import type { Approval } from "./relay";
 
@@ -43,7 +44,10 @@ const oauthError = (status: number, error: string, error_description: string) =>
 const relay = (env: AgentEnv, pairing: string) => {
   const stub = env.RELAY!.get(env.RELAY!.idFromName(pairing));
   return (path: string, body: unknown) =>
-    stub.fetch(`https://relay/${path}?pairing=${pairing}`, { method: "POST", body: JSON.stringify(body) });
+    stub
+      .fetch(`https://relay/${path}?pairing=${pairing}`, { method: "POST", body: JSON.stringify(body) })
+      // It throws when the object is reset (a deploy) or can't be reached.
+      .catch(() => json(503, { error: "relay_unreachable" }));
 };
 const off = () => json(503, { error: "unavailable", error_description: "This site has no agent relay configured." });
 
@@ -124,17 +128,28 @@ export async function handleMcpRequest(request: Request, env: AgentEnv): Promise
   if (Number(request.headers.get("content-length") ?? 0) > MAX_MCP_BODY) return json(413, { error: "too_large" });
 
   const headers = new Headers({ "x-relay-token": token.secret, "x-relay-resource": resourceOf(origin) });
-  for (const h of ["mcp-protocol-version", "mcp-method", "mcp-name"]) {
+  for (const h of ["mcp-protocol-version", "mcp-method", "mcp-name", "mcp-session-id"]) {
     const v = request.headers.get(h);
     if (v !== null) headers.set(h, v);
   }
   const stub = env.RELAY.get(env.RELAY.idFromName(token.pairing));
-  const res = await stub.fetch(`https://relay/mcp?pairing=${token.pairing}`, {
-    method: "POST",
-    headers,
-    body: request.body,
-    duplex: "half", // Node (tests) wants it said; Workers ignores it
-  } as RequestInit);
+  let res: Response;
+  try {
+    res = await stub.fetch(`https://relay/mcp?pairing=${token.pairing}`, {
+      method: "POST",
+      headers,
+      body: request.body,
+      duplex: "half", // Node (tests) wants it said; Workers ignores it
+    } as RequestInit);
+  } catch {
+    // The relay restarted halfway (a deploy), or can't be reached.
+    return rpcError(
+      500,
+      null,
+      -32603,
+      "The connection to Open Poly was interrupted. A change may or may not have been made: call get_scene_summary before trying it again.",
+    );
+  }
   return res.status === 401 ? unauthorized(true) : res;
 }
 
@@ -325,7 +340,9 @@ async function revoke(request: Request, env: AgentEnv): Promise<Response> {
   const p = await form(request);
   const t = parseCredential("opr", p.token) ?? parseCredential("opa", p.token);
   // Unknown tokens get a 200 too (RFC 7009).
-  if (t) await relay(env, t.pairing)("revoke", { secret: t.secret });
+  if (t && !(await relay(env, t.pairing)("revoke", { secret: t.secret })).ok) {
+    return oauthError(503, "temporarily_unavailable", "try again shortly");
+  }
   return json(200, {});
 }
 
@@ -340,5 +357,7 @@ async function openSocket(request: Request, env: AgentEnv, origin: string): Prom
   if (!pairing) return json(401, { error: "unauthorized" });
   const stub = env.RELAY!.get(env.RELAY!.idFromName(pairing));
   // Not the original headers: the relay has no need of the secret.
-  return stub.fetch(`https://relay/ws?pairing=${pairing}`, { headers: { upgrade: "websocket" } });
+  return stub
+    .fetch(`https://relay/ws?pairing=${pairing}`, { headers: { upgrade: "websocket" } })
+    .catch(() => json(503, { error: "relay_unreachable" }));
 }

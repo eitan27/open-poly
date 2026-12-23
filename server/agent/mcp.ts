@@ -27,9 +27,18 @@ const UNSUPPORTED_VERSION = -32022;
 export interface McpHost {
   manifest(): Manifest | undefined;
   /** Run a tool in the tab. Resolves with a CallToolResult; never rejects. */
-  callTool(name: string, args: Record<string, unknown>): Promise<unknown>;
+  callTool(name: string, args: Record<string, unknown>, call: CallId): Promise<unknown>;
+  /** The agent gave up on a call. */
+  cancel?(call: CallId): void;
   /** A client introduced itself (its `clientInfo`). */
   onClient?(name: string): void;
+}
+
+/** Which call, as the agent numbers them. Every conversation counts from the
+ *  start, and they can share one grant, so the number needs its session. */
+export interface CallId {
+  session: string | null;
+  request: string | number;
 }
 
 interface Rpc {
@@ -97,8 +106,14 @@ export async function handleMcp(headers: Headers, bodyText: string, host: McpHos
   if (!isObject(parsed) || typeof rpc.method !== "string") {
     return rpcError(400, null, INVALID_REQUEST, "Expected a single JSON-RPC request or notification.");
   }
-  // Notifications (`notifications/initialized`, `…/cancelled`) need no answer.
-  if (rpc.id === undefined || rpc.id === null) return new Response(null, { status: 202 });
+  const session = headers.get("mcp-session-id");
+  if (rpc.id === undefined || rpc.id === null) {
+    const request = isObject(rpc.params) ? rpc.params.requestId : undefined;
+    if (rpc.method === "notifications/cancelled" && (typeof request === "string" || typeof request === "number")) {
+      host.cancel?.({ session, request });
+    }
+    return new Response(null, { status: 202 }); // notifications need no answer
+  }
   if (rpc.params !== undefined && !isObject(rpc.params)) {
     return rpcError(400, rpc.id, INVALID_PARAMS, "params must be an object");
   }
@@ -148,12 +163,16 @@ export async function handleMcp(headers: Headers, bodyText: string, host: McpHos
   switch (rpc.method) {
     case "initialize": {
       const asked = params.protocolVersion;
-      return result({
+      const res = result({
         protocolVersion: LEGACY_VERSIONS.includes(asked as string) ? asked : LEGACY_VERSIONS[0],
         capabilities,
         serverInfo: SERVER_INFO,
         ...(m ? { instructions: m.instructions } : {}),
       });
+      // Not a session with any state: only a label that tells one conversation's
+      // calls from another's, so nothing checks that it's one we gave out.
+      res.headers.set("mcp-session-id", crypto.randomUUID());
+      return res;
     }
     case "server/discover":
       return cacheable({
@@ -169,7 +188,7 @@ export async function handleMcp(headers: Headers, bodyText: string, host: McpHos
       const { name, arguments: args = {} } = params;
       if (typeof name !== "string" || !isObject(args)) return bad("tools/call needs a name and an arguments object");
       if (m && !m.tools.some((t) => t.name === name)) return bad(`Unknown tool: ${name}`);
-      return result((await host.callTool(name, args)) as Record<string, unknown>);
+      return result((await host.callTool(name, args, { session, request: id })) as Record<string, unknown>);
     }
     case "resources/list":
       return cacheable({ resources: m ? [m.guide.resource] : [] });

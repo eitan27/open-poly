@@ -2,6 +2,7 @@
 // and reads as the local bridge, answered as finished MCP content and fitted to
 // what remote agents accept in one result.
 import { TOOL_DEFS, textResult, toolPayload, toToolResult, type ToolResult } from "./mcpTools";
+import type { ToolOutcome } from "./relayProtocol";
 
 /** Remote clients cap a result (~150,000 characters at the ones that say). */
 export const MAX_TEXT = 140_000;
@@ -16,20 +17,42 @@ const byName = new Map(TOOL_DEFS.map((t) => [t.name, t]));
 export interface ToolHandlers {
   handleApply: (payload: unknown) => unknown | Promise<unknown>;
   handleRead: (payload: unknown) => unknown | Promise<unknown>;
+  /** The id of the document open in this tab. */
+  openDocument: () => string;
 }
 
+/** The operations that leave another document open, knowingly. */
+const SWITCHES = new Set(["openDocument", "newDocument", "duplicateDocument"]);
+
+/** Run one call. `known` is the document this agent last worked in: if another
+ *  is open here (the user switched document, or tab), an agent halfway through
+ *  a build mustn't carry on in it unawares, so nothing but a read runs until it
+ *  has read something. */
 export async function runRelayTool(
   { name, arguments: args }: { name: string; arguments: Record<string, unknown> },
-  { handleApply, handleRead }: ToolHandlers,
-): Promise<ToolResult> {
+  { handleApply, handleRead, openDocument }: ToolHandlers,
+  known?: string,
+): Promise<ToolOutcome> {
+  const documentId = openDocument();
+  const moved = known !== undefined && known !== documentId;
   const tool = byName.get(name);
-  if (!tool) return textResult(`Unknown tool: ${name}`, true);
+  if (!tool) return { result: textResult(`Unknown tool: ${name}`, true) };
+  if (moved && tool.kind !== "read") {
+    const text = `${name} was not run: another document is open in Open Poly than the one you last worked in. Call get_scene_summary to see it. Then continue there, or go back with open_document.`;
+    return { result: textResult(text, true) };
+  }
+  let result: ToolResult;
   try {
     const payload = await (tool.kind === "apply" ? handleApply : handleRead)(toolPayload(tool, args));
-    return await fit(name, toToolResult(tool, { type: "result", id: "", ok: true, payload }));
+    result = await fit(name, toToolResult(tool, { type: "result", id: "", ok: true, payload }));
   } catch (err) {
-    return textResult(String((err as Error)?.message ?? err), true);
+    result = textResult(String((err as Error)?.message ?? err), true);
   }
+  if (moved) {
+    const note = { type: "text" as const, text: "Note: this is another document than the one you last worked in." };
+    result = { ...result, content: [note, ...result.content] };
+  }
+  return { result, documentId: SWITCHES.has(tool.target) ? openDocument() : documentId };
 }
 
 async function fit(name: string, result: ToolResult): Promise<ToolResult> {

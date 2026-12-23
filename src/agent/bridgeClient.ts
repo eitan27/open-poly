@@ -109,6 +109,8 @@ export class BridgeClient<R extends BridgeRequest = BridgeRequest> {
       if (msg && typeof msg === "object" && (msg as { type?: string }).type === "request") {
         this.queue.push(msg as R);
         void this.drain();
+      } else if (msg && typeof msg === "object" && (msg as { type?: string }).type === "cancel") {
+        this.queue = this.queue.filter((r) => r.id !== (msg as { id?: string }).id);
       } else if (msg && typeof msg === "object") {
         this.opts.onMessage?.(msg);
       }
@@ -122,8 +124,7 @@ export class BridgeClient<R extends BridgeRequest = BridgeRequest> {
       // One this client already gave up on (close(), or a dead connection).
       if (this.ws !== ws) return;
       this.ws = null;
-      this.stopPing();
-      this.setStatus("disconnected");
+      this.lost();
       if (this.opts.final && ev.code === this.opts.final.code) {
         this.closed = true;
         this.opts.final.then();
@@ -131,6 +132,14 @@ export class BridgeClient<R extends BridgeRequest = BridgeRequest> {
       }
       this.scheduleReconnect();
     };
+  }
+
+  /** The connection is gone. Whoever asked has been told the calls failed, so
+   *  the ones still waiting must not run behind their back. */
+  private lost(): void {
+    this.queue = [];
+    this.stopPing();
+    this.setStatus("disconnected");
   }
 
   /** Whether anything arrived since the last ping. */
@@ -144,10 +153,9 @@ export class BridgeClient<R extends BridgeRequest = BridgeRequest> {
       if (!this.heard) {
         // The network went away without a word (sleep, a changed Wi-Fi). Its
         // close event can take minutes, so don't wait for it.
-        this.stopPing();
         this.ws = null;
         ws.close();
-        this.setStatus("disconnected");
+        this.lost();
         this.scheduleReconnect();
         return;
       }

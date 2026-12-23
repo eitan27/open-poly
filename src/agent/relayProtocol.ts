@@ -58,7 +58,7 @@ export interface Manifest {
 export interface RelayHello {
   type: "hello";
   protocolVersion: number;
-  /** The same across reloads of one tab. */
+  /** One per page load, so a tab that reconnects replaces its old socket. */
   tabId: string;
   /** Take the agent over: a newly opened tab, or the one that had it before
    *  its connection dropped. Otherwise it only stands by. */
@@ -76,12 +76,21 @@ export interface RelayManifest {
   manifest: Manifest;
 }
 
-/** Tab → relay: the outcome of a request. `payload` is an MCP CallToolResult. */
+/** What a tool call came to. */
+export interface ToolOutcome {
+  /** An MCP CallToolResult. */
+  result: unknown;
+  /** The document the agent now knows it's working in. Unset when the call was
+   *  refused because that's not the one open here. */
+  documentId?: string;
+}
+
+/** Tab → relay: the outcome of a request. */
 export interface RelayResult {
   type: "result";
   id: string;
   ok: boolean;
-  payload?: unknown;
+  payload?: ToolOutcome;
   error?: { message: string };
 }
 
@@ -100,7 +109,17 @@ export interface RelayRequest {
   payload: { name: string; arguments: Record<string, unknown> };
   /** The calling agent's name. */
   agent: string;
+  /** The document it last worked in (ToolOutcome.documentId), in any tab. The
+   *  tab won't let it change another one before it has read something there. */
+  documentId?: string;
+}
+
+/** Relay → tab: nobody is waiting for this request any more. Drop it if it
+ *  hasn't started. */
+export interface RelayCancel {
+  type: "cancel";
+  id: string;
 }
 
 export type TabToRelay = RelayHello | RelayClaim | RelayManifest | RelayResult;
-export type RelayToTab = RelayState | RelayRequest;
+export type RelayToTab = RelayState | RelayRequest | RelayCancel;

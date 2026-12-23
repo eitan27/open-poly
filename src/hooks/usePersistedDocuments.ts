@@ -92,6 +92,8 @@ export interface UsePersistedDocumentsResult {
   /** The IndexedDB record id of the working document. Assigned synchronously on
    *  first render, so `.current` is never null once the hook has run. */
   docIdRef: RefObject<string | null>;
+  /** The boot restore is over: the saved document is open, or there was none. */
+  persistLoaded: boolean;
   docName: string;
   setDocName: (name: string) => void;
   /** State mirror of `docIdRef` for anything that must re-render or re-run when
@@ -747,6 +749,7 @@ export function usePersistedDocuments({
 
   return {
     docIdRef,
+    persistLoaded,
     docName,
     setDocName,
     activeId,

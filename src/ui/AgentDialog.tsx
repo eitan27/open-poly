@@ -5,7 +5,7 @@
 import { useState } from "react";
 import { Modal } from "./Modal";
 import { timeAgo } from "../storage/docNames";
-import { forgetPairing, pairingSecret } from "../agent/pairing";
+import { endPairing, pairingSecret, requestDisconnect } from "../agent/pairing";
 import type { AgentLink } from "../agent/useAgentBridge";
 import type { AgentInfo } from "../agent/relayProtocol";
 import "./DocumentsDialog.css";
@@ -14,6 +14,26 @@ import "../share/share.css";
 import "./AgentDialog.css";
 
 const agentName = (a: AgentInfo) => a.name || "An agent";
+
+const AgentIcon = () => (
+  <svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor">
+    <g strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round">
+      <rect x="2.6" y="5" width="10.8" height="8" rx="2" />
+      <path d="M8 5V2.6M1 8v2M15 8v2" />
+      <path d="M6 8.4v1.2M10 8.4v1.2" />
+    </g>
+  </svg>
+);
+
+/** The badge's words, which narrow windows swap for the icon (chrome.css). */
+const BadgeLabel = ({ children }: { children: string }) => (
+  <>
+    <span className="agent-badge-icon">
+      <AgentIcon />
+    </span>
+    <span className="agent-badge-text">{children}</span>
+  </>
+);
 
 interface ButtonProps {
   link: AgentLink;
@@ -29,8 +49,8 @@ export function AgentButton({ link, available, onClaim, onClick }: ButtonProps) 
     if (connected && !link.driver) {
       return (
         <span className="agent-elsewhere">
-          <button className="agent-badge agent-badge--idle" title="Agent settings" onClick={onClick}>
-            Agent is in another tab
+          <button className="agent-badge agent-badge--idle" title="Agent is in another tab" onClick={onClick}>
+            <BadgeLabel>Agent is in another tab</BadgeLabel>
           </button>
           <button
             className="text-btn"
@@ -53,17 +73,17 @@ export function AgentButton({ link, available, onClaim, onClick }: ButtonProps) 
     return (
       <button
         className={"agent-badge" + (connected && agents.length ? "" : " agent-badge--idle")}
-        title={lastCall ? `Last command: ${lastCall.tool}, ${timeAgo(lastCall.at)}` : "Agent settings"}
+        title={lastCall ? `${label}. Last command: ${lastCall.tool}, ${timeAgo(lastCall.at)}` : label}
         onClick={onClick}
       >
-        {label}
+        <BadgeLabel>{label}</BadgeLabel>
       </button>
     );
   }
   if (link.via === "local" && connected) {
     return (
       <button className="agent-badge" title="An agent on this computer is connected to this tab" onClick={onClick}>
-        ● Agent connected
+        <BadgeLabel>● Agent connected</BadgeLabel>
       </button>
     );
   }
@@ -75,13 +95,7 @@ export function AgentButton({ link, available, onClaim, onClick }: ButtonProps) 
       aria-label="Connect an AI agent"
       onClick={onClick}
     >
-      <svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor">
-        <g strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round">
-          <rect x="2.6" y="5" width="10.8" height="8" rx="2" />
-          <path d="M8 5V2.6M1 8v2M15 8v2" />
-          <path d="M6 8.4v1.2M10 8.4v1.2" />
-        </g>
-      </svg>
+      <AgentIcon />
     </button>
   );
 }
@@ -102,22 +116,11 @@ export function AgentDialog({ link, available, onClaim, onClose }: DialogProps) 
     if (!secret) return;
     setBusy(true);
     setError(null);
-    let ok = false;
-    try {
-      const res = await fetch("/api/agent/disconnect", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ secret, id }),
-      });
-      ok = res.ok;
-    } catch {
-      /* offline */
+    if (id === undefined) await endPairing(secret);
+    else if (!(await requestDisconnect(secret, id))) {
+      setError("Couldn't reach Open Poly's server. Try again when you're online.");
     }
     setBusy(false);
-    // For everyone, dropping the secret is enough by itself: without it no tab
-    // answers, whatever the relay still remembers.
-    if (id === undefined) forgetPairing(secret);
-    else if (!ok) setError("Couldn't reach Open Poly's server. Try again when you're online.");
   };
 
   const relay = link.via === "relay";
@@ -163,7 +166,9 @@ export function AgentDialog({ link, available, onClaim, onClose }: DialogProps) 
             </p>
           )}
           <p className="share-note">Agents stay connected, across restarts too, until you disconnect them.</p>
-          {link.agents.length > 1 && (
+          {/* Also the way out when the server, which knows who they are, can't be
+              reached. */}
+          {(link.agents.length !== 1 || link.status !== "connected") && (
             <div className="share-actions">
               <button className="text-btn" disabled={busy} onClick={() => void disconnect()}>
                 Disconnect all

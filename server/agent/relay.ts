@@ -4,8 +4,9 @@
 //
 // There is one per pairing, named after the SHA-256 of the pairing secret that
 // only the browser holds. It keeps the browser's tabs' WebSockets, the agents
-// it approved, and their tokens (hashed). It never stores anything from a
-// model: calls and results pass through memory only.
+// it approved, their tokens (hashed), and the id of the document each last
+// worked in. It never stores anything from a model: calls and results pass
+// through memory only.
 //
 // The Pages Functions in front of it (http.ts) are its only callers, and have
 // already matched the secret, or the pairing id inside a token, to this object.
@@ -14,11 +15,12 @@ import {
   CLOSE_UNPAIRED,
   type AgentInfo,
   type Manifest,
-  type RelayRequest,
-  type RelayState,
+  type RelayToTab,
   type TabToRelay,
+  type ToolOutcome,
 } from "../../src/agent/relayProtocol";
-import { handleMcp, rpcError } from "./mcp";
+import { cleanName } from "./clients";
+import { handleMcp, rpcError, type CallId } from "./mcp";
 import { accessToken, authCode, refreshToken } from "./tokens";
 
 /** The synchronous key-value API of a SQLite-backed Durable Object. */
@@ -69,6 +71,14 @@ interface GrantRecord extends AgentInfo {
   clientId: string;
   resource: string;
 }
+/** A call the tab hasn't answered. */
+interface Pending {
+  socket: RelaySocket;
+  tool: string;
+  grantId: string;
+  call: CallId;
+  done: (outcome: ToolOutcome) => void;
+}
 interface TokenRecord {
   kind: "access" | "refresh";
   grantId: string;
@@ -96,11 +106,12 @@ const RATE_PER_SECOND = 10;
 const RATE_BURST = 30;
 
 const errorResult = (text: string) => ({ content: [{ type: "text", text }], isError: true });
+const failed = (text: string): ToolOutcome => ({ result: errorResult(text) });
 const json = (status: number, body: unknown) =>
   new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
 
 export class Relay {
-  private pending = new Map<string, { socket: RelaySocket; tool: string; done: (result: unknown) => void }>();
+  private pending = new Map<string, Pending>();
   private tokens = RATE_BURST;
   private refilledAt = 0;
   private cachedManifest: Manifest | undefined;
@@ -201,14 +212,22 @@ export class Relay {
     }
     const text = await body();
     if (text === null) return json(413, { error: "too_large" });
+    // It may have been disconnected while the body came in.
+    if (!store.get(`grant:${grant.id}`)) return json(401, { error: "invalid_token" });
     return handleMcp(headers, text, {
       manifest: () => this.manifest(),
-      callTool: (name, args) => this.callTool(name, args, grant.name),
-      onClient: (name) => {
+      callTool: (name, args, call) => this.callTool(name, args, grant, call),
+      cancel: ({ session, request }) =>
+        this.abandon(
+          (p) => p.grantId === grant.id && p.call.session === session && p.call.request === request,
+          "Cancelled.",
+        ),
+      onClient: (claimed) => {
         // A client that registered without a name gets the one it uses here.
-        const g = grant.name ? undefined : store.get<GrantRecord>(`grant:${grant.id}`);
+        const name = cleanName(claimed);
+        const g = grant.name || !name ? undefined : store.get<GrantRecord>(`grant:${grant.id}`);
         if (!g) return;
-        grant.name = g.name = name.slice(0, 80);
+        grant.name = g.name = name;
         store.put(`grant:${g.id}`, g);
         this.broadcast();
       },
@@ -231,13 +250,20 @@ export class Relay {
       return;
     }
     switch (msg?.type) {
-      case "hello":
-        socket.serializeAttachment({
-          tabId: String(msg.tabId).slice(0, 64),
-          claimedAt: msg.claim ? this.claimTime() : 0,
-        } satisfies Attachment);
+      case "hello": {
+        const tabId = String(msg.tabId).slice(0, 64);
+        // A tab that lost its network dials in again long before the old
+        // socket is known to be dead. It must not get calls meanwhile.
+        for (const s of this.host.sockets()) {
+          if (s === socket || attachment(s)?.tabId !== tabId) continue;
+          s.serializeAttachment(null);
+          this.failCalls(s);
+          s.close(1000, "replaced");
+        }
+        socket.serializeAttachment({ tabId, claimedAt: msg.claim ? this.claimTime() : 0 } satisfies Attachment);
         this.broadcast();
         break;
+      }
       case "claim": {
         const a = attachment(socket);
         if (!a) return;
@@ -251,21 +277,14 @@ export class Relay {
       case "result": {
         const call = this.pending.get(msg.id);
         if (call?.socket !== socket) return;
-        call.done(msg.ok ? msg.payload : errorResult(msg.error?.message ?? "Request failed."));
+        call.done(msg.ok && msg.payload ? msg.payload : failed(msg.error?.message ?? "Request failed."));
         break;
       }
     }
   }
 
   onClose(socket: RelaySocket): void {
-    for (const call of [...this.pending.values()]) {
-      if (call.socket !== socket) continue;
-      call.done(
-        errorResult(
-          `The Open Poly tab closed while running ${call.tool}. It may or may not have applied: call get_scene_summary before retrying.`,
-        ),
-      );
-    }
+    this.failCalls(socket);
     this.broadcast(socket);
   }
 
@@ -282,6 +301,27 @@ export class Relay {
 
   // --- internals ---------------------------------------------------------------
 
+  /** A tab went away with calls unanswered. */
+  private failCalls(socket: RelaySocket): void {
+    for (const p of [...this.pending.values()]) {
+      if (p.socket !== socket) continue;
+      p.done(
+        failed(
+          `The Open Poly tab closed while running ${p.tool}. It may or may not have applied: call get_scene_summary before retrying.`,
+        ),
+      );
+    }
+  }
+
+  /** Stop waiting for some calls. The tab drops those it hasn't started. */
+  private abandon(which: (p: Pending) => boolean, why: string): void {
+    for (const [id, p] of [...this.pending]) {
+      if (!which(p)) continue;
+      send(p.socket, { type: "cancel", id });
+      p.done(failed(why));
+    }
+  }
+
   private grants(): GrantRecord[] {
     return this.host.store
       .list<GrantRecord>("grant:")
@@ -291,8 +331,10 @@ export class Relay {
 
   private removeGrants(id?: string): void {
     const { store } = this.host;
+    this.abandon((p) => id === undefined || p.grantId === id, "The user disconnected this agent from Open Poly.");
     if (id !== undefined) {
       store.delete(`grant:${id}`);
+      store.delete(`document:${id}`);
       for (const [key, t] of store.list<TokenRecord>("token:")) if (t.grantId === id) store.delete(key);
       if (this.paired()) {
         this.broadcast();
@@ -315,6 +357,7 @@ export class Relay {
     const refresh = randomToken();
     const common = { grantId: grant.id, createdAt: now, ...(parent ? { parent } : {}) };
     const [accessHash, refreshHash] = await Promise.all([sha256Hex(access), sha256Hex(refresh)]);
+    if (!store.get(`grant:${grant.id}`)) return json(400, { error: "invalid_grant" }); // disconnected meanwhile
     store.put(`token:${accessHash}`, { kind: "access", exp: now + ACCESS_TTL, ...common } satisfies TokenRecord);
     // No expiry: an agent stays connected until it's disconnected.
     store.put(`token:${refreshHash}`, { kind: "refresh", ...common } satisfies TokenRecord);
@@ -379,9 +422,13 @@ export class Relay {
     }
   }
 
-  private async callTool(name: string, args: Record<string, unknown>, agent: string): Promise<unknown> {
-    const manifest = this.manifest();
-    const fixed = manifest?.staticResults[name];
+  private async callTool(
+    name: string,
+    args: Record<string, unknown>,
+    grant: GrantRecord,
+    call: CallId,
+  ): Promise<unknown> {
+    const fixed = this.manifest()?.staticResults[name];
     if (fixed !== undefined) return { content: [{ type: "text", text: fixed }] };
     const socket = this.driver();
     if (!socket) {
@@ -390,44 +437,39 @@ export class Relay {
       );
     }
 
-    // A different tab may show a different document. Don't let an agent halfway
-    // through a build carry on in it unawares.
-    const { tabId } = attachment(socket)!;
-    const last = this.host.store.get<string>("lastTab");
-    const moved = last !== undefined && last !== tabId;
-    if (last !== tabId) this.host.store.put("lastTab", tabId);
-    const readOnly = manifest?.tools.find((t) => t.name === name)?.annotations?.readOnlyHint;
-    if (moved && !readOnly) {
-      return errorResult(
-        `${name} was not run: you are now connected to a different Open Poly tab, which may have another document open. Call get_scene_summary to see what's there, then continue.`,
-      );
-    }
-
+    const { store } = this.host;
+    const key = `document:${grant.id}`;
+    const known = store.get<string>(key);
     const id = randomToken(12);
-    const result = await new Promise<unknown>((resolve) => {
-      const done = (r: unknown) => {
+    const { result, documentId } = await new Promise<ToolOutcome>((resolve) => {
+      const done = (outcome: ToolOutcome) => {
         clearTimeout(timer);
         this.pending.delete(id);
-        resolve(r);
+        resolve(outcome);
       };
       const timer = setTimeout(
         () =>
-          done(
-            errorResult(
-              `The Open Poly tab didn't answer ${name} within ${CALL_TIMEOUT / 1000} seconds. It may still be working: call get_scene_summary before retrying.`,
-            ),
+          this.abandon(
+            (p) => p.done === done,
+            `The Open Poly tab didn't answer ${name} within ${CALL_TIMEOUT / 1000} seconds. It may still be working: call get_scene_summary before retrying.`,
           ),
         CALL_TIMEOUT,
       );
-      this.pending.set(id, { socket, tool: name, done });
-      if (!send(socket, { type: "request", id, kind: "tool", payload: { name, arguments: args }, agent })) {
-        done(errorResult("The Open Poly tab has just closed. Ask the user to open it again."));
-      }
+      this.pending.set(id, { socket, tool: name, grantId: grant.id, call, done });
+      const sent = send(socket, {
+        type: "request",
+        id,
+        kind: "tool",
+        payload: { name, arguments: args },
+        agent: grant.name,
+        ...(known === undefined ? {} : { documentId: known }),
+      });
+      if (!sent) done(failed("The Open Poly tab has just closed. Ask the user to open it again."));
     });
-    if (!isToolResult(result)) return errorResult("The Open Poly tab sent an unreadable answer.");
-    if (!moved) return result;
-    const note = "Note: this is a different Open Poly tab from your last call.";
-    return { ...result, content: [{ type: "text", text: note }, ...result.content] };
+    if (typeof documentId === "string" && documentId !== known && store.get(`grant:${grant.id}`)) {
+      store.put(key, documentId.slice(0, 64));
+    }
+    return isToolResult(result) ? result : errorResult("The Open Poly tab sent an unreadable answer.");
   }
 
   /** A token bucket: bursts are fine, a runaway loop isn't. */
@@ -446,7 +488,7 @@ const attachment = (s: RelaySocket) => (s.deserializeAttachment() ?? undefined) 
 const isToolResult = (r: unknown): r is { content: unknown[] } =>
   typeof r === "object" && r !== null && Array.isArray((r as { content?: unknown }).content);
 
-function send(socket: RelaySocket, msg: RelayState | RelayRequest): boolean {
+function send(socket: RelaySocket, msg: RelayToTab): boolean {
   try {
     socket.send(JSON.stringify(msg));
     return true;

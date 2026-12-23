@@ -24,8 +24,16 @@ The rest of this document is the original design. Where the code differs:
   (`relayTools.ts`). Every call has the same 120 s limit.
 - **Tabs:** all stay connected and one drives. A newly opened tab takes over;
   others offer "Use this tab"; when the driver closes, the previous one resumes.
-  After a move, the agent's first change is refused with an explanation, so it
-  can't carry on in another document unawares.
+- **An agent can't carry on in another document unawares.** The relay remembers
+  which document each agent last worked in, and sends its id with each call. If
+  another is open (the user switched document or tab), the tab refuses the
+  agent's changes until it has read something there.
+- **Stop means stop:** cancelling a call, disconnecting its agent, or losing the
+  tab's connection drops the calls the tab hasn't started. To tell conversations'
+  calls apart, `initialize` hands out an `Mcp-Session-Id`; it's only a label. A
+  2026-07-28 client cancels by dropping the HTTP request, which isn't noticed.
+- **App-link redirects** show their whole address on the consent page, and ones
+  that open a browser are refused.
 - **`report_issue`** files nothing over the relay: it points to the 🐞 dialog.
 - **Any agent can connect.** Nothing in the code or the UI is specific to one.
 

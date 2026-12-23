@@ -2152,6 +2152,7 @@ export default function App() {
   const closeDialogsRef = useRef<() => void>(() => {});
   const {
     docIdRef,
+    persistLoaded,
     docName,
     setDocName,
     activeId,
@@ -3454,6 +3455,7 @@ export default function App() {
   };
 
   const { link: agentLink, claim: claimAgent } = useAgentBridge({
+    ready: persistLoaded,
     doc,
     setDoc,
     selection,

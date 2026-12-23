@@ -33,8 +33,31 @@ async function call(path: string, body: object): Promise<Record<string, string>>
  *  click on Allow. (public/_headers says so too; this covers the offline copy.) */
 const FRAMED = window.top !== window.self;
 
+/** False until this page has been in front for a moment. A site could lay a
+ *  window over it that closes halfway through a double click, so that the
+ *  second click lands on Allow before anyone has read the page. */
+function useSettledFocus(): boolean {
+  const [settled, setSettled] = useState(false);
+  useEffect(() => {
+    let timer: ReturnType<typeof setTimeout>;
+    const restart = () => {
+      clearTimeout(timer);
+      setSettled(false);
+      timer = setTimeout(() => setSettled(true), 600);
+    };
+    restart();
+    window.addEventListener("focus", restart);
+    return () => {
+      clearTimeout(timer);
+      window.removeEventListener("focus", restart);
+    };
+  }, []);
+  return settled;
+}
+
 export function AuthorizePage() {
   const [state, setState] = useState<State>({ kind: "loading" });
+  const settled = useSettledFocus();
 
   useEffect(() => {
     if (FRAMED) return;
@@ -104,7 +127,7 @@ export function AuthorizePage() {
               <button className="text-btn" disabled={state.busy} onClick={() => leave(state.denyUrl, false)}>
                 Deny
               </button>
-              <button className="text-btn drive-primary" disabled={state.busy} onClick={() => void allow()}>
+              <button className="text-btn drive-primary" disabled={state.busy || !settled} onClick={() => void allow()}>
                 {state.busy ? "Connecting…" : "Allow"}
               </button>
             </div>
