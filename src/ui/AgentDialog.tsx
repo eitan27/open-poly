@@ -1,9 +1,10 @@
 // AI agents (docs/MCP-RELAY-DESIGN.md): the top bar's button and badge, and the
 // dialog behind them, which says how to connect one, lists the ones allowed,
-// and disconnects them. Any MCP client can connect, so nothing here is written
-// for a particular one.
+// and disconnects them. Any MCP client can connect; the steps for the
+// best-known ones are in agentGuides.tsx.
 import { useState } from "react";
 import { Modal } from "./Modal";
+import { AGENT_GUIDES } from "./agentGuides";
 import { timeAgo } from "../storage/docNames";
 import { endPairing, pairingSecret, requestDisconnect } from "../agent/pairing";
 import type { AgentLink } from "../agent/useAgentBridge";
@@ -195,10 +196,13 @@ export function AgentDialog({ link, available, onClaim, onClose }: DialogProps) 
 
 function HowTo({ another }: { another: boolean }) {
   const url = `${window.location.origin}/mcp`;
+  const [guideId, setGuideId] = useState(AGENT_GUIDES[0].id);
+  const guide = AGENT_GUIDES.find((g) => g.id === guideId) ?? AGENT_GUIDES[0];
+  const text = guide.copy?.(url) ?? url;
   const [copied, setCopied] = useState(false);
   const copy = async () => {
     try {
-      await navigator.clipboard.writeText(url);
+      await navigator.clipboard.writeText(text);
       setCopied(true);
       setTimeout(() => setCopied(false), 1500);
     } catch {
@@ -211,19 +215,42 @@ function HowTo({ another }: { another: boolean }) {
         <h3 className="agent-another">Connect another</h3>
       ) : (
         <p>
-          An AI agent can model in Open Poly while you watch: ask it for a part and it builds it here, step by step. Any
-          app that supports remote MCP servers can connect.
+          An AI agent can model in Open Poly while you watch: ask it for a part and it builds it here, step by step.
         </p>
       )}
+      <label className="agent-pick">
+        Your agent
+        <select
+          className="set-select"
+          value={guide.id}
+          onChange={(e) => {
+            setGuideId(e.target.value);
+            setCopied(false);
+          }}
+        >
+          {AGENT_GUIDES.map((g) => (
+            <option key={g.id} value={g.id}>
+              {g.name}
+            </option>
+          ))}
+        </select>
+      </label>
       <ol className="agent-steps">
         <li>
-          In your agent's settings, add a custom connector (or “remote MCP server”) with this address:
+          {guide.step}
           <div className="share-link-row">
-            <input readOnly value={url} aria-label="MCP server address" onFocus={(e) => e.currentTarget.select()} />
+            <input
+              readOnly
+              value={text}
+              aria-label={guide.copy ? "Text to copy" : "MCP server address"}
+              onFocus={(e) => e.currentTarget.select()}
+            />
             <button className="text-btn drive-primary" onClick={() => void copy()}>
               {copied ? "Copied" : "Copy"}
             </button>
           </div>
+          {guide.then && <div className="agent-then">{guide.then}</div>}
+          {guide.note && <div className="share-note agent-then">{guide.note}</div>}
         </li>
         <li>It opens a page here that asks for your permission. Open it in this browser, and choose Allow.</li>
         <li>Keep Open Poly open in a tab, and ask the agent to model something.</li>

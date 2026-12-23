@@ -62,6 +62,15 @@
   border-top: 1px solid var(--border);
   font-size: 13px;
 }
+.agent-pick {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 0 0 12px;
+}
+.agent-then {
+  margin-top: 6px;
+}
 .agent-steps {
   margin: 0 0 12px;
   padding-left: 20px;
