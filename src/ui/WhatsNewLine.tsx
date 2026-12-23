@@ -1,5 +1,25 @@
-import { Fragment } from "react";
-import { boldRuns, type WhatsNewItem } from "../whatsNew";
+import { Fragment, type ReactNode } from "react";
+import { boldRuns, type WhatsNewIcon, type WhatsNewItem } from "../whatsNew";
+import { AgentIcon } from "./AgentDialog";
+
+const ICONS: Record<string, () => ReactNode> = { agent: AgentIcon };
+
+/** `text`, with the icon after its phrase if that's in it. */
+function withIcon(text: string, icon?: WhatsNewIcon): ReactNode {
+  const Icon = icon && ICONS[icon.name];
+  const at = Icon ? text.indexOf(icon.after) : -1;
+  if (!Icon || at < 0) return text;
+  const end = at + icon.after.length;
+  return (
+    <>
+      {text.slice(0, end)}{" "}
+      <span className="whats-new-icon">
+        <Icon />
+      </span>
+      {text.slice(end)}
+    </>
+  );
+}
 
 /** A banner's "what's new" text (see src/whatsNew.ts): a small "NEW IN OPEN
  *  POLY" label on its own line, so its weight can't run into a bold phrase at
@@ -22,7 +42,7 @@ export function WhatsNewLine({ items }: { items: WhatsNewItem[] }) {
             </>
           )}
           {boldRuns(item.text, item.bold).map((r, j) => (
-            <Fragment key={j}>{r.bold ? <strong>{r.text}</strong> : r.text}</Fragment>
+            <Fragment key={j}>{r.bold ? <strong>{r.text}</strong> : withIcon(r.text, item.icon)}</Fragment>
           ))}
         </span>
       ))}

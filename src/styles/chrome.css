@@ -57,6 +57,10 @@
   display: block;
 }
 
+.whats-new-icon svg {
+  vertical-align: -3px;
+}
+
 .update-banner .banner-link {
   color: var(--accent-bright-2);
 }

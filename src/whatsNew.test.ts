@@ -95,6 +95,17 @@ describe("whatsNew", () => {
     });
   });
 
+  it("puts an icon on the line that has its phrase, and rejects one with no place", () => {
+    const icon = { after: "the robot", name: "agent" };
+    const entry = { date: "2026-12-23", items: ["Agents"], try: "Click the robot button", icon };
+    expect(newSince(parseWhatsNew([entry]), [])).toEqual([
+      { text: "Agents", bold: [] },
+      { text: "click the robot button", bold: [], icon, refresh: true },
+    ]);
+    expect(() => parseWhatsNew([{ ...entry, icon: { after: "the cat", name: "agent" } }])).toThrow(/icon/);
+    expect(() => parseWhatsNew([{ ...entry, icon: null }])).toThrow(/icon/);
+  });
+
   it("cuts text into bold and plain runs", () => {
     expect(boldRuns("Assemblies: join parts", ["Assemblies"])).toEqual([
       { text: "Assemblies", bold: true },

@@ -19,6 +19,15 @@ export interface WhatsNewEntry {
   try?: string;
   /** Phrases to bold wherever they appear in this entry's items (or try). */
   bold?: string[];
+  icon?: WhatsNewIcon;
+}
+
+/** A button's icon, drawn after a phrase of the entry's items or try line. Like
+ *  `bold`, builds that don't know it (or its name) show the text without. */
+export interface WhatsNewIcon {
+  after: string;
+  /** One of ICONS in ui/WhatsNewLine.tsx. */
+  name: string;
 }
 
 /** One line of the banner: its text and the phrases in it to bold. `refresh`
@@ -26,6 +35,7 @@ export interface WhatsNewEntry {
 export interface WhatsNewItem {
   text: string;
   bold: string[];
+  icon?: WhatsNewIcon;
   refresh?: true;
 }
 
@@ -51,8 +61,15 @@ export function parseWhatsNew(raw: unknown): WhatsNewEntry[] {
     }
     const tryLine = entry.try?.trim();
     const out: WhatsNewEntry = { date: entry.date, items, ...(tryLine ? { try: tryLine } : {}) };
-    if (entry.bold === undefined) return out;
     const lines = tryLine ? [...items, tryLine] : items;
+    if (entry.icon !== undefined) {
+      const { after, name } = entry.icon ?? {};
+      if (typeof name !== "string" || typeof after !== "string" || !after || !lines.some((t) => t.includes(after))) {
+        throw new Error(`whatsnew.json entry ${i}: "icon" needs a name, and an "after" phrase from one of its lines`);
+      }
+      out.icon = { after, name };
+    }
+    if (entry.bold === undefined) return out;
     if (
       !Array.isArray(entry.bold) ||
       entry.bold.some((b) => typeof b !== "string" || !b.trim() || !lines.some((t) => t.includes(b)))
@@ -68,9 +85,10 @@ export function parseWhatsNew(raw: unknown): WhatsNewEntry[] {
 export const entryKey = (e: WhatsNewEntry) => `${e.date}|${e.items.join("|")}`;
 const key = entryKey;
 
-const lineOf = (text: string, bold: string[] = []): WhatsNewItem => ({
+const lineOf = (text: string, bold: string[] = [], icon?: WhatsNewIcon): WhatsNewItem => ({
   text,
   bold: bold.filter((b) => text.includes(b)),
+  ...(icon && text.includes(icon.after) ? { icon } : {}),
 });
 const lowerFirst = (t: string) => t.charAt(0).toLowerCase() + t.slice(1);
 
@@ -79,11 +97,11 @@ const lowerFirst = (t: string) => t.charAt(0).toLowerCase() + t.slice(1);
  *  lowered, and a bold phrase that starts it with it. */
 const itemsOf = (entries: WhatsNewEntry[], stale = false): WhatsNewItem[] =>
   entries.flatMap((e) => {
-    const lines = e.items.map((text) => lineOf(text, e.bold));
+    const lines = e.items.map((text) => lineOf(text, e.bold, e.icon));
     if (!e.try) return lines;
-    if (!stale) return [...lines, lineOf(e.try, e.bold)];
+    if (!stale) return [...lines, lineOf(e.try, e.bold, e.icon)];
     const bold = (e.bold ?? []).map((b) => (e.try!.startsWith(b) ? lowerFirst(b) : b));
-    return [...lines, { ...lineOf(lowerFirst(e.try), bold), refresh: true as const }];
+    return [...lines, { ...lineOf(lowerFirst(e.try), bold, e.icon), refresh: true as const }];
   });
 
 /** The items in `served` (the deployed list) that `known` (this tab's own

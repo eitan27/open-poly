@@ -1,9 +1,12 @@
 [
   {
     "date": "2026-12-23",
-    "items": ["Connect an AI agent: ask it for a part and watch it build in your tab, with nothing to install"],
+    "items": [
+      "Connect an AI agent: tell your agent to build a part and watch it go to work in your tab, with nothing to install"
+    ],
     "bold": ["Connect an AI agent"],
-    "try": "Click the robot button at the top right, then pick your agent to see the steps"
+    "try": "Click the robot button at the top right, then pick your agent to see connection instructions",
+    "icon": { "after": "the robot", "name": "agent" }
   },
   {
     "date": "2026-12-21",

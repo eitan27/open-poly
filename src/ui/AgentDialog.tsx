@@ -16,7 +16,7 @@ import "./AgentDialog.css";
 
 const agentName = (a: AgentInfo) => a.name || "An agent";
 
-const AgentIcon = () => (
+export const AgentIcon = () => (
   <svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor">
     <g strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round">
       <rect x="2.6" y="5" width="10.8" height="8" rx="2" />
