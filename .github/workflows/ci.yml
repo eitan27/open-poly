@@ -131,7 +131,7 @@ jobs:
         id: relay
         if: github.ref_name == 'main' || (github.event_name == 'workflow_dispatch' && inputs.relay)
         continue-on-error: true
-        uses: cloudflare/wrangler-action@v3
+        uses: cloudflare/wrangler-action@v4
         with:
           apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
@@ -139,7 +139,7 @@ jobs:
           command: deploy --config relay/wrangler.toml
       - if: steps.relay.outcome == 'failure'
         run: echo "::warning title=Agent relay not deployed::Does the Cloudflare token have Workers Scripts - Edit? See functions/README.md."
-      - uses: cloudflare/wrangler-action@v3
+      - uses: cloudflare/wrangler-action@v4
         with:
           apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
@@ -152,7 +152,7 @@ jobs:
           github.ref_name != 'main' &&
           (contains(github.event.head_commit.message, '[drive-test]') ||
            (github.event_name == 'workflow_dispatch' && inputs.drive_test))
-        uses: cloudflare/wrangler-action@v3
+        uses: cloudflare/wrangler-action@v4
         with:
           apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
