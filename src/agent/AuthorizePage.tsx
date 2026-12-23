@@ -142,7 +142,7 @@ export function AuthorizePage() {
                 : "The agent wasn't given access. You can close this page."}
             </p>
             <a className="share-boot-link" href="/">
-              Open Open Poly
+              Go to Open Poly
             </a>
           </>
         )}
@@ -157,7 +157,7 @@ export function AuthorizePage() {
                 </a>
               )}
               <a className="share-boot-link" href="/">
-                Open Open Poly
+                Go to Open Poly
               </a>
             </div>
           </>
