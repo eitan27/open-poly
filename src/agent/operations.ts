@@ -862,9 +862,32 @@ export const OPERATION_NAMES = operationSchema.options.map((o) => o.shape.op.val
 
 // --- Read queries ---------------------------------------------------------
 
+/** A scene summary's lists, a part's and an assembly's, by name. */
+export const SUMMARY_SECTIONS = [
+  "bodies",
+  "sketches",
+  "planes",
+  "variables",
+  "gears",
+  "parts",
+  "instances",
+  "mates",
+  "relations",
+  "loops",
+] as const;
+
 export const readQuerySchema = z.discriminatedUnion("read", [
   z.object({ read: z.literal("document") }),
-  z.object({ read: z.literal("sceneSummary") }),
+  /** Whole, or narrowed: a big model's summary can be more than an agent's
+   *  client will take in one result (sceneSummaryFor in summaryFilter.ts). */
+  z.object({
+    read: z.literal("sceneSummary"),
+    sections: z.array(z.enum(SUMMARY_SECTIONS)).optional().describe("Only these sections (default: all)."),
+    ids: z
+      .array(z.string())
+      .optional()
+      .describe("Only these bodies (a part) or instances, with their parts and mates (an assembly)."),
+  }),
   z.object({ read: z.literal("selection") }),
   /** All stored documents (metadata only), most-recently-edited first. */
   z.object({ read: z.literal("documents") }),

@@ -36,6 +36,10 @@ on:
         description: "Also deploy to drive-test.open-poly.pages.dev (real Google Drive sign-in)"
         type: boolean
         default: true
+      relay:
+        description: "Deploy the agent relay (shared by production and every preview)"
+        type: boolean
+        default: false
 
 jobs:
   # Catches a commit carrying one of the maintainer's private email addresses,
@@ -119,6 +123,22 @@ jobs:
         with:
           name: dist
           path: dist
+      # The agent relay's Worker (relay/, functions/README.md). Previews share
+      # production's, so only main deploys it, or a person who ticks the box.
+      # The token needs Workers Scripts: Edit; a failure here is flagged but
+      # doesn't hold back the site, which works without the relay.
+      - name: Deploy the agent relay
+        id: relay
+        if: github.ref_name == 'main' || (github.event_name == 'workflow_dispatch' && inputs.relay)
+        continue-on-error: true
+        uses: cloudflare/wrangler-action@v3
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          wranglerVersion: "4.151.1"
+          command: deploy --config relay/wrangler.toml
+      - if: steps.relay.outcome == 'failure'
+        run: echo "::warning title=Agent relay not deployed::Does the Cloudflare token have Workers Scripts - Edit? See functions/README.md."
       - uses: cloudflare/wrangler-action@v3
         with:
           apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}

@@ -1,44 +1,55 @@
-// Browser side of the agent bridge. The tab can't be listened to,
-// so it dials OUT to the local Node hub, announces itself (`hello`), then
-// services `request` messages by calling the command layer and replying with
-// `result`. Requests are processed **strictly one at a time** (await each before
-// the next) — React state + kernel regen are async, so request N+1 must observe
-// request N. Reconnects with capped backoff so it latches on whenever the user
-// starts the MCP server (and survives tab reloads / server restarts).
-import { BRIDGE_URL, PROTOCOL_VERSION, type HelloMsg, type RequestMsg, type ResultMsg } from "./protocol";
+// Browser side of the agent bridge. The tab can't be listened to, so it dials
+// OUT — to the local Node hub (protocol.ts), or to the hosted relay
+// (relayProtocol.ts) — announces itself (`hello`), then services `request`
+// messages and replies with `result`. Requests are processed **strictly one at
+// a time** (await each before the next) — React state + kernel regen are async,
+// so request N+1 must observe request N. Reconnects with capped backoff so it
+// latches on whenever the other end appears (and survives its restarts).
 
 export type BridgeStatus = "disconnected" | "connecting" | "connected";
 
-export interface BridgeClientOptions {
-  /** Hub URL; defaults to the fixed localhost port. */
-  url?: string;
-  /** Stable per-tab session id (advertised in `hello`). */
-  sessionId: string;
-  token?: string;
-  /** Capabilities to advertise (op + read names the tab supports). */
-  conventions: HelloMsg["conventions"];
-  /** Handle an `apply` request — returns the structured op result. */
-  handleApply: (payload: unknown) => unknown | Promise<unknown>;
-  /** Handle a `read` request — returns the read result. */
-  handleRead: (payload: unknown) => unknown | Promise<unknown>;
+/** What both ends' `request` messages have in common. */
+export interface BridgeRequest {
+  type: "request";
+  id: string;
+  kind: string;
+  payload: unknown;
+}
+
+export interface BridgeClientOptions<R extends BridgeRequest = BridgeRequest> {
+  url: string;
+  /** WebSocket subprotocols to offer. */
+  protocols?: string[];
+  /** The first message, made afresh for each connection. */
+  hello: () => object;
+  /** Handle a request; what it resolves with is the result's payload. */
+  onRequest: (req: R) => unknown | Promise<unknown>;
+  /** Any other message. */
+  onMessage?: (msg: { type?: string }) => void;
   /** Connection-status changes (drives the "Agent connected" badge). */
   onStatus?: (status: BridgeStatus) => void;
+  /** Keep the connection alive: send this text every so often, and treat
+   *  silence in return as a dead connection. */
+  ping?: { text: string; everyMs: number };
+  /** A close code that means "don't come back", and what to do then. */
+  final?: { code: number; then: () => void };
 }
 
 const MIN_BACKOFF = 1000;
 const MAX_BACKOFF = 10000;
 
-export class BridgeClient {
+export class BridgeClient<R extends BridgeRequest = BridgeRequest> {
   private ws: WebSocket | null = null;
   private status: BridgeStatus = "disconnected";
   private backoff = MIN_BACKOFF;
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   private closed = false;
   // Serial request pipeline: requests append here and drain one at a time.
-  private queue: RequestMsg[] = [];
+  private queue: R[] = [];
   private draining = false;
+  private pingTimer: ReturnType<typeof setInterval> | null = null;
 
-  constructor(private opts: BridgeClientOptions) {}
+  constructor(private opts: BridgeClientOptions<R>) {}
 
   /** Begin connecting (and auto-reconnecting until `close()`). */
   start(): void {
@@ -52,6 +63,7 @@ export class BridgeClient {
     if (this.reconnectTimer) clearTimeout(this.reconnectTimer);
     this.reconnectTimer = null;
     this.queue = [];
+    this.stopPing();
     this.ws?.close();
     this.ws = null;
     this.setStatus("disconnected");
@@ -72,7 +84,7 @@ export class BridgeClient {
     this.setStatus("connecting");
     let ws: WebSocket;
     try {
-      ws = new WebSocket(this.opts.url ?? BRIDGE_URL);
+      ws = new WebSocket(this.opts.url, this.opts.protocols);
     } catch {
       this.scheduleReconnect();
       return;
@@ -82,17 +94,12 @@ export class BridgeClient {
     ws.onopen = () => {
       this.backoff = MIN_BACKOFF;
       this.setStatus("connected");
-      const hello: HelloMsg = {
-        type: "hello",
-        protocolVersion: PROTOCOL_VERSION,
-        sessionId: this.opts.sessionId,
-        token: this.opts.token,
-        conventions: this.opts.conventions,
-      };
-      this.sendRaw(hello);
+      this.send(this.opts.hello());
+      this.startPing(ws);
     };
 
     ws.onmessage = (ev) => {
+      this.heard = true;
       let msg: unknown;
       try {
         msg = JSON.parse(typeof ev.data === "string" ? ev.data : "");
@@ -100,8 +107,10 @@ export class BridgeClient {
         return; // ignore non-JSON frames
       }
       if (msg && typeof msg === "object" && (msg as { type?: string }).type === "request") {
-        this.queue.push(msg as RequestMsg);
+        this.queue.push(msg as R);
         void this.drain();
+      } else if (msg && typeof msg === "object") {
+        this.opts.onMessage?.(msg);
       }
     };
 
@@ -109,11 +118,47 @@ export class BridgeClient {
       // onclose follows; reconnect is scheduled there.
     };
 
-    ws.onclose = () => {
-      if (this.ws === ws) this.ws = null;
+    ws.onclose = (ev) => {
+      // One this client already gave up on (close(), or a dead connection).
+      if (this.ws !== ws) return;
+      this.ws = null;
+      this.stopPing();
       this.setStatus("disconnected");
+      if (this.opts.final && ev.code === this.opts.final.code) {
+        this.closed = true;
+        this.opts.final.then();
+        return;
+      }
       this.scheduleReconnect();
     };
+  }
+
+  /** Whether anything arrived since the last ping. */
+  private heard = true;
+
+  private startPing(ws: WebSocket): void {
+    const ping = this.opts.ping;
+    if (!ping) return;
+    this.heard = true;
+    this.pingTimer = setInterval(() => {
+      if (!this.heard) {
+        // The network went away without a word (sleep, a changed Wi-Fi). Its
+        // close event can take minutes, so don't wait for it.
+        this.stopPing();
+        this.ws = null;
+        ws.close();
+        this.setStatus("disconnected");
+        this.scheduleReconnect();
+        return;
+      }
+      this.heard = false;
+      if (ws.readyState === WebSocket.OPEN) ws.send(ping.text);
+    }, ping.everyMs);
+  }
+
+  private stopPing(): void {
+    if (this.pingTimer) clearInterval(this.pingTimer);
+    this.pingTimer = null;
   }
 
   private scheduleReconnect(): void {
@@ -139,24 +184,17 @@ export class BridgeClient {
     }
   }
 
-  private async handle(req: RequestMsg): Promise<void> {
-    let result: ResultMsg;
+  private async handle(req: R): Promise<void> {
+    const reply = { type: "result", id: req.id };
     try {
-      const payload =
-        req.kind === "apply" ? await this.opts.handleApply(req.payload) : await this.opts.handleRead(req.payload);
-      result = { type: "result", id: req.id, ok: true, payload };
+      this.send({ ...reply, ok: true, payload: await this.opts.onRequest(req) });
     } catch (err) {
-      result = {
-        type: "result",
-        id: req.id,
-        ok: false,
-        error: { message: String((err as Error)?.message ?? err), kind: "invalid_op" },
-      };
+      const message = String((err as Error)?.message ?? err);
+      this.send({ ...reply, ok: false, error: { message, kind: "invalid_op" } });
     }
-    this.sendRaw(result);
   }
 
-  private sendRaw(msg: object): void {
+  send(msg: object): void {
     if (this.ws?.readyState === WebSocket.OPEN) this.ws.send(JSON.stringify(msg));
   }
 }

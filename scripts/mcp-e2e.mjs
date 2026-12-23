@@ -16,7 +16,7 @@ const client = new Client({ name: "mcp-e2e", version: "0.0.0" });
 await client.connect(transport);
 
 // 2) Open the app tab (it auto-connects to the hub).
-const browser = await chromium.launch();
+const browser = await chromium.launch(process.env.CHROMIUM_PATH ? { executablePath: process.env.CHROMIUM_PATH } : {});
 const ctx = await browser.newContext({ viewport: { width: 1400, height: 900 }, deviceScaleFactor: 2 });
 const page = await ctx.newPage();
 page.on("pageerror", (e) => console.log("[pageerror]", e.message));

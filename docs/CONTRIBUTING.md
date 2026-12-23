@@ -78,7 +78,8 @@ addresses private`, then `<id>+<user>@users.noreply.github.com`) is worth
 | `src/viewport/`  | The three.js viewport — rendering, camera, picking, highlighting. `types.ts` holds the render payloads and `ViewportApi`, so a consumer needing only a type doesn't pull three.js.        |
 | `src/App.tsx`    | Top-level orchestration: state, wiring, dialog lifecycle. Currently oversized and mid-refactor into smaller hooks — see open issues.                                                      |
 | `mcp-server/`    | The standalone MCP server package that external agent clients (Claude Desktop, Cursor, etc.) connect to. Imports types/logic from `src/agent/` rather than duplicating them.              |
-| `functions/`     | Cloudflare Pages functions (currently: the bug-report endpoint).                                                                                                                          |
+| `relay/`         | The Worker behind the hosted agent connection (`/mcp`): a thin Durable Object around `server/agent/`.                                                                                     |
+| `functions/`     | Cloudflare Pages functions; the logic they adapt is in `server/`.                                                                                                                         |
 | `scripts/`       | Manual Playwright-based verification scripts, run ad hoc against a local `npm run dev` instance — not part of CI.                                                                         |
 
 ## Where do I add a feature?
@@ -137,7 +138,7 @@ reason. Treat a build error in one of them as the checklist working.
   and keep the geometric fingerprint beside them, the way `dressup` and `shell`
   do. Build-local ids renumber on the next rebuild.
 - **The agent path**: a zod spec in `agent/operations.ts`, the handler in
-  `agent/commands.ts`, the tool in `mcp-server/src/tools.ts`, and a line in
+  `agent/commands.ts`, the tool's description in `agent/mcpTools.ts`, and a line in
   `agent/modeling-guide.md`. Feature parity with the UI is the expectation, not a
   follow-up.
 - **The UI.** Today a feature's dialog, its state and its JSX all live in

@@ -11,6 +11,8 @@ export interface DriveConfig {
   email?: string | null;
   /** Public share links can be made here (src/share). */
   sharing?: boolean;
+  /** AI agents can connect through this site (server/agent/). */
+  agents?: boolean;
 }
 
 export type AuthResult = "connected" | "denied" | "scope" | "failed" | "cancelled";

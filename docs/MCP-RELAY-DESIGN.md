@@ -1,6 +1,36 @@
 # Hosted MCP endpoint (`openpoly.dev/mcp`): design
 
-Status: design only, nothing built. Written 2026-12-22.
+Status: built, 2026-12-23. Setup steps are in `functions/README.md`.
+
+## As built
+
+The user chose to go straight to OAuth (Phase 2), so there is no token to paste.
+The rest of this document is the original design. Where the code differs:
+
+- **No server key.** Access tokens are random and checked against a hash in the
+  pairing's DO, not signed with HMAC. Every call reaches that DO anyway, so a
+  signature saved nothing, and this way a disconnect takes effect at once and
+  there is no secret to configure. A token carries its pairing id for routing.
+- **Dynamic registration stores nothing:** the `client_id` is the registration,
+  encoded.
+- **The tab's secret goes in the WebSocket handshake** (as a subprotocol), not in
+  its first message: the Function has to know which DO to use before any message.
+  It's kept in localStorage, which tells the browser's other tabs by itself.
+- **Refresh tokens don't expire**, because a connection lasts until it's
+  disconnected. One is retired when its replacement is first used, so an agent
+  that lost the answer can ask again. Replaying a retired one ends the grant.
+- **The tab answers with finished MCP content**, so the relay knows nothing about
+  individual tools. The size guard and image scaling are in the tab too
+  (`relayTools.ts`). Every call has the same 120 s limit.
+- **Tabs:** all stay connected and one drives. A newly opened tab takes over;
+  others offer "Use this tab"; when the driver closes, the previous one resumes.
+  After a move, the agent's first change is refused with an explanation, so it
+  can't carry on in another document unawares.
+- **`report_issue`** files nothing over the relay: it points to the 🐞 dialog.
+- **Any agent can connect.** Nothing in the code or the UI is specific to one.
+
+Not done: a "newer version available" hint in results, progress notifications,
+and directory listings.
 
 ## Summary
 

@@ -1,0 +1,226 @@
+// AI agents (docs/MCP-RELAY-DESIGN.md): the top bar's button and badge, and the
+// dialog behind them, which says how to connect one, lists the ones allowed,
+// and disconnects them. Any MCP client can connect, so nothing here is written
+// for a particular one.
+import { useState } from "react";
+import { Modal } from "./Modal";
+import { timeAgo } from "../storage/docNames";
+import { forgetPairing, pairingSecret } from "../agent/pairing";
+import type { AgentLink } from "../agent/useAgentBridge";
+import type { AgentInfo } from "../agent/relayProtocol";
+import "./DocumentsDialog.css";
+import "./DriveDialog.css";
+import "../share/share.css";
+import "./AgentDialog.css";
+
+const agentName = (a: AgentInfo) => a.name || "An agent";
+
+interface ButtonProps {
+  link: AgentLink;
+  /** Agents can connect through this site. */
+  available: boolean;
+  onClaim: () => void;
+  onClick: () => void;
+}
+
+export function AgentButton({ link, available, onClaim, onClick }: ButtonProps) {
+  const connected = link.status === "connected";
+  if (link.via === "relay") {
+    if (connected && !link.driver) {
+      return (
+        <span className="agent-elsewhere">
+          <button className="agent-badge agent-badge--idle" title="Agent settings" onClick={onClick}>
+            Agent is in another tab
+          </button>
+          <button
+            className="text-btn"
+            title="Have the agent work in this tab, on the document open here"
+            onClick={onClaim}
+          >
+            Use this tab
+          </button>
+        </span>
+      );
+    }
+    const { agents, lastCall } = link;
+    const label = !connected
+      ? "Agent: reconnecting…"
+      : agents.length > 1
+        ? `● ${agents.length} agents connected`
+        : agents.length
+          ? `● ${agentName(agents[0])} connected`
+          : "Agent: connecting…";
+    return (
+      <button
+        className={"agent-badge" + (connected && agents.length ? "" : " agent-badge--idle")}
+        title={lastCall ? `Last command: ${lastCall.tool}, ${timeAgo(lastCall.at)}` : "Agent settings"}
+        onClick={onClick}
+      >
+        {label}
+      </button>
+    );
+  }
+  if (link.via === "local" && connected) {
+    return (
+      <button className="agent-badge" title="An agent on this computer is connected to this tab" onClick={onClick}>
+        ● Agent connected
+      </button>
+    );
+  }
+  if (!available) return null;
+  return (
+    <button
+      className="tool-btn agent-btn"
+      title="Connect an AI agent"
+      aria-label="Connect an AI agent"
+      onClick={onClick}
+    >
+      <svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor">
+        <g strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round">
+          <rect x="2.6" y="5" width="10.8" height="8" rx="2" />
+          <path d="M8 5V2.6M1 8v2M15 8v2" />
+          <path d="M6 8.4v1.2M10 8.4v1.2" />
+        </g>
+      </svg>
+    </button>
+  );
+}
+
+interface DialogProps {
+  link: AgentLink;
+  available: boolean;
+  onClaim: () => void;
+  onClose: () => void;
+}
+
+export function AgentDialog({ link, available, onClaim, onClose }: DialogProps) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const disconnect = async (id?: string) => {
+    const secret = pairingSecret();
+    if (!secret) return;
+    setBusy(true);
+    setError(null);
+    let ok = false;
+    try {
+      const res = await fetch("/api/agent/disconnect", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ secret, id }),
+      });
+      ok = res.ok;
+    } catch {
+      /* offline */
+    }
+    setBusy(false);
+    // For everyone, dropping the secret is enough by itself: without it no tab
+    // answers, whatever the relay still remembers.
+    if (id === undefined) forgetPairing(secret);
+    else if (!ok) setError("Couldn't reach Open Poly's server. Try again when you're online.");
+  };
+
+  const relay = link.via === "relay";
+  return (
+    <Modal onClose={onClose} ariaLabel="AI agents" className="docs-dialog drive-dialog agent-dialog" escapeCapture>
+      <div className="docs-header">
+        <h2>{relay ? "AI agents" : "Connect an AI agent"}</h2>
+        <button className="row-icon docs-close" title="Close (Esc)" onClick={onClose}>
+          ✕
+        </button>
+      </div>
+
+      {relay && (
+        <>
+          <ul className="agent-list">
+            {link.agents.map((a) => (
+              <li key={a.id}>
+                <span className="agent-list-name">
+                  <strong>{agentName(a)}</strong>
+                  <span className="share-note">
+                    via {a.via} · connected {timeAgo(a.connectedAt)}
+                  </span>
+                </span>
+                <button className="text-btn" disabled={busy} onClick={() => void disconnect(a.id)}>
+                  Disconnect
+                </button>
+              </li>
+            ))}
+          </ul>
+          {link.status !== "connected" ? (
+            <p>Reconnecting to Open Poly's server…</p>
+          ) : link.driver ? (
+            <p>
+              Agents work in this tab, on whichever document is open. You can undo anything they change in it.
+              {link.lastCall && ` Last command: ${link.lastCall.tool}, ${timeAgo(link.lastCall.at)}.`}
+            </p>
+          ) : (
+            <p className="agent-row">
+              Agents are working in another tab: they use one at a time, and a newly opened tab takes over.
+              <button className="text-btn drive-primary" onClick={onClaim}>
+                Use this tab
+              </button>
+            </p>
+          )}
+          <p className="share-note">Agents stay connected, across restarts too, until you disconnect them.</p>
+          {link.agents.length > 1 && (
+            <div className="share-actions">
+              <button className="text-btn" disabled={busy} onClick={() => void disconnect()}>
+                Disconnect all
+              </button>
+            </div>
+          )}
+        </>
+      )}
+      {link.via === "local" && link.status === "connected" && (
+        <p>An agent on this computer is connected to this tab through the local MCP server.</p>
+      )}
+
+      {available && <HowTo another={relay} />}
+      {error && <p className="share-warn">{error}</p>}
+    </Modal>
+  );
+}
+
+function HowTo({ another }: { another: boolean }) {
+  const url = `${window.location.origin}/mcp`;
+  const [copied, setCopied] = useState(false);
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(url);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1500);
+    } catch {
+      /* the field is selectable as a fallback */
+    }
+  };
+  return (
+    <>
+      {another ? (
+        <h3 className="agent-another">Connect another</h3>
+      ) : (
+        <p>
+          An AI agent can model in Open Poly while you watch: ask it for a part and it builds it here, step by step. Any
+          app that supports remote MCP servers can connect.
+        </p>
+      )}
+      <ol className="agent-steps">
+        <li>
+          In your agent's settings, add a custom connector (or “remote MCP server”) with this address:
+          <div className="share-link-row">
+            <input readOnly value={url} aria-label="MCP server address" onFocus={(e) => e.currentTarget.select()} />
+            <button className="text-btn drive-primary" onClick={() => void copy()}>
+              {copied ? "Copied" : "Copy"}
+            </button>
+          </div>
+        </li>
+        <li>It opens a page here that asks for your permission. Open it in this browser, and choose Allow.</li>
+        <li>Keep Open Poly open in a tab, and ask the agent to model something.</li>
+      </ol>
+      <p className="share-note">
+        While it's connected, the agent can read and change the documents in this browser, and its provider receives
+        what it reads. <a href="/privacy#agents">Privacy</a>
+      </p>
+    </>
+  );
+}

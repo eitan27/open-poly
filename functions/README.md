@@ -155,6 +155,56 @@ DRIVE_TOKEN_KEY=…
 then `npm run dev:api:google` with `npm run dev` on port 5173 (the registered
 localhost redirect URI).
 
+## `mcp.ts`, `api/agent/`, `.well-known/` — connecting AI agents
+
+`https://openpoly.dev/mcp` is a remote MCP server any agent can add. The user
+gives the agent that address and nothing else; OAuth does the rest, with the
+consent page (`/agent/authorize`) part of the app. Design:
+`docs/MCP-RELAY-DESIGN.md`. The logic is in `server/agent/`: `http.ts` (these
+Functions), `clients.ts` (who's asking), `relay.ts` (one browser's tabs, agents
+and tokens) and `mcp.ts` (the protocol). `relay/` wraps `relay.ts` as a Durable
+Object in a Worker of its own, `open-poly-relay`, because a Pages project can't
+define one. The app side is `src/agent/` and `src/ui/AgentDialog.tsx`.
+
+| Route                                             | Purpose                                                          |
+| ------------------------------------------------- | ---------------------------------------------------------------- |
+| `POST /mcp`                                       | the MCP endpoint; 401 with a pointer to the metadata if no token |
+| `/.well-known/oauth-*`                            | OAuth discovery                                                  |
+| `POST api/agent/register`, `token`, `revoke`      | the OAuth endpoints agents call                                  |
+| `POST api/agent/request`, `approve`, `disconnect` | for the app's own pages                                          |
+| `GET api/agent/ws`                                | the WebSocket the app's tab dials                                |
+
+### Configuration, once
+
+There are no secrets. Without the `RELAY` binding it's all off, and the app
+hides the button.
+
+1. **Let CI deploy the Worker:** Cloudflare dashboard → My Profile → API Tokens
+   → the token CI uses → add **Account · Workers Scripts · Edit**.
+2. **Deploy it:** happens on every push to `main`. To do it from a branch:
+   GitHub → Actions → CI → Run workflow, tick "Deploy the agent relay". (Or, from
+   a checkout: `npx wrangler deploy --config relay/wrangler.toml`.)
+3. **Bind it:** Workers & Pages → open-poly → Settings → Bindings → Add →
+   Durable Object namespace: name `RELAY`, namespace `open-poly-relay` /
+   `AgentRelay`. Do it for Production and for Preview: previews share the one
+   relay. It takes effect on the next deployment.
+4. **Limit abuse:** openpoly.dev → Security → WAF → Rate limiting rules: by IP,
+   on `/mcp` and `/api/agent/*`, about 100 requests in 10 seconds. Hosted agents
+   call from shared addresses, so don't go much lower. The relay also limits
+   each browser's agents to 10 requests a second.
+
+### Local development
+
+```bash
+npm run dev:relay   # the Worker on :8790
+npm run dev:api     # these Functions on :8788
+npm run dev         # the app on :5173, proxying /mcp, /.well-known and /api
+```
+
+An agent on your computer can then add `http://localhost:5173/mcp`.
+`node scripts/verify-agent-relay.mjs` runs the whole flow with a real MCP
+client. Unit tests: `server/agent/agent.test.ts`, `src/agent/mcpTools.test.ts`.
+
 ## `api/view/[id].ts` — public read-only share links
 
 `GET /api/view/<id>` returns a share link's bundle (the shared document, plus an

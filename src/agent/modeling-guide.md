@@ -589,7 +589,8 @@ You are also the project's feedback loop. When something blocks or surprises you
   you did, what you **expected**, what you **observed**, and a minimal repro.
 - `kind: "friction"` — it worked but was awkward/inefficient.
 
-These reports are appended to a reviewable log for the developer, so be specific
+On the local server these reports are appended to a reviewable log for the developer;
+over the hosted connection the tool tells you how the user can send one. Be specific
 and concrete. Reporting a gap/bug is a successful outcome, not a failure — it's
 how the app improves.
 

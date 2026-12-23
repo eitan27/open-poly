@@ -77,6 +77,7 @@ done(); // prints the tally, exits non-zero on failure
 Some scripts need more than a plain dev server, and say so in their first line,
 which `npm run verify` reads:
 
+- `// @needs api relay`: `verify-agent-relay`, which also needs `npm run dev:relay`.
 - `// @needs api`: the Drive and share-link scripts, which need `npm run dev:api`
   (Pages Functions and a mock Google Drive on :8788) beside the dev server.
 - `// @needs build`: `verify-whats-new`, `verify-drive-sw` and

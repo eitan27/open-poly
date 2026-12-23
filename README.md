@@ -26,7 +26,18 @@ Vite prints a local URL (default http://localhost:5173) — open it in your brow
 
 ## Create models using your favorite agent
 
-Open Poly comes with a built-in MCP server, so it can be driven by a local LLM agent while you watch it build geometries live in the browser.
+Any agent that supports remote MCP servers can drive Open Poly while you watch it build geometry live in the browser. There is nothing to install:
+
+1. Add `https://openpoly.dev/mcp` to your agent as a custom connector (or "remote MCP server"). The robot button at the top right of Open Poly shows the address.
+2. The agent opens a page asking for your permission. Choose **Allow**, in the browser you use Open Poly in.
+3. Keep [openpoly.dev](https://openpoly.dev) open in a tab, and ask for something:
+   > Read the modeling guide, then make a 40×40×10 plate with an 8 mm hole through the middle, and fillet the top edges 2 mm.
+
+It stays connected until you disconnect it. Requests pass through a small relay that stores nothing from your documents; see the [privacy policy](https://openpoly.dev/privacy#agents) and the [design](docs/MCP-RELAY-DESIGN.md).
+
+### With a local copy
+
+A checkout also has a local MCP server, for development and for working entirely on your own machine.
 
 **Claude Code** (already wired):
 
@@ -37,7 +48,7 @@ Open Poly comes with a built-in MCP server, so it can be driven by a local LLM a
 
 **Other clients** (Claude Desktop, Cursor, Cline, …): point them at the same command — `npx -y tsx <absolute-path>/mcp-server/src/index.ts`. See [`mcp-server/README.md`](mcp-server/README.md) for per-client config, the full tool list, and troubleshooting.
 
-Everything stays local: the agent talks to your browser tab over `127.0.0.1`, and every action routes through undo, so you can revert anything it does. Because that is the only address the bridge ever dials, it is inert on the hosted build — <https://openpoly.dev> never attempts to reach an agent.
+This way the bridge stays local: the agent talks to your browser tab over `127.0.0.1`, and every action routes through undo, so you can revert anything it does.
 
 ## Contributing
 
