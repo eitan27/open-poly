@@ -128,7 +128,7 @@ export function ShareBoot({ mode, id, children }: { mode: "view" | "copy"; id: s
                 </a>
               )}
               <a className="share-boot-link" href="/">
-                {mode === "copy" ? "Go to your documents" : "Open Open Poly"}
+                {mode === "copy" ? "Go to your documents" : "Go to Open Poly"}
               </a>
             </div>
           </>
