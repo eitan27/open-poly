@@ -7,6 +7,8 @@ import type { ReactNode } from "react";
 export interface AgentGuide {
   id: string;
   name: string;
+  /** Where to talk to it ("ask the agent in …"), when the name doesn't say. */
+  place?: string;
   /** What to do, before the text to copy. */
   step: ReactNode;
   /** The text to copy, when it isn't the address itself. */
@@ -118,6 +120,7 @@ export const AGENT_GUIDES: AgentGuide[] = [
   {
     id: "other",
     name: "Another agent",
+    place: "its own app",
     step: "In your agent's settings, add a custom connector (or “remote MCP server”) with this address:",
     note: "Any agent that supports remote MCP servers can connect. If it asks how to sign in, choose OAuth.",
   },

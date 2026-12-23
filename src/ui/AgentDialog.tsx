@@ -253,7 +253,7 @@ function HowTo({ another }: { another: boolean }) {
           {guide.note && <div className="share-note agent-then">{guide.note}</div>}
         </li>
         <li>It opens a page here that asks for your permission. Open it in this browser, and choose Allow.</li>
-        <li>Keep Open Poly open in a tab, and ask the agent to model something.</li>
+        <li>Keep Open Poly open in a tab, and ask the agent in {guide.place ?? guide.name} to model something.</li>
       </ol>
       <p className="share-note">
         While it's connected, the agent can read and change the documents in this browser, and its provider receives
