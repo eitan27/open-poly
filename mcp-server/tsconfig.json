@@ -12,5 +12,5 @@
     "allowImportingTsExtensions": true,
     "verbatimModuleSyntax": true
   },
-  "include": ["src/**/*.ts", "../src/agent/protocol.ts", "../src/agent/operations.ts"]
+  "include": ["src/**/*.ts", "../src/agent/protocol.ts", "../src/agent/operations.ts", "../src/agent/mcpTools.ts"]
 }

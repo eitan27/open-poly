@@ -3,7 +3,13 @@
 A local **stdio MCP server** that lets an LLM agent (Claude Desktop, Cursor,
 Cline, Zed, …) **drive a live Open Poly browser tab** — sketch, extrude,
 transform, combine — while you watch it happen, and **read** state (document,
-scene summary, screenshot) so it can plan and self-correct. See
+scene summary, screenshot) so it can plan and self-correct.
+
+This one is for a checkout of the repo. To connect an agent to
+<https://openpoly.dev>, there is nothing to install: click the robot button at
+the top right there.
+
+See
 [`../docs/PLAN.md`](../docs/PLAN.md) and `src/agent/modeling-guide.md`.
 
 ## Try it (manual test, with Claude Desktop)

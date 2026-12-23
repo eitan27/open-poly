@@ -57,6 +57,10 @@
   display: block;
 }
 
+.whats-new-icon svg {
+  vertical-align: -3px;
+}
+
 .update-banner .banner-link {
   color: var(--accent-bright-2);
 }
@@ -284,7 +288,8 @@ button:disabled .kbd-hint {
   color: var(--danger-text-3);
 }
 
-/* Live indicator that an LLM agent is driving this tab. Sits at the
+/* Live indicator that an LLM agent is driving this tab; a button, which opens
+   the agent dialog (ui/AgentDialog.tsx). Sits at the
    head of the right-hand cluster, which owns the flex auto-space and the
    spacing between the three. */
 .agent-badge {
@@ -294,6 +299,50 @@ button:disabled .kbd-hint {
   background: var(--accent-surface-2);
   color: var(--accent-bright);
   border: 1px solid var(--accent-border);
+  font-family: inherit;
+  cursor: pointer;
+  max-width: 240px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.agent-badge--idle {
+  background: transparent;
+  color: var(--text-5);
+  border-color: var(--border);
+}
+.agent-badge-icon {
+  display: none;
+}
+/* The words don't fit beside the rest of the bar on a laptop-sized window. */
+@media (max-width: 1440px) {
+  .agent-badge {
+    flex: 0 0 auto;
+    padding: 4px 6px;
+  }
+  .agent-badge-icon {
+    display: flex;
+  }
+  /* Still read out by screen readers. */
+  .agent-badge-text {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+}
+.agent-elsewhere {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+/* "Use this tab" is in the dialog behind the icon, too. */
+@media (max-width: 1360px) {
+  .agent-elsewhere .text-btn {
+    display: none;
+  }
 }
 
 .body {

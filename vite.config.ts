@@ -35,8 +35,11 @@ function versionStamp(): Plugin {
 // to it, so the page, its cookies and the API share one origin as they do in
 // production. Without dev:api running the proxy fails, /api/drive/config isn't
 // JSON, and the app hides the Drive UI — the same as a static self-host.
+const API = { target: process.env.OPENPOLY_API ?? "http://localhost:8788", xfwd: true };
 const API_PROXY = {
-  "/api": { target: process.env.OPENPOLY_API ?? "http://localhost:8788", xfwd: true },
+  "/api": { ...API, ws: true }, // ws: the agent connection's socket
+  "^/mcp$": API,
+  "/.well-known": API,
 };
 
 // The offline service worker (src/sw.ts) and install manifest; registered in

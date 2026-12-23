@@ -36,6 +36,10 @@ on:
         description: "Also deploy to drive-test.open-poly.pages.dev (real Google Drive sign-in)"
         type: boolean
         default: true
+      relay:
+        description: "Deploy the agent relay (shared by production and every preview)"
+        type: boolean
+        default: false
 
 jobs:
   # Catches a commit carrying one of the maintainer's private email addresses,
@@ -54,7 +58,7 @@ jobs:
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0
       - name: Check commit identity
@@ -75,8 +79,8 @@ jobs:
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: 22
           cache: npm
@@ -89,7 +93,7 @@ jobs:
       # The exact build that passed is the one deployed — a rebuild would carry a
       # different build id (see versionStamp in vite.config.ts).
       - if: github.event_name != 'pull_request'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: dist
           path: dist
@@ -114,12 +118,28 @@ jobs:
     steps:
       # The checkout is for functions/, which wrangler bundles from the working
       # directory alongside the uploaded dist/.
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
         with:
           name: dist
           path: dist
-      - uses: cloudflare/wrangler-action@v3
+      # The agent relay's Worker (relay/, functions/README.md). Previews share
+      # production's, so only main deploys it, or a person who ticks the box.
+      # The token needs Workers Scripts: Edit; a failure here is flagged but
+      # doesn't hold back the site, which works without the relay.
+      - name: Deploy the agent relay
+        id: relay
+        if: github.ref_name == 'main' || (github.event_name == 'workflow_dispatch' && inputs.relay)
+        continue-on-error: true
+        uses: cloudflare/wrangler-action@v4
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          wranglerVersion: "4.151.1"
+          command: deploy --config relay/wrangler.toml
+      - if: steps.relay.outcome == 'failure'
+        run: echo "::warning title=Agent relay not deployed::Does the Cloudflare token have Workers Scripts - Edit? See functions/README.md."
+      - uses: cloudflare/wrangler-action@v4
         with:
           apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
@@ -132,7 +152,7 @@ jobs:
           github.ref_name != 'main' &&
           (contains(github.event.head_commit.message, '[drive-test]') ||
            (github.event_name == 'workflow_dispatch' && inputs.drive_test))
-        uses: cloudflare/wrangler-action@v3
+        uses: cloudflare/wrangler-action@v4
         with:
           apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}

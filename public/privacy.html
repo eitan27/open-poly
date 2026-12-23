@@ -99,7 +99,7 @@
     <main>
       <header><a href="/">← Open Poly</a></header>
       <h1>Privacy policy</h1>
-      <p class="updated">Last updated 9 December 2026</p>
+      <p class="updated">Last updated 23 December 2026</p>
 
       <div class="summary">
         <ul>
@@ -109,14 +109,19 @@
             If you choose to sync with Google Drive, Open Poly can see only the files it creates, and your documents go
             directly between your browser and Google, unless you share one with a link.
           </li>
+          <li>
+            If you choose to connect an AI agent, what it reads of your documents passes through our server to it. We
+            don't keep it.
+          </li>
         </ul>
       </div>
 
       <h2>Your documents and settings</h2>
       <p>
         Documents you create, import or open, and your settings, are saved in your browser's own storage on your device.
-        They are not sent to Open Poly. Clearing your browser's data for openpoly.dev deletes them, so export anything
-        you want to keep (Export as JSON), or sync it with Google Drive.
+        They are not sent to Open Poly, unless you use one of the optional features below. Clearing your browser's data
+        for openpoly.dev deletes them, so export anything you want to keep (Export as JSON), or sync it with Google
+        Drive.
       </p>
 
       <h2>Google Drive sync (optional)</h2>
@@ -197,6 +202,24 @@
         >, including the Limited Use requirements. That information is used only to sync your documents with your Drive
         and to make the share links you ask for (and to handle reports of their abuse). It is not used for advertising,
         not sold, not used to train AI models, and not shared with anyone.
+      </p>
+
+      <h2 id="agents">Connecting an AI agent (optional)</h2>
+      <p>
+        No agent can reach Open Poly until you add its address to one and choose Allow on the page that opens. From then
+        on, while Open Poly is open in that browser, Open Poly's server passes the agent's requests to your open tab,
+        and your tab's answers back. The answers can include the contents and names of the documents in that browser,
+        and pictures of the model. They pass through the server's memory only: it doesn't store or log them. The company
+        that provides the agent receives them, under its own terms and privacy policy.
+      </p>
+      <p>
+        So that the agent stays connected, the server keeps the name it gave, where your approval was sent (such as its
+        website), when you connected it, the random IDs of the documents its recent conversations last worked in, and
+        access tokens in a form that can't be turned back into the originals. It also keeps the list of commands your
+        version of Open Poly offers. None of this says who you are. Your browser keeps a random key that ties it to your
+        agents.
+        <strong>Disconnect</strong> (behind the agent button at the top of Open Poly) deletes an agent's record, and
+        disconnecting the last one deletes everything here, and the key.
       </p>
 
       <h2>Reporting an issue</h2>

@@ -6,6 +6,7 @@ import { applyTheme, loadSettings, resolveTheme } from "./settings/settings";
 import { VIEW_SHARE_ID } from "./share/viewMode";
 import { COPY_PARAM } from "./share/boot";
 import { ShareBoot } from "./share/ShareBoot";
+import { AuthorizePage } from "./agent/AuthorizePage";
 import "./index.css";
 
 // Before the first render, so the app never paints a frame of the wrong theme
@@ -26,9 +27,14 @@ const shareBoot = VIEW_SHARE_ID
     ? { mode: "copy" as const, id: copyId }
     : null;
 
+// An agent asking to connect sent the user here (server/agent/http.ts).
+const authorizing = /^\/agent\/authorize\/?$/.test(location.pathname);
+
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
-    {shareBoot ? (
+    {authorizing ? (
+      <AuthorizePage />
+    ) : shareBoot ? (
       <ShareBoot mode={shareBoot.mode} id={shareBoot.id}>
         <App />
       </ShareBoot>

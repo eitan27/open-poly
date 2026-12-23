@@ -14,3 +14,11 @@
 /view/*
   X-Robots-Tag: noindex
   Referrer-Policy: no-referrer
+
+# The page that asks whether an agent may connect: never inside another site's
+# frame, and its address (the agent's request) stays here.
+/agent/*
+  X-Frame-Options: DENY
+  Content-Security-Policy: frame-ancestors 'none'
+  Referrer-Policy: no-referrer
+  X-Robots-Tag: noindex

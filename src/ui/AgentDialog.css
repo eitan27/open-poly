@@ -1,0 +1,108 @@
+/* The agent dialog (AgentDialog.tsx) and the page that asks whether an agent
+   may connect (agent/AuthorizePage.tsx). The dialog's frame, rows and buttons
+   are the Drive and Share dialogs'. */
+.tool-btn.agent-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+}
+
+/* No last line of a single word. */
+.agent-dialog p,
+.agent-dialog li,
+.agent-ask p {
+  text-wrap: pretty;
+}
+.agent-dialog .agent-subtitle {
+  margin: -6px 0 14px;
+}
+
+/* A connected agent stands out from the instructions below it, in the colours
+   of its badge in the top bar. */
+.agent-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  list-style: none;
+  margin: 0 0 12px;
+  padding: 0;
+}
+.agent-list li {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 12px;
+  background: var(--accent-surface-2);
+  border: 1px solid var(--accent-border);
+  border-radius: 8px;
+}
+.agent-list-icon {
+  display: flex;
+  color: var(--accent-bright);
+}
+.agent-list-name {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.agent-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.agent-row .text-btn {
+  flex: 0 0 auto;
+}
+.agent-another {
+  margin: 16px 0 8px;
+  padding-top: 14px;
+  border-top: 1px solid var(--border);
+  font-size: 13px;
+}
+.agent-pick {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 0 0 12px;
+}
+.agent-then {
+  margin-top: 6px;
+}
+.agent-steps {
+  margin: 0 0 12px;
+  padding-left: 20px;
+  line-height: 1.5;
+}
+.agent-steps li + li {
+  margin-top: 8px;
+}
+.agent-steps .share-link-row {
+  margin: 6px 0 0;
+}
+.agent-dialog a,
+.agent-ask a {
+  color: var(--accent);
+}
+
+.agent-ask {
+  text-align: left;
+}
+.agent-ask h1 {
+  overflow-wrap: anywhere;
+}
+.agent-ask ul {
+  margin: 0 0 12px;
+  padding-left: 20px;
+}
+.agent-ask li + li {
+  margin-top: 4px;
+}
+.agent-ask-via {
+  padding: 8px 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  overflow-wrap: anywhere;
+}

@@ -217,6 +217,7 @@ import { screwDims, screwSize, type ScrewDims } from "./document/screw";
 import { gearReadout, gearSizing, meshCandidates, wheelSlideRange } from "./document/gear";
 import { usePersistedDocuments } from "./hooks/usePersistedDocuments";
 import { useAgentBridge } from "./agent/useAgentBridge";
+import { AgentButton, AgentDialog } from "./ui/AgentDialog";
 import { READ_ONLY, VIEW_SHARE_ID } from "./share/viewMode";
 import { nudgeViewOnly, useViewOnlyHint } from "./share/viewOnlyHint";
 import { ReadOnlyDialogsContext } from "./ui/dialogReadOnly";
@@ -939,6 +940,7 @@ export default function App() {
   const [docsDialogOpen, setDocsDialogOpen] = useState(false);
   const [reportOpen, setReportOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [agentDialogOpen, setAgentDialogOpen] = useState(false);
   // User preferences (color theme, new-body color, mouse bindings). Owned here
   // and read by the topbar and the Viewport; persisted to localStorage, NOT to
   // the document — they follow the person, not the model.
@@ -2150,6 +2152,7 @@ export default function App() {
   const closeDialogsRef = useRef<() => void>(() => {});
   const {
     docIdRef,
+    persistLoaded,
     docName,
     setDocName,
     activeId,
@@ -3409,7 +3412,7 @@ export default function App() {
   }, [highlightBodyIds, holePartHover, partIds]);
 
   // Agent command layer: exposes window.__openpoly for console testing
-  // and runs the WebSocket bridge to the local MCP hub. `agentStatus` drives the
+  // and runs the WebSocket bridge to the hosted relay or the local MCP hub. `agentLink` drives the
   // "Agent connected" badge.
   // Multi-document API for the agent. A ref refreshed each
   // render, so the stable AgentContext always calls the latest switch-flow
@@ -3451,7 +3454,8 @@ export default function App() {
     rename: renameDocument,
   };
 
-  const { status: agentStatus } = useAgentBridge({
+  const { link: agentLink, claim: claimAgent } = useAgentBridge({
+    ready: persistLoaded,
     doc,
     setDoc,
     selection,
@@ -8236,10 +8240,13 @@ export default function App() {
             between the badge, the chip and the buttons it left them adrift. */}
             <div className="topbar-right">
               {!driveOwnsStatus && <DriveStatusButton sync={drive} onClick={() => setDriveDialogOpen(true)} />}
-              {agentStatus === "connected" && (
-                <span className="agent-badge" title="An LLM agent is connected to this tab">
-                  ● Agent connected
-                </span>
+              {!READ_ONLY && (
+                <AgentButton
+                  link={agentLink}
+                  available={!!drive.config?.agents}
+                  onClaim={claimAgent}
+                  onClick={() => setAgentDialogOpen(true)}
+                />
               )}
               {/* The two everyday states are glanced at, not read, so they're
               glyphs: a spinner while the kernel works, a tick once it's caught
@@ -8615,6 +8622,14 @@ export default function App() {
                     }
                   : undefined
               }
+            />
+          )}
+          {agentDialogOpen && (
+            <AgentDialog
+              link={agentLink}
+              available={!!drive.config?.agents}
+              onClaim={claimAgent}
+              onClose={() => setAgentDialogOpen(false)}
             />
           )}
           {settingsOpen && (

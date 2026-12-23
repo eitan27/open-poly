@@ -50,6 +50,9 @@ export interface DriveEnv {
   DRIVE_TRUST_FORWARDED?: string;
   /** Mock mode: access-token lifetime in seconds (tests shorten it). */
   MOCK_TOKEN_TTL?: string;
+  /** Bound when agents can connect (server/agent/http.ts). Only reported here,
+   *  so the app needs one config request, not two. */
+  RELAY?: unknown;
   /** Enables share links (server/share/view.ts); not needed in mock mode. */
   GOOGLE_API_KEY?: string;
 }
@@ -122,7 +125,8 @@ export async function handleDriveRequest(request: Request, env: DriveEnv, deps: 
   const mode = driveMode(env);
 
   if (path === "config" && request.method === "GET") {
-    if (!mode) return json(200, { enabled: false });
+    const agents = env.RELAY ? { agents: true } : {};
+    if (!mode) return json(200, { enabled: false, ...agents });
     const session = await readSession(request, env.DRIVE_KV!);
     const user = session ? await env.DRIVE_KV!.get(`user:${session.sub}`) : null;
     return json(200, {
@@ -132,6 +136,7 @@ export async function handleDriveRequest(request: Request, env: DriveEnv, deps: 
       connected: !!(session && user),
       email: user ? (JSON.parse(user) as StoredUser).email : null,
       sharing: !!sharingMode(env),
+      ...agents,
     });
   }
   if (!mode) return json(404, { error: "drive sync is not configured" });
@@ -457,7 +462,8 @@ function redirectTo(location: string): Response {
   return new Response(null, { status: 302, headers: { location, "cache-control": "no-store" } });
 }
 
-function publicOrigin(request: Request, env: DriveEnv): string {
+/** The origin the browser sees. */
+export function publicOrigin(request: Request, env: Pick<DriveEnv, "DRIVE_TRUST_FORWARDED">): string {
   const fwdHost = request.headers.get("x-forwarded-host");
   if (env.DRIVE_TRUST_FORWARDED === "1" && fwdHost) {
     const proto = request.headers.get("x-forwarded-proto") ?? "http";

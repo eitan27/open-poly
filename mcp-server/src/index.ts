@@ -8,12 +8,12 @@
 // IMPORTANT: stdout is the JSON-RPC channel — all logging uses stderr.
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
-import { z } from "zod";
 import { appendFileSync, readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { WsHub } from "./wsHub.ts";
 import { registerBridgeTools } from "./tools.ts";
+import { GUIDE_PROMPT, GUIDE_RESOURCE, GUIDE_TOOL, REPORT_TOOL } from "../../src/agent/mcpTools.ts";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const GUIDE_PATH = resolve(here, "../../src/agent/modeling-guide.md");
@@ -34,45 +34,22 @@ const server = new McpServer({ name: "open-poly", version: "0.1.0" });
 registerBridgeTools(server, hub);
 
 // The modeling guide — delivered three ways so any client picks it up.
-server.registerResource(
-  "modeling-guide",
-  "openpoly://modeling-guide",
-  {
-    title: "Open Poly modeling guide",
-    description: "How to model in Open Poly via these tools.",
-    mimeType: "text/markdown",
-  },
-  async (uri) => ({ contents: [{ uri: uri.href, mimeType: "text/markdown", text: readGuide() }] }),
-);
-server.registerTool(
-  "get_modeling_guide",
-  {
-    description:
-      "Return the Open Poly modeling guide: mental model, conventions (mm, Z-up, reference-by-name), the read→plan→one-op→verify loop, recipes, and best practices. Read this first.",
-    inputSchema: {},
-  },
-  async () => ({ content: [{ type: "text", text: readGuide() }] }),
-);
-server.registerPrompt("modeling_guide", { description: "Load the Open Poly modeling playbook as context." }, () => ({
+const { name: guideName, uri: guideUri, ...guideMeta } = GUIDE_RESOURCE;
+server.registerResource(guideName, guideUri, guideMeta, async (uri) => ({
+  contents: [{ uri: uri.href, mimeType: guideMeta.mimeType, text: readGuide() }],
+}));
+server.registerTool(GUIDE_TOOL.name, { description: GUIDE_TOOL.description, inputSchema: {} }, async () => ({
+  content: [{ type: "text", text: readGuide() }],
+}));
+server.registerPrompt(GUIDE_PROMPT.name, { description: GUIDE_PROMPT.description }, () => ({
   messages: [{ role: "user", content: { type: "text", text: readGuide() } }],
 }));
 
 // First-class feedback loop: the agent reports gaps/bugs instead of faking
 // geometry. Appended to a reviewable JSONL log for the developer.
 server.registerTool(
-  "report_issue",
-  {
-    description:
-      "Report a gap or bug instead of faking geometry or silently working around it. Use when an operation you need isn't expressible (missing_feature), a tool did the wrong thing (bug), or something worked but was awkward (friction). Reporting is a successful outcome.",
-    inputSchema: {
-      kind: z.enum(["missing_feature", "bug", "friction"]),
-      goal: z.string().describe("What you were trying to achieve."),
-      tried: z.string().optional().describe("What you tried (tools/args)."),
-      expected: z.string().optional(),
-      observed: z.string().optional(),
-      suggested: z.string().optional().describe("A suggested API/behavior."),
-    },
-  },
+  REPORT_TOOL.name,
+  { description: REPORT_TOOL.description, inputSchema: REPORT_TOOL.input.shape },
   async (args) => {
     const entry = { ts: new Date().toISOString(), ...args };
     try {

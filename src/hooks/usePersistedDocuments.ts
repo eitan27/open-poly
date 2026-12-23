@@ -92,6 +92,8 @@ export interface UsePersistedDocumentsResult {
   /** The IndexedDB record id of the working document. Assigned synchronously on
    *  first render, so `.current` is never null once the hook has run. */
   docIdRef: RefObject<string | null>;
+  /** The boot restore is over: the saved document is open, or there was none. */
+  persistLoaded: boolean;
   docName: string;
   setDocName: (name: string) => void;
   /** State mirror of `docIdRef` for anything that must re-render or re-run when
@@ -282,7 +284,7 @@ export function usePersistedDocuments({
       ).catch((err) => console.warn("autosave failed:", err));
     }, 600);
     return () => clearTimeout(t);
-  }, [doc, assembly, rawMeshes, docName, persistLoaded, sectionView]);
+  }, [doc, assembly, rawMeshes, docName, persistLoaded, sectionView, meshesBuiltFor]);
 
   // Mirror the document name to the browser tab — but only once there is a name
   // worth mirroring. A first visit (and every crawl, which starts with an empty
@@ -306,7 +308,7 @@ export function usePersistedDocuments({
         stale: meshesBuiltFor.current !== doc,
       }),
     ).catch((err) => console.warn("flush save failed:", err));
-  }, [doc, assembly, docName, rawMeshes, persistLoaded, sectionView]);
+  }, [doc, assembly, docName, rawMeshes, persistLoaded, sectionView, meshesBuiltFor]);
 
   /** Snapshot the CURRENT viewport into `meta.thumb` for `docId`, downscaled
    *  to ~256 px (offscreen canvas — capturePNG is Retina-sized, and a 2×/4×
@@ -747,6 +749,7 @@ export function usePersistedDocuments({
 
   return {
     docIdRef,
+    persistLoaded,
     docName,
     setDocName,
     activeId,

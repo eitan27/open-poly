@@ -1,0 +1,21 @@
+# The agent relay's Worker (docs/PLAN.md, "Agent"). Production and every
+# branch preview share this one. It has no address of its own: the Pages project
+# reaches it through a Durable Object binding named RELAY (functions/README.md).
+name = "open-poly-relay"
+main = "src/index.ts"
+compatibility_date = "2025-09-01"
+workers_dev = false
+preview_urls = false
+
+[[durable_objects.bindings]]
+name = "RELAY"
+class_name = "AgentRelay"
+
+# SQLite-backed classes are the kind the free plan has.
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["AgentRelay"]
+
+# No logs: what passes through is people's models.
+[observability]
+enabled = false

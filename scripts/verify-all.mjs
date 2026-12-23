@@ -6,6 +6,7 @@
 //
 // A script that needs more than the dev server says so in its first line:
 //   // @needs api          the local Pages Functions + mock Drive (`npm run dev:api`, :8788)
+//   // @needs relay        the agent relay Worker (`npm run dev:relay`, :8790)
 //   // @needs build        a production build (`npm run build && npx vite preview --port 4173`)
 // A `build` script runs against PREVIEW_URL (default http://localhost:4173/), not
 // URL. One whose server isn't up is SKIPPED, with the command that starts it,
@@ -49,6 +50,7 @@ if (!scripts.length) {
 
 const PREVIEW_URL = process.env.PREVIEW_URL ?? "http://localhost:4173/";
 const API_URL = process.env.API_URL ?? "http://localhost:8788/";
+const RELAY_URL = process.env.RELAY_URL ?? "http://localhost:8790/";
 /** What a script's `// @needs …` line asks for, e.g. ["api", "build"]. */
 const needsOf = (file) => {
   const head = fs.readFileSync(path.join(dir, file), "utf8").slice(0, 2000);
@@ -65,10 +67,12 @@ const answers = async (url) => {
 };
 const START = {
   api: "npm run dev:api",
+  relay: "npm run dev:relay",
   build: "npm run build && npx vite preview --port 4173",
 };
 const up = {
   api: await answers(API_URL),
+  relay: await answers(RELAY_URL),
   build: await answers(PREVIEW_URL),
 };
 

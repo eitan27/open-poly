@@ -1,5 +1,12 @@
 [
   {
+    "date": "2026-12-23",
+    "items": ["Connect Claude, ChatGPT or another AI agent: describe a part, then watch your agent build it."],
+    "bold": ["Connect Claude, ChatGPT or another AI agent"],
+    "try": "Click the robot button on the top right, then pick your agent to see connection instructions.",
+    "icon": { "after": "the robot", "name": "agent" }
+  },
+  {
     "date": "2026-12-21",
     "items": ["Rotate the view: turn the model on screen, clockwise or counter-clockwise, 15° a click"],
     "bold": ["Rotate the view"],

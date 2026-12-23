@@ -20,5 +20,5 @@
     "noFallthroughCasesInSwitch": true,
     "composite": true
   },
-  "include": ["src", "server", "functions"]
+  "include": ["src", "server", "functions", "relay/src", "mcp-server/src/tools.ts", "mcp-server/src/wsHub.ts"]
 }
