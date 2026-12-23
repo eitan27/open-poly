@@ -284,7 +284,7 @@ export function usePersistedDocuments({
       ).catch((err) => console.warn("autosave failed:", err));
     }, 600);
     return () => clearTimeout(t);
-  }, [doc, assembly, rawMeshes, docName, persistLoaded, sectionView]);
+  }, [doc, assembly, rawMeshes, docName, persistLoaded, sectionView, meshesBuiltFor]);
 
   // Mirror the document name to the browser tab — but only once there is a name
   // worth mirroring. A first visit (and every crawl, which starts with an empty
@@ -308,7 +308,7 @@ export function usePersistedDocuments({
         stale: meshesBuiltFor.current !== doc,
       }),
     ).catch((err) => console.warn("flush save failed:", err));
-  }, [doc, assembly, docName, rawMeshes, persistLoaded, sectionView]);
+  }, [doc, assembly, docName, rawMeshes, persistLoaded, sectionView, meshesBuiltFor]);
 
   /** Snapshot the CURRENT viewport into `meta.thumb` for `docId`, downscaled
    *  to ~256 px (offscreen canvas — capturePNG is Retina-sized, and a 2×/4×
