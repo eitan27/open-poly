@@ -14,7 +14,7 @@ export interface WhatsNewEntry {
   items: string[];
   /** How to try it, e.g. "Press G and pick Rack as the type". A page already
    *  running the new build shows it as written; a tab still on the old one (the
-   *  update banner) shows "Refresh the page and press G …", the refresh a link.
+   *  update banner) shows "Refresh and press G …", the refresh a link.
    *  Not part of the entry's key, and builds from before it ignore it. */
   try?: string;
   /** Phrases to bold wherever they appear in this entry's items (or try). */
@@ -31,7 +31,7 @@ export interface WhatsNewIcon {
 }
 
 /** One line of the banner: its text and the phrases in it to bold. `refresh`
- *  puts a "Refresh the page and" link before it (a try line in a stale tab). */
+ *  puts a "Refresh and" link before it (a try line in a stale tab). */
 export interface WhatsNewItem {
   text: string;
   bold: string[];
@@ -93,7 +93,7 @@ const lineOf = (text: string, bold: string[] = [], icon?: WhatsNewIcon): WhatsNe
 const lowerFirst = (t: string) => t.charAt(0).toLowerCase() + t.slice(1);
 
 /** An entry's lines. `stale`: this tab still runs the old build (the update
- *  banner), so the try line follows "Refresh the page and" — its first letter
+ *  banner), so the try line follows "Refresh and" — its first letter
  *  lowered, and a bold phrase that starts it with it. */
 const itemsOf = (entries: WhatsNewEntry[], stale = false): WhatsNewItem[] =>
   entries.flatMap((e) => {
