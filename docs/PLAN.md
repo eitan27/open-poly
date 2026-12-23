@@ -262,9 +262,14 @@ blocking, or persisting the import's built body across reloads, over deferring.
 
 **Agent — robustness**
 
-- Token auth (the client sends one, the hub never checks it) and multi-tab
-  handling (`wsHub` is last-connected-wins). Reconnection, timeouts, queue
-  ordering and the error taxonomy are in.
+- **Local server:** token auth (the client sends one, the hub never checks it)
+  and multi-tab handling (`wsHub` is last-connected-wins). Reconnection,
+  timeouts, queue ordering and the error taxonomy are in.
+- **Hosted:** a "newer version available, reload the tab" hint in results,
+  progress notifications for long operations, and listings in the agents' own
+  directories (Claude's needs a review). Only Claude has been connected for
+  real; the steps in `src/ui/agentGuides.tsx` for the others are from their
+  documentation.
 
 ---
 
@@ -304,7 +309,8 @@ the app has no lazily loaded chunks. Persistent storage is requested (not on
 Firefox, which would prompt). Checked by `scripts/verify-pwa-offline.mjs`
 (`REBUILD=1` for the update path) against a `vite preview` build or a preview URL.
 
-**Agent.** Local stdio MCP server driving the live tab — see below.
+**Agent.** Any MCP client drives the live tab, through the hosted endpoint
+(`openpoly.dev/mcp`) or a local stdio server — see below.
 
 ---
 
@@ -452,23 +458,21 @@ Things that cost real time to learn and are not obvious from the code.
 
 ---
 
-## Agent — local MCP
+## Agent
 
-**The stack below is shipped end to end; robustness is what's left — see
-"What's left".**
+**Shipped end to end, hosted and local; what's left is under "What's left".**
 
 ```
-LLM client ⟷ (stdio MCP) ⟷  bridge/MCP server (Node)  ⟷ (WebSocket) ⟷  browser tab
-                              one process, two faces                    (command layer)
+hosted: agent ⟷ (HTTPS MCP) ⟷ Pages Function ⟷ relay (Durable Object) ⟷ (WebSocket) ⟷ browser tab
+local:  agent ⟷ (stdio MCP) ⟷ mcp-server (Node, port 7373)            ⟷ (WebSocket) ⟷ browser tab
 ```
 
 **Two layers, deliberately.** A vendor-neutral command + read API over the
 document (`src/agent/`), and adapters on top. MCP is the first adapter; an in-app
-chat agent or an OpenAI/Gemini function-calling adapter would reuse layer 1
-unchanged.
+chat agent would reuse layer 1 unchanged.
 
-- The **tab connects out** — a browser tab can't be listened to. The MCP server
-  and the WS hub are one Node process (`mcp-server/`, port 7373).
+- The **tab connects out** — a browser tab can't be listened to. Locally, the MCP
+  server and the WS hub are one Node process (`mcp-server/`).
 - **Every mutation routes through `setDoc`**, so the user can Cmd-Z anything the
   agent did: the agent is just another input device.
 - **A mutating op awaits the kernel regen** before resolving, so one follow-up
@@ -480,18 +484,73 @@ unchanged.
   stated in every tool description.
 - MCP tool input schemas are **derived from the shared zod `Operation` schemas**,
   so the contract can't drift. Tool names are snake_case ↔ camelCase
-  discriminators, mapped in `tools.ts`.
-- All server logging on **stderr** — stdout is the JSON-RPC channel.
+  discriminators, mapped in `mcpTools.ts`, which both servers share.
+- All local server logging on **stderr** — stdout is the JSON-RPC channel.
 - `src/agent/modeling-guide.md` is the agent's playbook, shipped as an MCP
   prompt + resource + tool, version-controlled with the tools.
 - `report_issue` turns the agent into a feedback generator: when blocked it files
-  a structured issue instead of faking geometry.
+  a structured issue instead of faking geometry. (Hosted, it files nothing and
+  points to the 🐞 dialog, so it can't be used to spam GitHub.)
 - **No `deleteDocument` op** — destructive, low value; the guide says ask the human.
 - **Project has no agent op**: its persistent-edge-name capture + post-rebuild
   reprojection loop doesn't map onto a one-shot document op.
 
-**Stretch:** remote Streamable-HTTP MCP + session pairing (hosted chat UIs); an
-in-app chat agent; OpenAI/Gemini adapters.
+### The hosted endpoint
+
+Setup and routes: `functions/README.md`. Code: `server/agent/`, `relay/`,
+`src/agent/`. The model stays in the browser; the relay only passes calls to the
+tab and answers back, and stores no document data.
+
+- **A Durable Object per browser** ("pairing"), because the agent's HTTP request
+  and the tab's WebSocket must meet in one place, which KV and plain Functions
+  can't do. It hibernates while idle. It's a Worker of its own since a Pages
+  project can't define one, and its binding is set in the dashboard, not here.
+- **The tab advertises its tools** and answers with finished MCP content. So the
+  relay knows nothing about individual tools, and every branch preview shares
+  the one relay whatever tools it has. The size guard (agents cap results near
+  150,000 characters) and screenshot scaling are in the tab too (`relayTools.ts`).
+- **OAuth, with the consent page in the app**, so the user gives an agent only
+  the address. There are no accounts: approving ties the agent to this browser's
+  pairing, a random secret in localStorage.
+- **No server key.** Access tokens are random, last an hour, and are checked
+  against a hash in the DO. Every call reaches the DO anyway, so signing them
+  would save nothing, and this way a disconnect takes effect at once. A token
+  carries its pairing id for routing.
+- **Registering a client stores nothing**: the `client_id` is the registration,
+  encoded.
+- **Refresh tokens don't expire**, because a connection lasts until it's
+  disconnected. One is retired when its replacement is first used, so an agent
+  that lost the answer can ask again. Replaying a retired one ends the grant, and
+  so does a second replacement for one token coming into use later than the first.
+- **All tabs stay connected and one drives.** A newly opened tab takes over;
+  others offer "Use this tab"; when the driver closes, the previous one resumes.
+- **An agent can't carry on in another document unawares.** The relay remembers
+  which document each agent last worked in and sends its id with each call. If
+  another is open, the tab refuses the agent's changes until it has read
+  something there.
+- **Stop means stop:** cancelling a call, disconnecting its agent or losing the
+  tab drops the calls the tab hasn't started. `Mcp-Session-Id` is only a label,
+  to tell conversations' calls apart. A 2026-07-28 client cancels by dropping the
+  HTTP request, which the runtime doesn't tell a DO (`request.signal` never fires
+  there), so an answer that takes over a second is streamed with leading spaces,
+  and the stream is cancelled when the agent has gone.
+
+**Threats considered.** Another site opening the tab's WebSocket or posting to
+`/mcp`: a foreign `Origin` is refused, and it would need the secret. A leaked
+token: never in a URL, an hour's life, and Disconnect kills it. A misleading
+consent request: the page shows where the approval goes, in full for app links,
+and app links that open a browser are refused. Instructions hidden in a document:
+an agent has no way to delete a document, and every change can be undone.
+Flooding: a limit per IP at Cloudflare and 10 requests a second per browser.
+
+**Cost (estimated December 2026).** Nothing on Cloudflare's free plan up to
+roughly 150 sessions of 300 calls a day. The DO's active time runs out first, as
+it waits for the tab. Above the free limits, requests fail until midnight UTC,
+and **share links and Drive sync share the Functions limit**, so a busy day could
+take them down too. Workers Paid ($5 a month) lifts that; 1,000 sessions a day
+would be about $30 a month.
+
+**Stretch:** an in-app chat agent; a per-document "allow agents" switch.
 
 ---
 

@@ -1,4 +1,4 @@
-// The hosted agent endpoint's public face (docs/MCP-RELAY-DESIGN.md): the logic
+// The hosted agent endpoint's public face (docs/PLAN.md, "Agent"): the logic
 // behind functions/mcp.ts, functions/.well-known/ and functions/api/agent/.
 // It is the MCP resource server and its OAuth authorization server in one, and
 // holds no state: anything to remember is in the pairing's Durable Object

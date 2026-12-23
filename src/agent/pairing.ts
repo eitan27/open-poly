@@ -1,4 +1,4 @@
-// This browser's pairing with its agents (docs/MCP-RELAY-DESIGN.md): a random
+// This browser's pairing with its agents (docs/PLAN.md, "Agent"): a random
 // secret, made when the user first allows an agent and kept until they
 // disconnect the last one. Holding it is what makes a tab this browser's, so
 // it's only ever sent to Open Poly's own relay. In localStorage, which the

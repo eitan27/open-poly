@@ -1,6 +1,6 @@
 // @needs api relay  (read by verify-all.mjs: see scripts/README.md)
 // Connecting an agent through the hosted relay, end to end
-// (docs/MCP-RELAY-DESIGN.md): a real MCP client is given nothing but the /mcp
+// (docs/PLAN.md, "Agent"): a real MCP client is given nothing but the /mcp
 // address, finds its way through OAuth, the user allows it in the browser, and
 // it drives the open tab — through reloads and several tabs, until disconnected.
 //

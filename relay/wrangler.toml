@@ -1,4 +1,4 @@
-# The agent relay's Worker (docs/MCP-RELAY-DESIGN.md). Production and every
+# The agent relay's Worker (docs/PLAN.md, "Agent"). Production and every
 # branch preview share this one. It has no address of its own: the Pages project
 # reaches it through a Durable Object binding named RELAY (functions/README.md).
 name = "open-poly-relay"

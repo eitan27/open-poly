@@ -33,7 +33,7 @@ Any agent that supports remote MCP servers can drive Open Poly while you watch i
 3. Keep [openpoly.dev](https://openpoly.dev) open in a tab, and ask for something:
    > Read the modeling guide, then make a 40×40×10 plate with an 8 mm hole through the middle, and fillet the top edges 2 mm.
 
-It stays connected until you disconnect it. Requests pass through a small relay that stores nothing from your documents; see the [privacy policy](https://openpoly.dev/privacy#agents) and the [design](docs/MCP-RELAY-DESIGN.md).
+It stays connected until you disconnect it. Requests pass through a small relay that stores nothing from your documents; see the [privacy policy](https://openpoly.dev/privacy#agents) and the [design](docs/PLAN.md#agent).
 
 ### With a local copy
 

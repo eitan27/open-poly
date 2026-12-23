@@ -1,5 +1,5 @@
 // The wire format between a browser tab and the hosted relay (server/agent/):
-// docs/MCP-RELAY-DESIGN.md. Imported by both, so keep it dependency-free and
+// docs/PLAN.md, "Agent". Imported by both, so keep it dependency-free and
 // isomorphic. The local hub's format is protocol.ts.
 //
 // The relay knows nothing about modelling. The tab brings its own tool list

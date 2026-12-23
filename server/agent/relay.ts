@@ -1,4 +1,4 @@
-// One browser's meeting point with its agents (docs/MCP-RELAY-DESIGN.md): the
+// One browser's meeting point with its agents (docs/PLAN.md, "Agent"): the
 // logic of the relay's Durable Object, kept free of Workers APIs so it can be
 // unit-tested. relay/src/index.ts wraps it.
 //

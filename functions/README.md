@@ -159,8 +159,8 @@ localhost redirect URI).
 
 `https://openpoly.dev/mcp` is a remote MCP server any agent can add. The user
 gives the agent that address and nothing else; OAuth does the rest, with the
-consent page (`/agent/authorize`) part of the app. Design:
-`docs/MCP-RELAY-DESIGN.md`. The logic is in `server/agent/`: `http.ts` (these
+consent page (`/agent/authorize`) part of the app. Design: "Agent" in
+`docs/PLAN.md`. The logic is in `server/agent/`: `http.ts` (these
 Functions), `clients.ts` (who's asking), `relay.ts` (one browser's tabs, agents
 and tokens) and `mcp.ts` (the protocol). `relay/` wraps `relay.ts` as a Durable
 Object in a Worker of its own, `open-poly-relay`, because a Pages project can't

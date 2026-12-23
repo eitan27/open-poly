@@ -1,4 +1,4 @@
-// AI agents (docs/MCP-RELAY-DESIGN.md): the top bar's button and badge, and the
+// AI agents (docs/PLAN.md, "Agent"): the top bar's button and badge, and the
 // dialog behind them, which says how to connect one, lists the ones allowed,
 // and disconnects them. Any MCP client can connect; the steps for the
 // best-known ones are in agentGuides.tsx.
