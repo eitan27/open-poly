@@ -1,8 +1,8 @@
 [
   {
     "date": "2026-12-23",
-    "items": ["Connect an AI agent: tell your agent to build a part and watch it go to work in your browser."],
-    "bold": ["Connect an AI agent"],
+    "items": ["Connect Claude, ChatGPT or another AI agent: describe a part, then watch your agent build it."],
+    "bold": ["Connect Claude, ChatGPT or another AI agent"],
     "try": "Click the robot button on the top right, then pick your agent to see connection instructions.",
     "icon": { "after": "the robot", "name": "agent" }
   },
