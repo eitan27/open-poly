@@ -35,6 +35,7 @@ import {
 import { BridgeClient, type BridgeStatus } from "./bridgeClient";
 import { BRIDGE_URL, PROTOCOL_VERSION, type HelloMsg, type RequestMsg } from "./protocol";
 import {
+  CLOSE_OFF,
   CLOSE_UNPAIRED,
   RELAY_KEY_PREFIX,
   RELAY_PING,
@@ -314,7 +315,11 @@ export function useAgentBridge(deps: BridgeDeps): AgentBridge {
       },
       maxBackoffMs: RELAY_MAX_BACKOFF_MS,
       ping: { text: RELAY_PING, everyMs: PING_EVERY_MS },
-      final: { code: CLOSE_UNPAIRED, then: () => forgetPairing(secret) },
+      final: {
+        [CLOSE_UNPAIRED]: () => forgetPairing(secret),
+        // The pairing stays: it works again once the site switches agents back on.
+        [CLOSE_OFF]: () => setLink(NO_LINK),
+      },
     });
     claimRef.current = () => client.send({ type: "claim" });
     client.start();

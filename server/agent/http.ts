@@ -12,7 +12,7 @@ import { publicOrigin } from "../drive/broker";
 import { loadClient, readUpTo, redirectLabel, redirectMatches, registerClient } from "./clients";
 import { parseCredential, pairingId, sha256B64url } from "./tokens";
 import { interrupted } from "./mcp";
-import { RELAY_KEY_PREFIX } from "../../src/agent/relayProtocol";
+import { CLOSE_OFF, RELAY_KEY_PREFIX, RELAY_SUBPROTOCOL } from "../../src/agent/relayProtocol";
 import type { Approval } from "./relay";
 
 /** The Durable Object binding, as far as it's used here. */
@@ -50,6 +50,21 @@ const relay = (env: AgentEnv, pairing: string) => {
       .catch(() => json(503, { error: "relay_unreachable" }));
 };
 const off = () => json(503, { error: "unavailable", error_description: "This site has no agent relay configured." });
+
+declare const WebSocketPair: new () => { 0: unknown; 1: { accept(): void; close(code: number, reason: string): void } };
+
+/** Tabs paired before the switch-off still dial in. A refused handshake would
+ *  tell them nothing, and they'd keep trying: accept, only to say why. */
+function offSocket(): Response {
+  const pair = new WebSocketPair();
+  pair[1].accept();
+  pair[1].close(CLOSE_OFF, "agents are switched off");
+  return new Response(null, {
+    status: 101,
+    webSocket: pair[0],
+    headers: { "sec-websocket-protocol": RELAY_SUBPROTOCOL },
+  } as ResponseInit);
+}
 
 /** The one resource tokens are for. */
 const resourceOf = (origin: string) => `${origin}/mcp`;
@@ -157,7 +172,10 @@ export async function handleAgentApi(
 ): Promise<Response> {
   const url = new URL(request.url);
   const path = url.pathname.replace(/^\/api\/agent\/?/, "").replace(/\/$/, "");
-  if (!env.RELAY) return off();
+  if (!env.RELAY) {
+    const dialling = path === "ws" && request.headers.get("upgrade")?.toLowerCase() === "websocket";
+    return dialling ? offSocket() : off();
+  }
   const origin = publicOrigin(request, env);
 
   if (path === "ws") return openSocket(request, env, origin);

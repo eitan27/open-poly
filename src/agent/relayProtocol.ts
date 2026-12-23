@@ -21,6 +21,10 @@ export const RELAY_PONG = "pong";
  *  from another tab, or the approval was never completed). Don't reconnect. */
 export const CLOSE_UNPAIRED = 4001;
 
+/** Close code: this site has its agent connection switched off. Don't
+ *  reconnect until the page is loaded again, but keep the pairing. */
+export const CLOSE_OFF = 4002;
+
 /** A connected agent, as the app lists it. */
 export interface AgentInfo {
   id: string;

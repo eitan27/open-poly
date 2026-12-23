@@ -177,7 +177,9 @@ define one. The app side is `src/agent/` and `src/ui/AgentDialog.tsx`.
 ### Configuration, once
 
 There are no secrets. Without the `RELAY` binding it's all off, and the app
-hides the button.
+hides the button. To switch it off later, delete the binding and deploy again:
+open tabs with an agent are told, and stop trying until they're reloaded.
+Pairings are kept, so agents work again once the binding is back.
 
 1. **Let CI deploy the Worker:** Cloudflare dashboard → My Profile → API Tokens
    → the token CI uses → add **Account · Workers Scripts · Edit**. (A Workers

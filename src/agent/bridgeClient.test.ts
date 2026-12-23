@@ -64,6 +64,7 @@ describe("BridgeClient", () => {
 
 describe("reconnecting", () => {
   const MAX = 5 * 60_000;
+  const off = vi.fn();
   let tries: number;
   let client: BridgeClient;
   beforeEach(() => {
@@ -77,7 +78,13 @@ describe("reconnecting", () => {
       }
     }
     vi.stubGlobal("WebSocket", Counting);
-    client = new BridgeClient({ url: "ws://x", hello: () => ({}), onRequest: () => null, maxBackoffMs: MAX });
+    client = new BridgeClient({
+      url: "ws://x",
+      hello: () => ({}),
+      onRequest: () => null,
+      maxBackoffMs: MAX,
+      final: { 4002: off },
+    });
     client.start();
     return () => {
       client.close();
@@ -120,6 +127,16 @@ describe("reconnecting", () => {
     client.close();
     window.dispatchEvent(new Event("online"));
     expect(tries).toBe(24);
+  });
+
+  it("stops for good at a final close code", () => {
+    FakeWebSocket.last.onopen?.();
+    FakeWebSocket.last.onclose?.({ code: 4002 });
+    expect(off).toHaveBeenCalledOnce();
+    vi.advanceTimersByTime(10 * MAX);
+    window.dispatchEvent(new Event("online"));
+    document.dispatchEvent(new Event("visibilitychange"));
+    expect(tries).toBe(1);
   });
 
   it("starts afresh after a connection that lasted, not one that was closed at once", () => {

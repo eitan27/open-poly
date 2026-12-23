@@ -33,8 +33,8 @@ export interface BridgeClientOptions<R extends BridgeRequest = BridgeRequest> {
   ping?: { text: string; everyMs: number };
   /** The longest wait between tries (default 10 s). */
   maxBackoffMs?: number;
-  /** A close code that means "don't come back", and what to do then. */
-  final?: { code: number; then: () => void };
+  /** The close codes that mean "don't come back", and what to do then. */
+  final?: Record<number, () => void>;
 }
 
 const MIN_BACKOFF = 1000;
@@ -133,10 +133,11 @@ export class BridgeClient<R extends BridgeRequest = BridgeRequest> {
       if (this.ws !== ws) return;
       this.ws = null;
       this.lost();
-      if (this.opts.final && ev.code === this.opts.final.code) {
+      const final = this.opts.final?.[ev.code];
+      if (final) {
         this.closed = true;
         this.stopListening();
-        this.opts.final.then();
+        final();
         return;
       }
       this.scheduleReconnect();
