@@ -63,6 +63,7 @@ import {
   resolveDocument,
   setFeatureColor,
   setFeatureHidden,
+  setSuppressed,
   setFeatureOpacity,
   setRollbackIndex,
   updateParam,
@@ -74,7 +75,7 @@ import { nameToday, refsToday } from "../geom/namedIn";
 import { applyExtend, applyTrim, planExtend, planTrim } from "../document/trimOps";
 import { detectSketchRegions } from "../document/regions";
 import { DEFAULT_SOLID_COLOR } from "../document/colors";
-import { featureIdOfPart, partAppearance } from "../document/parts";
+import { featureIdOfPart, isBodyFeature, isHideableFeature, partAppearance } from "../document/parts";
 import { parseDxfToEntities } from "../document/dxfImport";
 import { applyDerived, applyDerivedToSketch } from "../document/derived";
 import { evaluateExpression } from "../document/expression";
@@ -182,6 +183,8 @@ export interface AgentContext {
   getMeshes(): AgentMesh[];
   /** Per-feature resolve + kernel errors (merged), kept fresh on each regen. */
   getErrors(): Record<string, string>;
+  /** The kernel's non-fatal notices per feature, as of the last regen. */
+  getWarnings(): Record<string, string>;
   /** Resolve after the next kernel regeneration settles — so a mutating op can
    *  report success/errors and a follow-up read/screenshot sees the result. */
   waitForRegen(): Promise<RegenSettle>;
@@ -207,8 +210,8 @@ export interface AgentContext {
   };
   /** The viewport API (camera + capturePNG), or null before it mounts. */
   getViewport(): {
-    setView(name: ViewName): void;
-    capturePNG(): string | null;
+    setView(name: ViewName, opts?: { fit?: boolean }): void;
+    capturePNG(opts?: { fit?: boolean }): string | null;
     /** Pose bodies by matrix (see ViewportApi.poseBodies); null releases. */
     poseBodies(poses: ReadonlyMap<string, readonly number[]> | null): void;
   } | null;
@@ -671,6 +674,20 @@ async function addConstraintSolved(
   return solved;
 }
 
+/** The warnings each agent context has been told of. Regens repeat every one
+ *  that still stands, which would bury the op at hand in old news. */
+const toldWarnings = new WeakMap<AgentContext, Record<string, string>>();
+
+/** Of the warnings standing now, those that are new or changed since the last
+ *  result (or all: another document was opened). Undefined when there are none.
+ *  One that goes away and comes back is news again. */
+function newWarnings(ctx: AgentContext, now: Record<string, string> = {}, all = false) {
+  const told = all ? {} : (toldWarnings.get(ctx) ?? {});
+  toldWarnings.set(ctx, now);
+  const fresh = Object.entries(now).filter(([id, w]) => told[id] !== w);
+  return fresh.length ? Object.fromEntries(fresh) : undefined;
+}
+
 // --- Apply ----------------------------------------------------------------
 
 /** Apply one Operation. Resolves to a structured result; throws nothing (errors
@@ -823,8 +840,7 @@ async function applyAssemblyOp(ctx: AgentContext, state: AssemblyAgentState, op:
   const featureErrors: Record<string, string> = {};
   for (const [id, p] of after?.solution?.problems ?? []) featureErrors[id] = p;
   for (const [id, p] of after?.solution?.relationProblems ?? []) featureErrors[id] = p;
-  const warnings: Record<string, string> = {};
-  for (const [id, w] of after?.warnings ?? []) warnings[id] = w;
+  const warnings: Record<string, string> = { ...newWarnings(ctx, Object.fromEntries(after?.warnings ?? [])) };
   if (note && createdId) warnings[createdId] = note;
   if (timedOut)
     warnings[createdId ?? "assembly"] = "The assembly didn't finish loading in time; read it again shortly.";
@@ -1529,11 +1545,25 @@ export async function applyOperation(ctx: AgentContext, given: Operation): Promi
         break;
       }
       case "setAppearance": {
-        requireFeature(doc, op.featureId);
+        const f = requireFeature(doc, op.featureId);
+        const looks = op.color !== undefined || op.opacity !== undefined;
+        const canHide = f.type === "sketch" || isHideableFeature(f);
+        if ((looks && !isBodyFeature(f)) || (op.hidden !== undefined && !canHide)) {
+          const why = canHide ? "can be hidden, but has no color or opacity" : "has no look of its own";
+          throw new OpError(
+            "invalid_op",
+            `"${f.name}" (${f.type}) ${why}. For a body, use its id from get_scene_summary.`,
+          );
+        }
         let d = doc;
         if (op.color !== undefined) d = setFeatureColor(d, op.featureId, op.color);
         if (op.opacity !== undefined) d = setFeatureOpacity(d, op.featureId, op.opacity);
-        if (op.hidden !== undefined) d = setFeatureHidden(d, op.featureId, op.hidden);
+        if (op.hidden !== undefined) {
+          // A sketch's eye in the timeline is its suppressed flag; what's built
+          // on it still resolves.
+          const hide = f.type === "sketch" ? setSuppressed : setFeatureHidden;
+          d = hide(d, op.featureId, op.hidden);
+        }
         next = d;
         break;
       }
@@ -1634,7 +1664,7 @@ export async function applyOperation(ctx: AgentContext, given: Operation): Promi
           ok: true,
           createdId: op.id,
           featureErrors: Object.keys(errors).length ? errors : undefined,
-          warnings: warnings && Object.keys(warnings).length ? warnings : undefined,
+          warnings: newWarnings(ctx, warnings, true),
         };
       }
       case "newDocument": {
@@ -1667,7 +1697,7 @@ export async function applyOperation(ctx: AgentContext, given: Operation): Promi
           ok: true,
           createdId: ctx.documents.info().id, // the copy is now active
           featureErrors: Object.keys(errors).length ? errors : undefined,
-          warnings: warnings && Object.keys(warnings).length ? warnings : undefined,
+          warnings: newWarnings(ctx, warnings, true),
         };
       }
       // Folders: filing only — none of these touches the open document.
@@ -1719,7 +1749,7 @@ export async function applyOperation(ctx: AgentContext, given: Operation): Promi
     // non-fatal warnings (topological references re-matched / partially lost
     // after this edit) so the agent can verify a re-match landed right.
     const { errors, warnings: regenWarnings } = await ctx.waitForRegen();
-    let warnings = regenWarnings && Object.keys(regenWarnings).length ? regenWarnings : undefined;
+    let warnings = newWarnings(ctx, regenWarnings);
     // Fold in an op-level note (e.g. skipped DXF entities) against its feature.
     if (opWarning && createdId) warnings = { ...(warnings ?? {}), [createdId]: opWarning };
     // If the feature this op created failed to build, surface it as the op's
@@ -1823,6 +1853,7 @@ export function getSceneSummary(ctx: AgentContext): SceneSummary {
   const doc = ctx.getDoc();
   const meshes = ctx.getMeshes();
   const errors = ctx.getErrors();
+  const warnings = ctx.getWarnings();
   const resolved = resolveDocument(doc);
 
   const featureById = new Map(doc.features.map((f) => [f.id, f]));
@@ -1857,6 +1888,7 @@ export function getSceneSummary(ctx: AgentContext): SceneSummary {
         id: s.id,
         name: s.name,
         plane: planeRefLabel(s.plane),
+        ...(s.suppressed ? { hidden: true } : {}),
         entityCount: ds.entities.length,
         entities: ds.entities.map((e) => ({
           id: e.id,
@@ -1876,7 +1908,7 @@ export function getSceneSummary(ctx: AgentContext): SceneSummary {
 
   const planes: SceneSummary["planes"] = doc.features
     .filter((f) => f.type === "plane")
-    .map((f) => ({ id: f.id, name: f.name }));
+    .map((f) => ({ id: f.id, name: f.name, ...(f.hidden ? { hidden: true } : {}) }));
 
   const variables: SceneSummary["variables"] = doc.variables.map((v) => ({
     name: v.name,
@@ -1941,6 +1973,7 @@ export function getSceneSummary(ctx: AgentContext): SceneSummary {
     featureCount: doc.features.length,
     selection: ctx.getSelection(),
     errors,
+    ...(Object.keys(warnings).length ? { warnings } : {}),
     ...(bodies.some((b) => [...b.faces, ...b.edges].some((n) => n.includes("{n")))
       ? { nameNote: FOLDED_NAMES_NOTE }
       : {}),
@@ -1980,11 +2013,12 @@ export async function listFolderTree(): Promise<FolderListing[]> {
 
 /** Capture the viewport as a PNG data URL, optionally snapping to a view first.
  *  Returns null if the viewport isn't mounted. */
-export function screenshot(ctx: AgentContext, opts?: { view?: ViewName }): string | null {
+export function screenshot(ctx: AgentContext, opts: { view?: ViewName; fit?: boolean } = {}): string | null {
   const vp = ctx.getViewport();
   if (!vp) return null;
-  if (opts?.view) vp.setView(opts.view);
-  return vp.capturePNG();
+  const { view, fit } = opts;
+  if (view) vp.setView(view, { fit });
+  return vp.capturePNG({ fit });
 }
 
 /** Which parts overlap (the checkInterference read), where they are now:
@@ -2066,7 +2100,7 @@ export function animateMate(
   const step = span / (wholeTurns ? n : n - 1);
   const values = Array.from({ length: n }, (_, i) => from + step * i);
   const run = animator(assembly, ctx.assemblyEdit.frameOf, { mateId: mate.id, dof });
-  if (q.view) vp.setView(q.view);
+  if (q.view) vp.setView(q.view, { fit: true });
   const frames: AnimationFrames["frames"] = [];
   try {
     for (const value of values) {

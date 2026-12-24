@@ -75,6 +75,7 @@ interface BridgeDeps {
   meshesRef: RefObject<AgentMesh[]>;
   /** Merged per-feature error map (resolve + kernel), refreshed each regen. */
   errorsRef: RefObject<Record<string, string>>;
+  warningsRef: RefObject<Record<string, string>>;
   /** Resolves after the next kernel regen settles. */
   waitForRegen: () => Promise<RegenSettle>;
   viewApiRef: RefObject<ViewportApi | null>;
@@ -183,6 +184,7 @@ export function useAgentBridge(deps: BridgeDeps): AgentBridge {
   // These refs are owned by App's regen effect (synchronously fresh on settle).
   const meshesRef = deps.meshesRef;
   const errorsRef = deps.errorsRef;
+  const warningsRef = deps.warningsRef;
   const viewApiRef = deps.viewApiRef;
 
   const ctx = useMemo<AgentContext>(
@@ -204,6 +206,7 @@ export function useAgentBridge(deps: BridgeDeps): AgentBridge {
       },
       getMeshes: () => meshesRef.current,
       getErrors: () => errorsRef.current,
+      getWarnings: () => warningsRef.current,
       waitForRegen: () => waitForRegenRef.current(),
       getAssembly: () => deps.assemblyRef.current,
       assemblyEdit: {
@@ -224,7 +227,7 @@ export function useAgentBridge(deps: BridgeDeps): AgentBridge {
         rename: (id, name) => deps.docApiRef.current.rename(id, name),
       },
     }),
-    [meshesRef, errorsRef, viewApiRef, deps.docApiRef, deps.assemblyRef, deps.assemblyEditRef],
+    [meshesRef, errorsRef, warningsRef, viewApiRef, deps.docApiRef, deps.assemblyRef, deps.assemblyEditRef],
   );
 
   // Apply/read handlers shared by the WS bridge and the dev console. Validate
@@ -250,7 +253,7 @@ export function useAgentBridge(deps: BridgeDeps): AgentBridge {
         case "folders":
           return listFolderTree(); // async
         case "screenshot":
-          return screenshot(ctx, q.view ? { view: q.view } : undefined);
+          return screenshot(ctx, { view: q.view, fit: q.fit ?? true });
         case "animateMate":
           return animateMate(ctx, q);
         case "checkInterference":

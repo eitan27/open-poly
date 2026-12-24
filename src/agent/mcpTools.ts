@@ -21,7 +21,7 @@ const OP_DESCRIPTIONS: Record<string, string> = {
   addSketch:
     "Add a 2D sketch on a plane (datum top/front/right, a reference plane, or a body face by name). Entities are sugar shapes (rect/circle/polygon/line/arc/spline/point/text) in the plane's (u,v) coords; a spline is an open through-point curve handy as a sweep path; a text entity ({shape:'text', p, value, height, rotation?}) is a run of text you can extrude. Coordinates, radii and angles accept a number OR a variable expression string ('innerRad + clearance') — the sketch reflows when that variable changes. Angles (arc start/end, text rotation) are in DEGREES.",
   addExtrude:
-    "Extrude a sketch region, a body face, OR a text entity into a solid. For text use profile {sketchId, textId} — the kernel bakes the glyph wires (counters/holes handled). mode new|add|remove (remove cuts inward by default); extent blind|symmetric|throughAll|upToFace|upToNext. throughAll is for remove/cut only and needs a targetId. upToFace stops at the plane of `upTo` ({bodyId, faceName} from get_scene_summary) — distance/flip are ignored and the target face must not be parallel to the extrude direction. upToNext stops at the NEAREST face of the model ahead in the flip-adjusted direction that the profile runs into, conforming to it (a tilted target gives an angled top, not a flat cut; same for upToFace). The next face must FULLY cover the profile — a partial blocker errors. distance ignored; flip reverses the direction; errors if nothing lies ahead that way.",
+    "Extrude a sketch region, a body face, OR a text entity into a solid. For text use profile {sketchId, textId} — the kernel bakes the glyph wires (counters/holes handled). mode new|add|remove (remove cuts inward by default); extent blind|symmetric|throughAll|upToFace|upToNext. symmetric: `distance` is the TOTAL, half of it each way. throughAll is for remove/cut only and needs a targetId. upToFace stops at the plane of `upTo` ({bodyId, faceName} from get_scene_summary) — distance/flip are ignored and the target face must not be parallel to the extrude direction. upToNext stops at the NEAREST face of the model ahead in the flip-adjusted direction that the profile runs into, conforming to it (a tilted target gives an angled top, not a flat cut; same for upToFace). The next face must FULLY cover the profile — a partial blocker errors. distance ignored; flip reverses the direction; errors if nothing lies ahead that way.",
   addRevolve:
     "Revolve a sketch region OR a planar body face ({bodyId, faceName} — spin a flat face of an existing part; a curved face is rejected) by an angle (default 360; set symmetric:true to span ±angle/2 about the profile plane). The axis is one of: a sketch line {sketchId, entityId} (make it a construction line, region off the axis); a plane {plane:<datum|planeId|bodyFace>} (axis = where it meets the profile plane); a body face {bodyId, faceName} (planar face = that intersection, cylinder/cone face = its own central axis); or a straight body edge {bodyId, edgeName} (the edge itself is the axis line). Get ids/names from get_scene_summary.",
   addMirror:
@@ -69,7 +69,8 @@ const OP_DESCRIPTIONS: Record<string, string> = {
   setParam: 'Set a feature parameter to a number or expression (e.g. width = "plate/2").',
   setVariable:
     "Create or update a named variable (drive dimensions with variables, then reference them in params). On an assembly it sets the assembly's own variables, which mate values, limits, offsets and relation values can name.",
-  setAppearance: "Set a body's color (0xRRGGBB), opacity (0..1), and/or hidden flag.",
+  setAppearance:
+    "Set a body's color (0xRRGGBB), opacity (0..1), and/or hidden flag. `hidden` also hides or shows a sketch or a reference plane; what's built on it stays.",
   rename: "Rename a feature/body so later steps and the human can read it.",
   delete:
     "Delete a feature (undoable). On an assembly: delete an instance (with the mates and relations that used it), a mate (with its relations) or a relation, by id — what's left stays where it is.",
@@ -130,7 +131,7 @@ const READ_TOOLS: Record<string, { tool: string; description: string }> = {
   screenshot: {
     tool: "screenshot",
     description:
-      "Render the viewport and return a PNG image (optionally snap to a standard view first). Use it to verify what you built.",
+      "Render the model and return a picture of all of it, from the current angle or a standard `view`. `fit: false` keeps the user's own zoom instead. Use it to verify what you built.",
   },
   animateMate: {
     tool: "animate_mate",

@@ -145,7 +145,8 @@ export type SketchTool =
 export type ViewName = "front" | "back" | "left" | "right" | "top" | "bottom" | "iso";
 
 export interface ViewportApi {
-  setView(name: ViewName): void;
+  /** `fit` zooms to the whole model, as homeView does. */
+  setView(name: ViewName, opts?: { fit?: boolean }): void;
   /** Roll the view `degrees` about the line of sight, easing like a view
    *  change: 1 turns the model counter-clockwise on screen, -1 clockwise. */
   rollView(sign: 1 | -1, degrees: number): void;
@@ -209,7 +210,7 @@ export interface ViewportApi {
    *  mislead — then restores them; all synchronous, so nothing flickers
    *  on screen. Agent screenshots stay un-plain: highlighting the selection is
    *  how `select` + `screenshot` communicate. */
-  capturePNG(opts?: { plain?: boolean }): string;
+  capturePNG(opts?: { plain?: boolean; fit?: boolean }): string;
   /** A share link's preview picture: the model alone (no grid, axes, datums
    *  or highlights), from the current angle but framed tightly on its
    *  geometry, rendered at `width`×`height` as a JPEG data URL. Null when

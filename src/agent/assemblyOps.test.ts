@@ -112,6 +112,7 @@ function assemblyCtx(start: AssemblyDoc = createAssembly()) {
     setSectionView: () => {},
     getMeshes: () => [],
     getErrors: () => ({}),
+    getWarnings: () => ({}),
     waitForRegen: async () => ({ errors: {} }),
     getAssembly: () => ({
       assembly,

@@ -1916,6 +1916,53 @@ export function Viewport({
       const to = new THREE.Vector3(...dir).normalize().multiplyScalar(VIEW_DISTANCE);
       startTween(to, new THREE.Vector3(...up), new THREE.Vector3(0, 0, 0));
     };
+    /** Where the camera must be, looking along `dir`, to show the whole model:
+     *  every solid and every sketch drawn (so not the hidden ones). Datum planes
+     *  and sketch region fills are left out — they'd over-inflate the fit. Null
+     *  when nothing is modelled. */
+    const fitFrom = (dir: THREE.Vector3) => {
+      const box = new THREE.Box3();
+      for (const child of group.children) {
+        if (child instanceof THREE.Mesh && child.userData.featureId && !child.userData.isRegion)
+          box.expandByObject(child);
+      }
+      // The thin LineSegments, whose plain position attribute gives usable
+      // bounds — not the fat LineSegments2 that's displayed.
+      for (const child of sketchGroup.children) {
+        if (child instanceof THREE.LineSegments && child.userData.sketchId) box.expandByObject(child);
+      }
+      if (box.isEmpty()) return null;
+      const center = box.getCenter(new THREE.Vector3());
+      const radius = 1.15 * Math.max(box.getBoundingSphere(new THREE.Sphere()).radius, 1e-3);
+      let dist = VIEW_DISTANCE;
+      let zoom: number | null = null;
+      if ((camera as THREE.OrthographicCamera).isOrthographicCamera) {
+        // Orthographic: distance doesn't scale, so fit via zoom against the
+        // frustum's tighter half-extent (resize keeps it at the canvas aspect).
+        const oc = camera as THREE.OrthographicCamera;
+        zoom = Math.min((oc.right - oc.left) / 2, (oc.top - oc.bottom) / 2) / radius;
+      } else {
+        // Perspective: pull back so the bounding sphere fits the tighter of the
+        // vertical/horizontal FOVs.
+        const rect = renderer.domElement.getBoundingClientRect();
+        const aspect = rect.width / rect.height || 1;
+        const vFov = THREE.MathUtils.degToRad(CAMERA_FOV);
+        const hFov = 2 * Math.atan(Math.tan(vFov / 2) * aspect);
+        dist = radius / Math.sin(Math.min(vFov, hFov) / 2);
+      }
+      return { position: center.clone().addScaledVector(dir, dist), center, zoom };
+    };
+    /** Go to a direction, showing the whole model. False if there's none. */
+    const goToFitted = (dir: [number, number, number], up: [number, number, number]): boolean => {
+      const fit = fitFrom(new THREE.Vector3(...dir).normalize());
+      if (!fit) return false;
+      if (fit.zoom !== null) {
+        camera.zoom = fit.zoom;
+        camera.updateProjectionMatrix();
+      }
+      startTween(fit.position, new THREE.Vector3(...up), fit.center);
+      return true;
+    };
     const goToView = (name: ViewName) => goToDir(VIEWS[name].dir, VIEWS[name].up);
     // Navigate to a ViewCube face (named view) or corner (an iso 3/4 direction).
     const goToCube = (hit: CubeHit) => ("view" in hit ? goToView(hit.view) : goToDir(hit.dir, hit.up));
@@ -1952,8 +1999,9 @@ export function Viewport({
      *  asked for is the one captured. `plain` renders it with every highlight
      *  (selection, hover, whole-body, boolean operands) blanked, then restores
      *  them — all in this tick, so the on-screen frame the user sees next is
-     *  the normal highlighted one. */
-    const captureFrame = (plain: boolean, read: () => void) => {
+     *  the normal highlighted one. `fit` captures the whole model from the
+     *  current angle, and likewise puts the user's own camera back. */
+    const captureFrame = (plain: boolean, read: () => void, fit = false) => {
       if (state.tween) {
         camera.position.copy(state.tween.to);
         camera.up.copy(state.tween.up);
@@ -1975,8 +2023,24 @@ export function Viewport({
         booleanHighlightRef.current = null;
         applyHighlights();
       }
+      const dir = camera.position.clone().sub(controls.target);
+      const fitted = fit && dir.lengthSq() ? fitFrom(dir.normalize()) : null;
+      const own = { position: camera.position.clone(), quaternion: camera.quaternion.clone(), zoom: camera.zoom };
+      if (fitted) {
+        camera.position.copy(fitted.position);
+        camera.lookAt(fitted.center);
+        if (fitted.zoom !== null) camera.zoom = fitted.zoom;
+        camera.updateProjectionMatrix();
+      }
       renderer.render(scene, camera);
       read();
+      if (fitted) {
+        camera.position.copy(own.position);
+        camera.quaternion.copy(own.quaternion);
+        camera.zoom = own.zoom;
+        camera.updateProjectionMatrix();
+        renderer.render(scene, camera);
+      }
       if (saved) {
         selectionRef.current = saved.sel;
         hoverSelRef.current = saved.hover;
@@ -2123,8 +2187,9 @@ export function Viewport({
       return url;
     };
     apiRef.current = {
-      setView(name) {
-        goToView(name);
+      setView(name, opts) {
+        const { dir, up } = VIEWS[name];
+        if (!opts?.fit || !goToFitted(dir, up)) goToView(name);
       },
       rollView(sign, degrees) {
         // Roll from where the camera is headed if a view change is under way,
@@ -2152,57 +2217,9 @@ export function Viewport({
         rolledUp = next.clone();
       },
       homeView() {
-        const dir = new THREE.Vector3(...VIEWS.iso.dir).normalize();
-        const up = new THREE.Vector3(...VIEWS.iso.up);
-        // Bounds of every solid (body face meshes) plus every rendered sketch
-        // outline. Suppressed/hidden sketches aren't in the group, so keying on
-        // the rendered geometry naturally respects sketch visibility. Datum
-        // planes and sketch region fills are skipped — they'd over-inflate the fit.
-        const box = new THREE.Box3();
-        let any = false;
-        // Body face meshes live in `group`; rendered sketch outlines live in
-        // `sketchGroup` (the thin LineSegments with a plain position attribute —
-        // not the fat LineSegments2 display line, whose instanced geometry
-        // doesn't give usable bounds). Suppressed/hidden sketches aren't in the
-        // group, so keying on rendered geometry respects sketch visibility.
-        for (const child of group.children) {
-          if (child instanceof THREE.Mesh && child.userData.featureId && !child.userData.isRegion) {
-            box.expandByObject(child);
-            any = true;
-          }
-        }
-        for (const child of sketchGroup.children) {
-          if (child instanceof THREE.LineSegments && child.userData.sketchId) {
-            box.expandByObject(child);
-            any = true;
-          }
-        }
-        if (!any || box.isEmpty()) {
-          // Nothing modelled yet: the plain default iso about the world origin.
-          startTween(dir.clone().multiplyScalar(VIEW_DISTANCE), up, new THREE.Vector3(0, 0, 0));
-          return;
-        }
-        const center = box.getCenter(new THREE.Vector3());
-        const radius = Math.max(box.getBoundingSphere(new THREE.Sphere()).radius, 1e-3);
-        const MARGIN = 1.15;
-        if ((camera as THREE.OrthographicCamera).isOrthographicCamera) {
-          // Orthographic: distance doesn't scale, so fit via zoom against the
-          // frustum's tighter half-extent (resize keeps it at the canvas aspect).
-          const oc = camera as THREE.OrthographicCamera;
-          const frustHalf = Math.min((oc.right - oc.left) / 2, (oc.top - oc.bottom) / 2);
-          oc.zoom = frustHalf / (radius * MARGIN);
-          oc.updateProjectionMatrix();
-          startTween(center.clone().add(dir.clone().multiplyScalar(VIEW_DISTANCE)), up, center);
-        } else {
-          // Perspective: pull back so the bounding sphere fits the tighter of the
-          // vertical/horizontal FOVs.
-          const rect = renderer.domElement.getBoundingClientRect();
-          const aspect = rect.width / rect.height || 1;
-          const vFov = THREE.MathUtils.degToRad(CAMERA_FOV);
-          const hFov = 2 * Math.atan(Math.tan(vFov / 2) * aspect);
-          const dist = (radius * MARGIN) / Math.sin(Math.min(vFov, hFov) / 2);
-          startTween(center.clone().add(dir.clone().multiplyScalar(dist)), up, center);
-        }
+        const { dir, up } = VIEWS.iso;
+        // Nothing modelled yet: the plain default iso about the world origin.
+        if (!goToFitted(dir, up)) goToDir(dir, up);
       },
       keepInView(min, max, opts) {
         // The camera is already on its way somewhere (a view change): leave it be.
@@ -2394,7 +2411,7 @@ export function Viewport({
       },
       capturePNG(opts) {
         let url = "";
-        captureFrame(!!opts?.plain, () => (url = renderer.domElement.toDataURL("image/png")));
+        captureFrame(!!opts?.plain, () => (url = renderer.domElement.toDataURL("image/png")), opts?.fit);
         return url;
       },
       captureCard(width, height, quality) {
