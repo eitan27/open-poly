@@ -144,8 +144,13 @@ export type SketchTool =
 
 export type ViewName = "front" | "back" | "left" | "right" | "top" | "bottom" | "iso";
 
+/** Each body's motion from where its mesh was baked (column-major 4×4). */
+export type BodyPoses = ReadonlyMap<string, readonly number[]>;
+
 export interface ViewportApi {
-  setView(name: ViewName): void;
+  /** `fit` zooms to the whole model, as homeView does; `through` to every pose
+   *  it's about to be put in, for a motion seen from one place. */
+  setView(name: ViewName, opts?: { fit?: boolean; through?: readonly BodyPoses[] }): void;
   /** Roll the view `degrees` about the line of sight, easing like a view
    *  change: 1 turns the model counter-clockwise on screen, -1 clockwise. */
   rollView(sign: 1 | -1, degrees: number): void;
@@ -183,7 +188,7 @@ export interface ViewportApi {
    *  from where its mesh was baked (column-major 4×4). Bodies left out go back
    *  to their meshes; null releases them all. For assembly animation, which
    *  calls this every frame. */
-  poseBodies(poses: ReadonlyMap<string, readonly number[]> | null): void;
+  poseBodies(poses: BodyPoses | null): void;
   /** Let go of the poses a released gizmo drag pinned while its commit was
    *  awaited: for a drag that won't be committed after all (cancelled at a
    *  confirmation), so the bodies show their meshes again. */
@@ -209,7 +214,7 @@ export interface ViewportApi {
    *  mislead — then restores them; all synchronous, so nothing flickers
    *  on screen. Agent screenshots stay un-plain: highlighting the selection is
    *  how `select` + `screenshot` communicate. */
-  capturePNG(opts?: { plain?: boolean }): string;
+  capturePNG(opts?: { plain?: boolean; fit?: boolean }): string;
   /** A share link's preview picture: the model alone (no grid, axes, datums
    *  or highlights), from the current angle but framed tightly on its
    *  geometry, rendered at `width`×`height` as a JPEG data URL. Null when

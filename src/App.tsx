@@ -3464,6 +3464,7 @@ export default function App() {
     setSectionView,
     meshesRef: agentMeshesRef,
     errorsRef: agentErrorsRef,
+    warningsRef: agentWarningsRef,
     waitForRegen,
     viewApiRef,
     docApiRef: agentDocApiRef,

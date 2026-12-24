@@ -48,6 +48,7 @@ function makeCtx(initial: Document = createDocument()) {
     setSectionView: () => {},
     getMeshes: () => [],
     getErrors: () => resolveDocument(doc).errors,
+    getWarnings: () => ({}),
     waitForRegen: async () => ({ errors: resolveDocument(doc).errors }),
     getAssembly: () => null,
     assemblyEdit: NO_ASSEMBLY_EDIT,
@@ -540,6 +541,7 @@ describe("applyOperation — construction, extent, revolve, mirror", () => {
         },
       ],
       getErrors: () => resolveDocument(d).errors,
+      getWarnings: () => ({}),
       waitForRegen: async () => ({ errors: resolveDocument(d).errors }),
       getAssembly: () => null,
       assemblyEdit: NO_ASSEMBLY_EDIT,
@@ -1125,6 +1127,7 @@ describe("applyOperation — dressUp edge fingerprints", () => {
         },
       ],
       getErrors: () => resolveDocument(d).errors,
+      getWarnings: () => ({}),
       waitForRegen: async () => ({ errors: resolveDocument(d).errors }),
       getAssembly: () => null,
       assemblyEdit: NO_ASSEMBLY_EDIT,
@@ -1167,6 +1170,7 @@ describe("applyOperation — regen warnings surface in the result", () => {
       setSectionView: () => {},
       getMeshes: () => [],
       getErrors: () => resolveDocument(d).errors,
+      getWarnings: () => pendingWarnings,
       waitForRegen: async () => ({ errors: resolveDocument(d).errors, warnings: pendingWarnings }),
       getAssembly: () => null,
       assemblyEdit: NO_ASSEMBLY_EDIT,
@@ -1181,6 +1185,56 @@ describe("applyOperation — regen warnings surface in the result", () => {
     const warned = await apply(ctx, { op: "setParam", featureId: clean.createdId!, name: "width", value: "20" });
     expect(warned.ok).toBe(true);
     expect(warned.warnings).toEqual(pendingWarnings);
+
+    // Still standing: not news again, though the summary keeps it.
+    const poke = () => apply(ctx, { op: "setParam", featureId: clean.createdId!, name: "width", value: "21" });
+    expect((await poke()).warnings).toBeUndefined();
+    const first = pendingWarnings["some-fillet"];
+    expect(getSceneSummary(ctx).warnings).toEqual(pendingWarnings);
+    // Only what's new or changed is told.
+    pendingWarnings = { "some-fillet": first, other: "a lost edge" };
+    expect((await poke()).warnings).toEqual({ other: "a lost edge" });
+    pendingWarnings = { "some-fillet": "now another edge", other: "a lost edge" };
+    expect((await poke()).warnings).toEqual({ "some-fillet": "now another edge" });
+    // One that went away and came back is news.
+    pendingWarnings = {};
+    expect((await poke()).warnings).toBeUndefined();
+    pendingWarnings = { other: "a lost edge" };
+    expect((await poke()).warnings).toEqual(pendingWarnings);
+  });
+});
+
+describe("setAppearance", () => {
+  it("hides and shows a sketch, leaving what's built on it", async () => {
+    const { ctx, doc } = makeCtx();
+    const sk = await apply(ctx, {
+      op: "addSketch",
+      plane: { datum: "top" },
+      entities: [{ shape: "circle", c: [0, 0], r: 5 }],
+    });
+    const sketchId = sk.createdId!;
+    const regionId = getSceneSummary(ctx).sketches[0].regions[0].id;
+    await apply(ctx, { op: "addExtrude", profile: { sketchId, regionId }, distance: 10 });
+    expect(await apply(ctx, { op: "setAppearance", featureId: sketchId, hidden: true })).toMatchObject({ ok: true });
+    expect(doc().features[0].suppressed).toBe(true);
+    expect(getSceneSummary(ctx).sketches[0].hidden).toBe(true);
+    expect(resolveDocument(doc()).errors).toEqual({});
+    await apply(ctx, { op: "setAppearance", featureId: sketchId, hidden: false });
+    expect(getSceneSummary(ctx).sketches[0].hidden).toBeUndefined();
+  });
+
+  it("refuses a look the feature can't have, changing nothing", async () => {
+    const { ctx, doc } = makeCtx();
+    const sk = await apply(ctx, {
+      op: "addSketch",
+      plane: { datum: "top" },
+      entities: [{ shape: "circle", c: [0, 0], r: 5 }],
+    });
+    const before = doc();
+    const r = await apply(ctx, { op: "setAppearance", featureId: sk.createdId!, color: 0xff0000, hidden: true });
+    expect(r).toMatchObject({ ok: false, errorKind: "invalid_op" });
+    expect(r.error).toMatch(/no color or opacity/);
+    expect(doc()).toBe(before);
   });
 });
 

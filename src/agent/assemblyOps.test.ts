@@ -112,6 +112,7 @@ function assemblyCtx(start: AssemblyDoc = createAssembly()) {
     setSectionView: () => {},
     getMeshes: () => [],
     getErrors: () => ({}),
+    getWarnings: () => ({}),
     waitForRegen: async () => ({ errors: {} }),
     getAssembly: () => ({
       assembly,
@@ -522,12 +523,13 @@ describe("animate_mate", () => {
   function recordingViewport(t: ReturnType<typeof assemblyCtx>) {
     const poses: (ReadonlyMap<string, readonly number[]> | null)[] = [];
     const views: string[] = [];
+    const fits: Parameters<NonNullable<ReturnType<AgentContext["getViewport"]>>["setView"]>[1][] = [];
     t.ctx.getViewport = () => ({
-      setView: (v) => void views.push(v),
+      setView: (v, opts) => void (views.push(v), fits.push(opts)),
       capturePNG: () => `data:image/png;base64,frame${poses.length}`,
       poseBodies: (p) => void poses.push(p),
     });
-    return { poses, views };
+    return { poses, views, fits };
   }
   const turnOf = (m: readonly number[]) => (Math.atan2(m[1], m[0]) * 180) / Math.PI;
 
@@ -539,6 +541,8 @@ describe("animate_mate", () => {
     expect(r.frames.map((f) => f.value)).toEqual([0, 90, 180, 270]);
     expect(r.frames.map((f) => f.image)).toEqual([1, 2, 3, 4].map((n) => `data:image/png;base64,frame${n}`));
     expect(vp.views).toEqual(["top"]);
+    // The view is fitted to the whole sweep, not to where it starts.
+    expect(vp.fits).toEqual([{ fit: true, through: vp.poses.slice(0, 4) }]);
     // Each frame turns the hinged cube by its value; the other stays put.
     vp.poses.slice(0, 4).forEach((p, i) => {
       expect(Math.round(turnOf(p!.get(t.c1)!) + 360) % 360).toBe([0, 90, 180, 270][i]);

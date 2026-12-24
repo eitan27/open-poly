@@ -57,7 +57,8 @@ true: a face/edge reference in some feature was renamed by your edit and got
 them). The model still built, but don't ignore it — `get_scene_summary` /
 `screenshot` to confirm the re-match landed on the intended geometry, and if it
 didn't, edit that feature to reference the correct face/edge (current names are
-quoted in the warning).
+quoted in the warning). Each warning is reported **once**, by the op that raised
+it; `get_scene_summary`'s `warnings` lists all that still stand.
 
 ## Tools (overview)
 
@@ -79,6 +80,10 @@ quoted in the warning).
   remove faces by name to open it, or none for a sealed shell), `set_param`,
   `set_appearance`, `rename`, `delete`, `select`, `import_step`, `import_dxf`
   (a DXF drawing → editable sketch on a chosen plane).
+- **Seeing:** `screenshot` fits the whole model in the picture. Pass `view` for a
+  standard view, or `fit: false` for exactly what the user sees. Sketches stay
+  drawn after you build on them: hide one with `set_appearance` `hidden: true`
+  (its sketch id) — what's built on it is unaffected.
 - **Feedback:** `report_issue` — see below.
 - **Documents (the workspace):** `list_documents` (all stored docs, active one
   flagged), `open_document`, `new_document`, `rename_document`,
@@ -403,7 +408,8 @@ a rack). The user sees the same in the Interference panel (toolbar).
   warning about short crests. A screw can still be `boolean` subtracted with
   an `offset`, grown by the offset, before it's moved or patterned.
 - **Two-sided / centered feature:** `add_extrude` with `extent: "symmetric"` —
-  the profile extrudes `distance` equally both ways (centered on the sketch).
+  `distance` is the **total** thickness, half of it each way from the sketch
+  (`distance: 20` = 10 mm to each side).
 - **Extrude up to a face:** `add_extrude` with `extent: "upToFace"` and
   `upTo: { bodyId, faceName }` (a face from `get_scene_summary`) — the profile
   grows until it reaches that face's plane; `distance`/`flip` are ignored (the

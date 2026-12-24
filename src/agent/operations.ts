@@ -879,7 +879,7 @@ export const SUMMARY_SECTIONS = [
 export const readQuerySchema = z.discriminatedUnion("read", [
   z.object({ read: z.literal("document") }),
   /** Whole, or narrowed: a big model's summary can be more than an agent's
-   *  client will take in one result (sceneSummaryFor in summaryFilter.ts). */
+   *  client will take in one result (narrowSummary in summaryFilter.ts). */
   z.object({
     read: z.literal("sceneSummary"),
     sections: z.array(z.enum(SUMMARY_SECTIONS)).optional().describe("Only these sections (default: all)."),
@@ -897,6 +897,10 @@ export const readQuerySchema = z.discriminatedUnion("read", [
     read: z.literal("screenshot"),
     /** Snap the camera to a standard view before capturing. */
     view: z.enum(["front", "back", "left", "right", "top", "bottom", "iso"]).optional(),
+    fit: z
+      .boolean()
+      .optional()
+      .describe("Frame the whole model (default true); false = the viewport as the user has it."),
   }),
   /** ASSEMBLY only: sweep one free DOF of a mate from `from` to `to` and
    *  screenshot it at `frames` evenly spaced values — the Animate dialog's
@@ -1014,6 +1018,7 @@ export interface SceneSummary {
     id: string;
     name: string;
     plane: string;
+    hidden?: boolean;
     entityCount: number;
     /** Entities by id + type (+ construction flag) so the agent can reference a
      *  specific one — e.g. a `line` entity as a revolve axis. `derived` marks
@@ -1025,7 +1030,7 @@ export interface SceneSummary {
      *  ids with remove_constraint. `value` is present on dimensions. */
     constraints: { id: string; type: string; refs: string[]; value?: number }[];
   }[];
-  planes: { id: string; name: string }[];
+  planes: { id: string; name: string; hidden?: boolean }[];
   variables: { name: string; expression: string; value?: number }[];
   /** Gears, with the module / pitch diameter / pressure angle each is built
    *  with. A meshed gear (`meshWith`) stores none of these — get_document
@@ -1052,6 +1057,8 @@ export interface SceneSummary {
   featureCount: number;
   selection: unknown[];
   errors: Record<string, string>;
+  /** Every warning that still stands (an op's result has only the new ones). */
+  warnings?: Record<string, string>;
   /** Present when some face/edge names are folded runs: how to read them. */
   nameNote?: string;
 }
