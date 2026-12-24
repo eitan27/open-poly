@@ -107,7 +107,7 @@ import { createFolder, moveDocument, moveFolder } from "../storage/folderOps";
 import type { MeshedEdges, MeshedFaces, ShapeMeshPayload } from "../kernel/types";
 import type { SectionViewState } from "../document/sectionView";
 import type { Selection } from "../selection/types";
-import type { ViewName } from "../viewport/types";
+import type { BodyPoses, ViewName } from "../viewport/types";
 import { assemblySummary, type AssemblyAgentState } from "./assemblySummary";
 import {
   planAddRelation,
@@ -210,10 +210,10 @@ export interface AgentContext {
   };
   /** The viewport API (camera + capturePNG), or null before it mounts. */
   getViewport(): {
-    setView(name: ViewName, opts?: { fit?: boolean }): void;
+    setView(name: ViewName, opts?: { fit?: boolean; through?: readonly BodyPoses[] }): void;
     capturePNG(opts?: { fit?: boolean }): string | null;
     /** Pose bodies by matrix (see ViewportApi.poseBodies); null releases. */
-    poseBodies(poses: ReadonlyMap<string, readonly number[]> | null): void;
+    poseBodies(poses: BodyPoses | null): void;
   } | null;
   /** Multi-document workspace. All mutations run through the
    *  App's switch flow (flush → load → adopt) — NEVER a raw setDoc — so
@@ -2100,22 +2100,26 @@ export function animateMate(
   const step = span / (wholeTurns ? n : n - 1);
   const values = Array.from({ length: n }, (_, i) => from + step * i);
   const run = animator(assembly, ctx.assemblyEdit.frameOf, { mateId: mate.id, dof });
-  if (q.view) vp.setView(q.view, { fit: true });
+  const sweep = values.map((value) => {
+    const s = run.at(value);
+    // Each part posed by its motion from where its mesh is baked.
+    const poses = new Map<string, Mat4>();
+    for (const [id, p] of s.placements) {
+      const was = solution.placements.get(id);
+      if (was) poses.set(id, multiply(p, invertRigid(was)));
+    }
+    const fresh = [...s.problems].find(([id]) => !solution.problems.has(id));
+    return { value, poses, problem: fresh?.[1] };
+  });
+  // One view for the whole motion, so no part moves out of the picture.
+  if (q.view) vp.setView(q.view, { fit: true, through: sweep.map((s) => s.poses) });
   const frames: AnimationFrames["frames"] = [];
   try {
-    for (const value of values) {
-      const s = run.at(value);
-      // Each part posed by its motion from where its mesh is baked.
-      const poses = new Map<string, Mat4>();
-      for (const [id, p] of s.placements) {
-        const was = solution.placements.get(id);
-        if (was) poses.set(id, multiply(p, invertRigid(was)));
-      }
+    for (const { value, poses, problem } of sweep) {
       vp.poseBodies(poses);
       const image = vp.capturePNG();
       if (!image) throw new Error("No viewport to capture.");
-      const fresh = [...s.problems].find(([id]) => !solution.problems.has(id));
-      frames.push({ value: Math.round(value * 1000) / 1000, image, ...(fresh ? { problem: fresh[1] } : {}) });
+      frames.push({ value: Math.round(value * 1000) / 1000, image, ...(problem ? { problem } : {}) });
     }
   } finally {
     vp.poseBodies(null);

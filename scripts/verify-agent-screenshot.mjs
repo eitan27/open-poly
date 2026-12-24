@@ -83,6 +83,54 @@ check("the sketch is gone from the picture", (await diff(before, await shot({ vi
 await applySettled({ op: "setAppearance", featureId: sk.createdId, hidden: false });
 check("and comes back", (await diff(before, await shot({ view: "top" }))) === null);
 
+// A perspective camera sits far enough back to fit a big part that the clip
+// planes of the user's own view would cut it off.
+await newDocument();
+const big = await applySettled({ op: "addPrimitive", kind: "box", params: { width: 1200, depth: 1200, height: 1200 } });
+await page.locator(".perspective-toggle").click();
+for (const q of [{}, { view: "iso" }]) {
+  // The user's view, close in, held long enough for a frame to be drawn.
+  const close = async () => {
+    await shot({ view: "iso", fit: false });
+    await page.waitForTimeout(300);
+  };
+  await close();
+  const a = await shot(q);
+  await applySettled({ op: "setAppearance", featureId: big.createdId, color: 0xff0000 });
+  await close();
+  const d = await diff(a, await shot(q));
+  await applySettled({ op: "setAppearance", featureId: big.createdId, color: 0x3366ff });
+  check(`perspective${q.view ? `, ${q.view}` : ""}: all of a big part`, inside(d), JSON.stringify(d));
+}
+await page.locator(".perspective-toggle").click();
+
+// animate_mate's view holds the whole motion, not just where it starts.
+await apply({ op: "newDocument", name: "ShotBlock" });
+await applySettled({ op: "addPrimitive", kind: "box", params: { width: 30, depth: 30, height: 10 } });
+await page.waitForTimeout(1500); // the autosave
+const block = (await read({ read: "documents" })).find((d) => d.name === "ShotBlock").id;
+await apply({ op: "newDocument", name: "ShotSlide", kind: "assembly" });
+await apply({ op: "insertInstance", documentId: block });
+await apply({ op: "insertInstance", documentId: block });
+const asm = await scene();
+const faces = asm.parts[0].faces;
+const [side, bottom] = ["/+x", "/-x"].map((end) => faces.find((f) => f.endsWith(end)));
+const slide = await apply({
+  op: "addMate",
+  type: "slider",
+  a: { instanceId: asm.instances[0].id, face: side },
+  b: { instanceId: asm.instances[1].id, face: bottom },
+});
+check("a slider mate", slide.ok, JSON.stringify(slide));
+const sweep = await read({ read: "animateMate", mateId: slide.createdId, from: 0, to: 400, frames: 2, view: "front" });
+const moved = await diff(sweep.frames[0].image, sweep.frames[1].image);
+const [slid, canvas] = [
+  await page.evaluate(() => window.__openpoly.worldToScreen([430, 0, 5])),
+  await page.locator("canvas").first().boundingBox(),
+];
+check("where the slider ends is in the picture", slid.x > 0 && slid.x < canvas.width, JSON.stringify(slid));
+check("the sweep stays in the picture", inside(moved) && moved.x1 - moved.x0 > 0.3, JSON.stringify(moved));
+
 await apply({ op: "newDocument" });
 await settle();
 check("an empty document can be captured", String(await shot({ view: "iso" })).startsWith("data:image/png"));

@@ -52,6 +52,7 @@ import { hiddenDashColor } from "./ghostContrast";
 import { meshBounds } from "./meshBounds";
 import { sameSelection, type DatumId, type Selection, type SelectionFilter } from "../selection/types";
 import type {
+  BodyPoses,
   ExtrudeGizmo,
   FeatureMesh,
   GhostMesh,
@@ -1916,11 +1917,10 @@ export function Viewport({
       const to = new THREE.Vector3(...dir).normalize().multiplyScalar(VIEW_DISTANCE);
       startTween(to, new THREE.Vector3(...up), new THREE.Vector3(0, 0, 0));
     };
-    /** Where the camera must be, looking along `dir`, to show the whole model:
+    /** Bounds of the whole model:
      *  every solid and every sketch drawn (so not the hidden ones). Datum planes
-     *  and sketch region fills are left out — they'd over-inflate the fit. Null
-     *  when nothing is modelled. */
-    const fitFrom = (dir: THREE.Vector3) => {
+     *  and sketch region fills are left out — they'd over-inflate the fit. */
+    const modelBox = () => {
       const box = new THREE.Box3();
       for (const child of group.children) {
         if (child instanceof THREE.Mesh && child.userData.featureId && !child.userData.isRegion)
@@ -1931,6 +1931,11 @@ export function Viewport({
       for (const child of sketchGroup.children) {
         if (child instanceof THREE.LineSegments && child.userData.sketchId) box.expandByObject(child);
       }
+      return box;
+    };
+    /** Where the camera must be, looking along `dir`, to show all of `box`.
+     *  Null when it's empty: nothing is modelled. */
+    const fitFrom = (dir: THREE.Vector3, box = modelBox()) => {
       if (box.isEmpty()) return null;
       const center = box.getCenter(new THREE.Vector3());
       const radius = 1.15 * Math.max(box.getBoundingSphere(new THREE.Sphere()).radius, 1e-3);
@@ -1952,9 +1957,20 @@ export function Viewport({
       }
       return { position: center.clone().addScaledVector(dir, dist), center, zoom };
     };
-    /** Go to a direction, showing the whole model. False if there's none. */
-    const goToFitted = (dir: [number, number, number], up: [number, number, number]): boolean => {
-      const fit = fitFrom(new THREE.Vector3(...dir).normalize());
+    /** Go to a direction, showing the whole model — in every one of the poses
+     *  `through`, if given. False if there's no model. */
+    const goToFitted = (
+      dir: [number, number, number],
+      up: [number, number, number],
+      through: readonly BodyPoses[] = [],
+    ): boolean => {
+      const box = modelBox();
+      for (const poses of through) {
+        apiRef.current?.poseBodies(poses);
+        box.union(modelBox());
+      }
+      if (through.length) apiRef.current?.poseBodies(null);
+      const fit = fitFrom(new THREE.Vector3(...dir).normalize(), box);
       if (!fit) return false;
       if (fit.zoom !== null) {
         camera.zoom = fit.zoom;
@@ -2032,6 +2048,8 @@ export function Viewport({
         if (fitted.zoom !== null) camera.zoom = fitted.zoom;
         camera.updateProjectionMatrix();
       }
+      // The clip planes were last set for the pose of the last frame drawn.
+      syncClipPlanes(fitted?.center);
       renderer.render(scene, camera);
       read();
       if (fitted) {
@@ -2039,6 +2057,7 @@ export function Viewport({
         camera.quaternion.copy(own.quaternion);
         camera.zoom = own.zoom;
         camera.updateProjectionMatrix();
+        syncClipPlanes();
         renderer.render(scene, camera);
       }
       if (saved) {
@@ -2189,7 +2208,7 @@ export function Viewport({
     apiRef.current = {
       setView(name, opts) {
         const { dir, up } = VIEWS[name];
-        if (!opts?.fit || !goToFitted(dir, up)) goToView(name);
+        if (!opts?.fit || !goToFitted(dir, up, opts.through)) goToView(name);
       },
       rollView(sign, degrees) {
         // Roll from where the camera is headed if a view change is under way,
@@ -3809,7 +3828,7 @@ export function Viewport({
     const clipTmp = new THREE.Vector3();
     const REF_MIN = new THREE.Vector3(-130, -130, -130); // grid (±120) + datum planes
     const REF_MAX = new THREE.Vector3(130, 130, 130);
-    const syncClipPlanes = () => {
+    const syncClipPlanes = (target = controls.target) => {
       clipBox.makeEmpty();
       for (const c of group.children) {
         if (c instanceof THREE.Mesh && c.userData.featureId && !c.userData.isRegion) clipBox.expandByObject(c);
@@ -3830,7 +3849,7 @@ export function Viewport({
       clipBox.expandByPoint(REF_MAX);
       clipBox.getBoundingSphere(clipSphere);
       // Signed depth of the sphere centre along the view direction (target − eye).
-      clipDir.copy(controls.target).sub(camera.position);
+      clipDir.copy(target).sub(camera.position);
       if (clipDir.lengthSq() < 1e-9) return;
       clipDir.normalize();
       const depth = clipTmp.copy(clipSphere.center).sub(camera.position).dot(clipDir);
