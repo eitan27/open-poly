@@ -23,7 +23,7 @@
   display: flex;
   flex-direction: column;
   width: max-content;
-  min-width: 200px;
+  min-width: 180px;
   max-width: min(380px, calc(100vw - 16px));
   max-height: min(360px, calc(100vh - 16px));
   font-size: 12px;
@@ -47,10 +47,14 @@
 .issue-list {
   min-height: 0;
   margin: 0;
-  padding: 10px 12px 4px;
+  padding: 2px 12px 10px;
   overflow-y: auto;
   overscroll-behavior: contain;
   list-style: none;
+}
+
+.issue-list > li:not(:only-child) {
+  padding-top: 6px;
 }
 
 .issue-list > li + li {
@@ -96,9 +100,27 @@
   text-underline-offset: 2px;
 }
 
-.issue-actions {
+/* The title, then the copy and close icons at the far end. */
+.issue-head {
   display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 6px 12px 10px;
+  align-items: flex-start;
+  gap: 4px;
+  padding: 8px 8px 0 12px;
+}
+
+.issue-head > .issue-title {
+  flex: 1;
+  min-width: 0;
+  margin-right: 8px;
+  overflow-wrap: anywhere;
+}
+
+.issue-head > .row-icon {
+  flex: 0 0 auto;
+  width: 20px;
+  height: 18px;
+}
+
+.issue-copy.copied {
+  color: var(--ok);
 }

@@ -127,6 +127,7 @@ check(
   picked,
 );
 await card.locator(".issue-copy").click();
+check("…and says it did", (await card.locator(".issue-copy").getAttribute("title")) === "Copied");
 const one = await clipboard();
 check("Copy names the feature", /^Alpha \(.+\): \S/.test(one), one);
 

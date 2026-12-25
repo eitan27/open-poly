@@ -22,6 +22,7 @@ import {
   type ReactNode,
 } from "react";
 import { createPortal } from "react-dom";
+import { CopyIcon } from "./icons";
 import { issuesText, type Issue } from "./issues";
 import "./IssueCard.css";
 
@@ -112,7 +113,9 @@ export function IssueMark({ issues, tone = "error", className, children, label, 
     if (open && !pinned) timer.current = window.setTimeout(close, CLOSE_MS);
   };
 
-  // Every render, for `enter` and `leave` as they are now.
+  // Every render, for `enter` and `leave` as they are now. Native events for
+  // the row and the card both: React's onPointerEnter runs before the row's
+  // pointerleave, which would then start the timer the card had just stopped.
   useEffect(() => {
     const el = zone() as HTMLElement | null;
     if (!el) return;
@@ -123,10 +126,15 @@ export function IssueMark({ issues, tone = "error", className, children, label, 
     el.addEventListener("pointerleave", leave);
     // A double click opens the row's dialog, which the card would cover.
     el.addEventListener("dblclick", close);
+    const box = card.current;
+    box?.addEventListener("pointerenter", enter);
+    box?.addEventListener("pointerleave", leave);
     return () => {
       el.removeEventListener("pointerenter", over);
       el.removeEventListener("pointerleave", leave);
       el.removeEventListener("dblclick", close);
+      box?.removeEventListener("pointerenter", enter);
+      box?.removeEventListener("pointerleave", leave);
     };
   });
 
@@ -210,6 +218,27 @@ export function IssueMark({ issues, tone = "error", className, children, label, 
     }
   };
 
+  const titleOf = (i: Issue) => (
+    <div className="issue-title">
+      {i.onShow ? (
+        <button
+          type="button"
+          className="issue-show"
+          title="Show in the timeline"
+          onClick={() => {
+            close();
+            i.onShow!();
+          }}
+        >
+          {i.title}
+        </button>
+      ) : (
+        <span>{i.title}</span>
+      )}
+      {i.kind && <span className="issue-kind">{i.kind}</span>}
+    </div>
+  );
+
   return (
     <>
       <button
@@ -240,8 +269,6 @@ export function IssueMark({ issues, tone = "error", className, children, label, 
             role="group"
             aria-label={tone === "warn" ? "Warning" : "Error"}
             tabIndex={-1}
-            onPointerEnter={enter}
-            onPointerLeave={leave}
             onPointerDown={(e) => {
               if ((e.target as Element).closest("button")) return;
               show(true);
@@ -252,41 +279,42 @@ export function IssueMark({ issues, tone = "error", className, children, label, 
             onClick={(e) => e.stopPropagation()}
             onDoubleClick={(e) => e.stopPropagation()}
           >
+            <div className="issue-head">
+              {issues.length === 1 ? (
+                titleOf(issues[0])
+              ) : (
+                <div className="issue-title">
+                  {issues.length} {tone === "warn" ? "warnings" : "errors"}
+                </div>
+              )}
+              {/* Icons, out of the way: the card is for reading. */}
+              <button
+                type="button"
+                className={"row-icon issue-copy" + (copied ? " copied" : "")}
+                title={copied ? "Copied" : issues.length > 1 ? "Copy all" : "Copy"}
+                aria-label={copied ? "Copied" : issues.length > 1 ? "Copy all" : "Copy"}
+                onClick={() => void copy()}
+              >
+                {copied ? "✓" : <CopyIcon />}
+              </button>
+              <button
+                type="button"
+                className="row-icon issue-close"
+                title="Close (Esc)"
+                aria-label="Close"
+                onClick={close}
+              >
+                ✕
+              </button>
+            </div>
             <ul className="issue-list">
               {issues.map((i) => (
                 <li key={i.key}>
-                  <div className="issue-title">
-                    {i.onShow ? (
-                      <button
-                        type="button"
-                        className="issue-show"
-                        title="Show in the timeline"
-                        onClick={() => {
-                          close();
-                          i.onShow!();
-                        }}
-                      >
-                        {i.title}
-                      </button>
-                    ) : (
-                      <span>{i.title}</span>
-                    )}
-                    {i.kind && <span className="issue-kind">{i.kind}</span>}
-                  </div>
+                  {issues.length > 1 && titleOf(i)}
                   <div className="issue-message">{i.message}</div>
                 </li>
               ))}
             </ul>
-            <div className="issue-actions">
-              <button type="button" className="text-btn issue-copy" onClick={() => void copy()}>
-                {copied ? "Copied" : issues.length > 1 ? "Copy all" : "Copy"}
-              </button>
-              {pinned && (
-                <button type="button" className="row-icon issue-close" title="Close (Esc)" onClick={close}>
-                  ✕
-                </button>
-              )}
-            </div>
           </div>,
           document.body,
         )}
