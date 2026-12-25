@@ -10,7 +10,7 @@
 // volume read is exposed to the bridge.
 import { chromium } from "playwright";
 
-const URL = process.env.URL ?? "http://localhost:5174/";
+const URL = process.env.URL ?? "http://localhost:5173/";
 // CHROMIUM_PATH lets a sandbox point at an already-installed browser instead of
 // the build Playwright would download.
 const browser = await chromium.launch(process.env.CHROMIUM_PATH ? { executablePath: process.env.CHROMIUM_PATH } : {});
@@ -41,7 +41,9 @@ await waitIdle();
 
 const apply = (op) => page.evaluate((o) => window.__openpoly.apply(o), op);
 const read = (q) => page.evaluate((o) => window.__openpoly.read(o), q);
-const shot = () => page.evaluate(() => window.__openpoly.screenshot("front"));
+// Fitted to the model: at the default zoom the box's top, chamfer and all, is out
+// of the picture, and every angle looks the same.
+const shot = () => read({ read: "screenshot", view: "front", fit: true });
 
 let failures = 0;
 const check = (label, ok, detail = "") => {
@@ -64,6 +66,8 @@ check("a top rim edge is named", Boolean(edge), JSON.stringify(scene.bodies[0]?.
 const ch = await apply({ op: "dressUp", kind: "chamfer", targetId: boxId, edges: [edge], size: "8" });
 check("default chamfer (no angle) builds", ch.ok, JSON.stringify(ch).slice(0, 200));
 await waitIdle();
+await shot(); // The first one moves the view, and the origin's dot resizes a frame later.
+await page.waitForTimeout(300);
 const at45 = await shot();
 
 const chId = ch.createdId;
