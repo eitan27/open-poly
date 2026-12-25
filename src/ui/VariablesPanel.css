@@ -89,3 +89,9 @@
   border-color: transparent;
   cursor: default;
 }
+
+/* An error's mark, where the value would be. */
+.var-value .row-badge {
+  font-family: inherit;
+  vertical-align: middle;
+}

@@ -1,0 +1,104 @@
+/* An error or warning mark and the card behind it (IssueCard.tsx). */
+
+/* The mark is a button wearing its own class (.row-badge, .status): only what
+   a <button> brings of its own is undone here. :where() keeps this weaker than
+   those classes. */
+:where(.issue-mark) {
+  flex: 0 0 auto;
+  margin: 0;
+  padding: 0;
+  border: none;
+  font-family: inherit;
+}
+
+.issue-mark {
+  cursor: pointer;
+}
+
+/* Over the panel, its toggle and the viewport's toolbars; under dialogs. */
+.issue-card {
+  position: fixed;
+  z-index: 48;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  width: max-content;
+  min-width: 200px;
+  max-width: min(380px, calc(100vw - 16px));
+  max-height: min(360px, calc(100vh - 16px));
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--text-2);
+  background: var(--bg-panel);
+  border: 1px solid var(--danger-border-strong);
+  border-radius: 8px;
+  box-shadow: 0 8px 28px var(--shadow-strong);
+  cursor: auto;
+}
+
+.issue-card--warn {
+  border-color: var(--warn-border);
+}
+
+.issue-card:focus {
+  outline: none;
+}
+
+.issue-list {
+  min-height: 0;
+  margin: 0;
+  padding: 10px 12px 4px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  list-style: none;
+}
+
+.issue-list > li + li {
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border);
+}
+
+.issue-title {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  font-weight: 600;
+}
+
+.issue-kind {
+  font-size: 10px;
+  font-weight: 400;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--text-7);
+}
+
+.issue-message {
+  user-select: text;
+  -webkit-user-select: text;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.issue-show {
+  padding: 0;
+  font: inherit;
+  text-align: left;
+  color: var(--accent-bright);
+  background: none;
+  border: none;
+  cursor: pointer;
+}
+
+.issue-show:hover {
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.issue-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 6px 12px 10px;
+}

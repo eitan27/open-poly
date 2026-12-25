@@ -1,5 +1,11 @@
 [
   {
+    "date": "2026-12-25",
+    "items": ["Errors you can read and copy: point at a red ! or the error count and the details open at once"],
+    "bold": ["Errors you can read and copy"],
+    "try": "Click the mark to keep the details open, then press Copy"
+  },
+  {
     "date": "2026-12-23",
     "items": ["Connect Claude, ChatGPT or another AI agent: describe a part, then watch your agent build it."],
     "bold": ["Connect Claude, ChatGPT or another AI agent"],

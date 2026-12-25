@@ -4,6 +4,7 @@
 import { useEffect, useRef, useState } from "react";
 import { shortcutHint, shortcutName } from "../settings/shortcuts";
 import { EyeIcon, GroundIcon, SuppressIcon } from "../ui/icons";
+import { IssueMark } from "../ui/IssueCard";
 import { MateIcon, RelationIcon } from "./MateIcon";
 import { mateValuesText } from "./mateTypes";
 import { animatableDofs } from "./animate";
@@ -286,15 +287,12 @@ export function AssemblyPanel(p: Props) {
                     readOnly={p.readOnly}
                     onChange={(e) => p.onRename(inst.id, e.target.value)}
                   />
-                  <span className={"asm-source" + (bad ? " bad" : "")} title={bad ?? undefined}>
-                    {bad
-                      ? `⚠ ${bad}`
-                      : src?.status === "building"
-                        ? `${src.name} · building…`
-                        : (srcName ?? "loading…")}
+                  <span className={"asm-source" + (bad ? " bad" : "")}>
+                    {bad ? bad : src?.status === "building" ? `${src.name} · building…` : (srcName ?? "loading…")}
                     {!bad && p.drivenIds.has(inst.id) && " · mated"}
                   </span>
                 </span>
+                <RowIssue id={inst.id} name={inst.name} kind="Instance" message={bad} />
                 {!p.readOnly && (
                   <button
                     type="button"
@@ -414,9 +412,9 @@ export function AssemblyPanel(p: Props) {
                     readOnly={p.readOnly}
                     onChange={(e) => p.onRenameMate(m.id, e.target.value)}
                   />
-                  <span className={"asm-source" + (bad ? " bad" : "")} title={bad}>
+                  <span className={"asm-source" + (bad ? " bad" : "")}>
                     {bad
-                      ? `⚠ ${bad}`
+                      ? bad
                       : [
                           `${name(m.a.instanceId)} ↔ ${name(m.b.instanceId)}`,
                           m.suppressed ? "suppressed" : mateValuesText(m, p.mateValues.get(m.id)),
@@ -425,11 +423,7 @@ export function AssemblyPanel(p: Props) {
                           .join(" · ")}
                   </span>
                 </span>
-                {!bad && p.mateWarnings.get(m.id) && (
-                  <span className="row-badge warn asm-mate-warn" title={p.mateWarnings.get(m.id)}>
-                    ⚠
-                  </span>
-                )}
+                <RowIssue id={m.id} name={m.name} kind="Mate" message={bad ?? p.mateWarnings.get(m.id)} />
                 {!bad && !m.suppressed && animatableDofs(assembly, m).length > 0 && (
                   <button
                     type="button"
@@ -532,12 +526,13 @@ function RelationsSection(p: Props & { open: boolean; onToggle: () => void; reve
                     onClick={(e) => e.stopPropagation()}
                     onChange={(e) => p.onRenameRelation(r.id, e.target.value)}
                   />
-                  <span className={"asm-source" + (bad ? " bad" : "")} title={bad ?? kind.title}>
+                  <span className={"asm-source" + (bad ? " bad" : "")} title={bad ? undefined : kind.title}>
                     {bad
-                      ? `⚠ ${bad}`
+                      ? bad
                       : `${mateName(r.driver.mateId)} → ${mateName(r.driven.mateId)} · ${r.value}${r.reverse ? " · reversed" : ""}${r.suppressed ? " · suppressed" : ""}`}
                   </span>
                 </span>
+                <RowIssue id={r.id} name={r.name} kind="Relation" message={bad} />
                 {!p.readOnly && (
                   <SuppressToggle on={!!r.suppressed} what="relation" onToggle={() => p.onToggleSuppressed(r.id)} />
                 )}
@@ -560,6 +555,22 @@ function RelationsSection(p: Props & { open: boolean; onToggle: () => void; reve
         </div>
       )}
     </>
+  );
+}
+
+/** A row's ⚠, with the whole message behind it (the row cuts it short). */
+function RowIssue({ id, name, kind, message }: { id: string; name: string; kind: string; message?: string | null }) {
+  if (!message) return null;
+  return (
+    <IssueMark
+      tone="warn"
+      className="row-badge warn"
+      label={`Problem with ${name}`}
+      delay={80}
+      issues={[{ key: id, title: name, kind, message }]}
+    >
+      ⚠
+    </IssueMark>
   );
 }
 

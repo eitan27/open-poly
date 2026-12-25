@@ -3,6 +3,7 @@ import type { Variable } from "../document/types";
 import { useRef, useState } from "react";
 import { formatNumber } from "../lib/format";
 import { ExprInput } from "./ExprInput";
+import { IssueMark } from "./IssueCard";
 
 interface Props {
   variables: Variable[];
@@ -56,8 +57,21 @@ export function VariablesPanel({
               title={nameError ? "Fix the variable name first" : error}
               onChange={(e) => onChange(v.id, "expression", e.target.value)}
             />
-            <span className="var-value" title={nameError ?? error ?? undefined}>
-              {nameError || error ? "!" : value === undefined ? "" : formatNumber(value)}
+            <span className="var-value">
+              {nameError || error ? (
+                <IssueMark
+                  className="row-badge"
+                  label={`Error in variable ${v.name}`}
+                  delay={80}
+                  issues={[{ key: v.id, title: v.name || "Unnamed", kind: "Variable", message: nameError ?? error }]}
+                >
+                  !
+                </IssueMark>
+              ) : value === undefined ? (
+                ""
+              ) : (
+                formatNumber(value)
+              )}
             </span>
             {!readOnly && (
               <button className="row-icon" title="Delete" onClick={() => onDelete(v.id)}>

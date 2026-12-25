@@ -3,6 +3,7 @@ import { featureTypeLabel } from "../document/featureDefs";
 import type { Document } from "../document/types";
 import type { DatumId } from "../selection/types";
 import { EyeIcon, SuppressIcon } from "./icons";
+import { IssueMark } from "./IssueCard";
 
 interface Props {
   doc: Document;
@@ -241,7 +242,7 @@ export function FeatureTree({
           const error = errors[feature.id];
           const warning = warnings[feature.id];
           return (
-            <li key={feature.id}>
+            <li key={feature.id} data-feature-id={feature.id}>
               <div
                 className={
                   "tree-row" +
@@ -254,15 +255,24 @@ export function FeatureTree({
               >
                 <span className="row-kind">{featureTypeLabel(feature)}</span>
                 <span className="row-name">{feature.name}</span>
-                {error && (
-                  <span className="row-badge" title={error}>
-                    !
-                  </span>
-                )}
-                {!error && warning && (
-                  <span className="row-badge warn" title={warning}>
-                    ⚠
-                  </span>
+                {(error || warning) && (
+                  <IssueMark
+                    key={error ? "error" : "warn"}
+                    tone={error ? "error" : "warn"}
+                    className={"row-badge" + (error ? "" : " warn")}
+                    label={`${error ? "Error" : "Warning"} in ${feature.name}`}
+                    delay={80}
+                    issues={[
+                      {
+                        key: feature.id,
+                        title: feature.name,
+                        kind: featureTypeLabel(feature),
+                        message: error || warning,
+                      },
+                    ]}
+                  >
+                    {error ? "!" : "⚠"}
+                  </IssueMark>
                 )}
                 {!readOnly && (
                   <>
