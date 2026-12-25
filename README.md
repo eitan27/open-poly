@@ -28,7 +28,7 @@ Vite prints a local URL (default http://localhost:5173) — open it in your brow
 
 Any agent that supports remote MCP servers can drive Open Poly while you watch it build geometry live in the browser. There is nothing to install:
 
-1. Add `https://openpoly.dev/mcp` to your agent as a custom connector (or "remote MCP server"). The robot button at the top right of Open Poly shows the address, and the steps for Claude, ChatGPT, Gemini, Grok, Claude Code, Codex, Cursor and VS Code.
+1. Add `https://openpoly.dev/mcp` to your agent as a custom connector (or "remote MCP server"). **Connect AI agent** at the top right of Open Poly shows the address, and the steps for Claude, ChatGPT, Gemini, Grok, Claude Code, Codex, Cursor and VS Code.
 2. The agent opens a page asking for your permission. Choose **Allow**, in the browser you use Open Poly in.
 3. Keep [openpoly.dev](https://openpoly.dev) open in a tab, and ask for something:
    > Read the modeling guide, then make a 40×40×10 plate with an 8 mm hole through the middle, and fillet the top edges 2 mm.

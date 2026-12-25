@@ -3,7 +3,7 @@
  * so the two read as one family. */
 
 /* --- topbar button --- */
-/* Like .shortcuts-btn, this opts out of .tool-btn's fixed square: it carries a
+/* This opts out of .tool-btn's fixed square: it carries a
    label when disconnected and a count when something needs attention. */
 .tool-btn.drive-btn {
   display: inline-flex;
@@ -12,12 +12,20 @@
   width: auto;
   min-width: 28px;
   padding: 0 6px;
+  font-family: inherit;
   font-size: 12px;
   white-space: nowrap;
 }
 
 .drive-btn-label {
   font-size: 12px;
+}
+/* On a tighter bar the cloud stands alone, leaving the words to the agent
+   button: a cloud says "sync" by itself, a robot doesn't say "connect". */
+@media (max-width: 1080px) {
+  .drive-btn-label {
+    display: none;
+  }
 }
 
 .drive-btn-mark {

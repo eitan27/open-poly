@@ -1,6 +1,6 @@
 // Four one-off UI fixes, checked in the real app:
-//  1. the shortcut-hint toggle reads "Keyboard shortcuts" with a "?" key cap,
-//     not a bare "?" glyph;
+//  1. the ☰ menu: the shortcut-hint toggle in it, by name with a "?" key cap,
+//     and Escape closes it;
 //  2. the Transform panel opens clear of the gizmo it drives;
 //  3. the modelling toolbar's overflow button is "…" and is always on the bar;
 //  4. the sketch groups' ▸ arrows (rectangle / circle / pattern) and the
@@ -35,22 +35,31 @@ const box = (sel) =>
 
 // --- 1. the keyboard-shortcuts toggle ----------------------------------------
 console.log("\n=== 1. keyboard-shortcuts toggle");
-const scBtn = page.locator(".topbar-chrome .shortcuts-btn");
-check("the toggle is labelled, not a bare glyph", (await scBtn.textContent())?.trim() === "Keyboard shortcuts?");
+const menuBtn = page.locator(".app-menu-btn");
+const scBtn = page.locator(".app-menu .shortcuts-btn");
+await menuBtn.click();
+check("the toggle is labelled, not a bare glyph", (await scBtn.textContent())?.trim() === "Show keyboard shortcuts?");
 check(
   "…with the '?' drawn as a key cap, like every other shortcut",
-  (await scBtn.locator(".kbd-hint").textContent())?.trim() === "?",
+  (await scBtn.locator(".tb-row-kbd").textContent())?.trim() === "?",
 );
 const scGeom = await scBtn.evaluate((el) => ({
   w: Math.round(el.getBoundingClientRect().width),
   clipped: el.scrollWidth > el.clientWidth + 0.5,
 }));
-check("the label isn't clipped by .tool-btn's 28px square", !scGeom.clipped, `${scGeom.w}px wide`);
+check("the label isn't clipped", !scGeom.clipped, `${scGeom.w}px wide`);
 await scBtn.click();
 await page.waitForTimeout(200);
 check("it still toggles the hints on", (await page.locator(".model-toolbar .kbd-hint").count()) > 0);
+check("…and picking it closes the menu", (await scBtn.count()) === 0);
+await menuBtn.click();
+check("…which then shows it as on", (await scBtn.getAttribute("aria-pressed")) === "true");
 await scBtn.click();
 await page.waitForTimeout(200);
+check("…and turns it off again", (await page.locator(".model-toolbar .kbd-hint").count()) === 0);
+await menuBtn.click();
+await page.keyboard.press("Escape");
+check("Escape closes the menu", (await scBtn.count()) === 0);
 
 // --- 3. the modelling toolbar's "…" -------------------------------------------
 console.log('\n=== 3. the modelling toolbar\'s "…" button');
