@@ -206,10 +206,7 @@ export function ShareDialog({
 
       {!api ? (
         <>
-          <p>
-            A share link is a file in your Google Drive that anyone with the link can view. Connect Google Drive to make
-            one.
-          </p>
+          <p>Enable syncing with Google Drive to share documents.</p>
           <div className="share-actions">
             <button className="text-btn drive-primary" disabled={drive.connecting} onClick={() => void drive.connect()}>
               Connect Google Drive
