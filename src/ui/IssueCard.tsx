@@ -3,7 +3,7 @@
 // A native tooltip took a second to appear, went away on the first movement
 // and couldn't be selected or touched. This opens at once on hover and:
 //
-//  - stays while the pointer is on the mark or on the card, with a moment's
+//  - stays while the pointer is on the mark (or its whole row) or on the card, with a moment's
 //    grace to cross between them;
 //  - is PINNED by a click on the mark (so by touch and keyboard too), or by
 //    pressing in the card, as when selecting text. Pinned, it stays until
@@ -60,19 +60,26 @@ interface Props {
   /** The mark's own class and content. */
   className: string;
   children: ReactNode;
-  /** The mark's name for screen readers, where its content isn't words. */
+  /** The mark's name for screen readers, where its content isn't words; the
+   *  message follows it. */
   label?: string;
   /** Wait this long before opening: marks in a list, where the pointer passes
    *  over several on its way elsewhere. */
   delay?: number;
+  /** A selector for the row the mark is in: hovering anywhere on the row opens
+   *  the card, which then sits clear of the row and its buttons. A click on the
+   *  row stays the row's own; only the mark pins. */
+  row?: string;
 }
 
-export function IssueMark({ issues, tone = "error", className, children, label, delay = 0 }: Props) {
+export function IssueMark({ issues, tone = "error", className, children, label, delay = 0, row }: Props) {
   const [open, setOpen] = useState(false);
   const [pinned, setPinned] = useState(false);
   const mark = useRef<HTMLButtonElement>(null);
   const card = useRef<HTMLDivElement>(null);
   const timer = useRef(0);
+  /** What hovering is about, and the card is placed by: the row, or the mark. */
+  const zone = useCallback(() => (row && mark.current?.closest(row)) || mark.current, [row]);
   const self = useRef<{ pinned: boolean; close: () => void }>(null);
 
   const close = useCallback(() => {
@@ -105,6 +112,24 @@ export function IssueMark({ issues, tone = "error", className, children, label, 
     if (open && !pinned) timer.current = window.setTimeout(close, CLOSE_MS);
   };
 
+  // Every render, for `enter` and `leave` as they are now.
+  useEffect(() => {
+    const el = zone() as HTMLElement | null;
+    if (!el) return;
+    // Touch has no hover: its tap is the mark's click. A button held down is a
+    // drag passing over (the rollback bar, a selection).
+    const over = (e: PointerEvent) => e.pointerType !== "touch" && !e.buttons && enter();
+    el.addEventListener("pointerenter", over);
+    el.addEventListener("pointerleave", leave);
+    // A double click opens the row's dialog, which the card would cover.
+    el.addEventListener("dblclick", close);
+    return () => {
+      el.removeEventListener("pointerenter", over);
+      el.removeEventListener("pointerleave", leave);
+      el.removeEventListener("dblclick", close);
+    };
+  });
+
   useEffect(
     () => () => {
       clearTimeout(timer.current);
@@ -116,7 +141,7 @@ export function IssueMark({ issues, tone = "error", className, children, label, 
   useEffect(() => {
     if (!open) return;
     const inside = (t: EventTarget | null) =>
-      t instanceof Node && (!!card.current?.contains(t) || !!mark.current?.contains(t));
+      t instanceof Node && (!!card.current?.contains(t) || !!zone()?.contains(t));
     const onDown = (e: PointerEvent) => {
       if (!inside(e.target)) close();
     };
@@ -144,9 +169,9 @@ export function IssueMark({ issues, tone = "error", className, children, label, 
       window.removeEventListener("keydown", onKey, true);
       window.removeEventListener("scroll", onScroll, true);
     };
-  }, [open, pinned, close]);
+  }, [open, pinned, close, zone]);
 
-  // Beside the mark, level with it, so the marks of the rows below stay in
+  // Beside the row, level with it, so its buttons and the rows below stay in
   // reach. Where there's no room (the top bar's chip, a phone) under it, or
   // over it; always on screen.
   const text = issuesText(issues);
@@ -154,7 +179,7 @@ export function IssueMark({ issues, tone = "error", className, children, label, 
     if (!open) return;
     const place = () => {
       const el = card.current;
-      const at = mark.current?.getBoundingClientRect();
+      const at = zone()?.getBoundingClientRect();
       if (!el || !at) return;
       const { offsetWidth: w, offsetHeight: h } = el;
       const beside = at.right + GAP + w <= window.innerWidth - EDGE;
@@ -162,14 +187,14 @@ export function IssueMark({ issues, tone = "error", className, children, label, 
       const above = at.top - GAP - h;
       const under = below + h <= window.innerHeight - EDGE || above < EDGE ? below : above;
       const left = beside ? at.right + GAP : at.left - EDGE;
-      const top = beside ? at.top - EDGE : under;
+      const top = beside ? at.top : under;
       el.style.left = `${Math.max(EDGE, Math.min(left, window.innerWidth - w - EDGE))}px`;
       el.style.top = `${Math.max(EDGE, Math.min(top, window.innerHeight - h - EDGE))}px`;
     };
     place();
     window.addEventListener("resize", place);
     return () => window.removeEventListener("resize", place);
-  }, [open, text]);
+  }, [open, text, zone]);
 
   const [copied, setCopied] = useState(false);
   const copy = async () => {
@@ -191,11 +216,10 @@ export function IssueMark({ issues, tone = "error", className, children, label, 
         ref={mark}
         type="button"
         className={`issue-mark ${className}`}
-        aria-label={label}
+        aria-label={label && `${label}: ${issues[0]?.message}`}
         aria-expanded={open}
-        // Touch has no hover: its tap is the click below.
-        onPointerEnter={(e) => e.pointerType !== "touch" && enter()}
-        onPointerLeave={leave}
+        // For an error that appeared with the pointer already on the row.
+        onPointerEnter={(e) => e.pointerType !== "touch" && !e.buttons && enter()}
         onClick={(e) => {
           e.stopPropagation(); // the row it's in has a click of its own
           if (pinned) return close();

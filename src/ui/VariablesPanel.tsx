@@ -54,7 +54,7 @@ export function VariablesPanel({
               spellCheck={false}
               disabled={!!nameError}
               readOnly={readOnly}
-              title={nameError ? "Fix the variable name first" : error}
+              title={nameError ? "Fix the variable name first" : undefined}
               onChange={(e) => onChange(v.id, "expression", e.target.value)}
             />
             <span className="var-value">
@@ -63,6 +63,7 @@ export function VariablesPanel({
                   className="row-badge"
                   label={`Error in variable ${v.name}`}
                   delay={80}
+                  row=".var-row"
                   issues={[{ key: v.id, title: v.name || "Unnamed", kind: "Variable", message: nameError ?? error }]}
                 >
                   !

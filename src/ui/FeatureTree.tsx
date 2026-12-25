@@ -262,6 +262,7 @@ export function FeatureTree({
                     className={"row-badge" + (error ? "" : " warn")}
                     label={`${error ? "Error" : "Warning"} in ${feature.name}`}
                     delay={80}
+                    row=".tree-row"
                     issues={[
                       {
                         key: feature.id,

@@ -69,6 +69,29 @@ check(
 await away();
 await page.waitForTimeout(500);
 
+// --- the whole row ---------------------------------------------------------------
+const row = page.locator(".tree-row.error").first();
+await row.locator(".row-kind").hover();
+await card.waitFor({ timeout: 2000 });
+check("hovering anywhere on a broken row opens the card", /Alpha/.test((await card.textContent()) ?? ""));
+await row.locator('[title="Delete"]').hover({ timeout: 2000 });
+await page.waitForTimeout(500);
+check("…clear of the row's buttons, which keep it open", (await shown()) === 1);
+const [rowBox, cardBox] = [await row.boundingBox(), await card.boundingBox()];
+await page.mouse.move(cardBox.x + 30, rowBox.y + 20, { steps: 6 });
+await page.waitForTimeout(500);
+check("…and the pointer can go from the row into the card", (await shown()) === 1);
+await row.locator(".row-name").click();
+await away();
+await page.waitForTimeout(500);
+check(
+  "clicking the row selects it and doesn't pin",
+  (await shown()) === 0 && (await page.locator(".tree-row.selected").count()) === 1,
+);
+await page.locator(".tree-row.datum-row").first().hover();
+await page.waitForTimeout(300);
+check("a row that's fine opens nothing", (await shown()) === 0);
+
 // --- pinned --------------------------------------------------------------------
 const selected = () => page.locator(".tree-row.selected").count();
 const before = await selected();

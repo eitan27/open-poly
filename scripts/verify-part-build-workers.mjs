@@ -292,16 +292,14 @@ await faulty.waitForFunction((n) => document.querySelectorAll(".asm-row").length
 });
 // Settled: every part either built or shows its problem.
 for (let i = 0; i < 400; i++) {
-  const bad = await faulty
-    .locator(".asm-source.bad")
-    .evaluateAll((els) => new Set(els.map((e) => e.getAttribute("title"))).size);
+  const bad = await faulty.locator(".asm-source.bad").evaluateAll((els) => new Set(els.map((e) => e.textContent)).size);
   if (faultHeaps.length + bad >= PARTS) break;
   await faulty.waitForTimeout(300);
 }
 await faulty.waitForTimeout(800);
 const problems = await faulty
   .locator(".asm-source.bad")
-  .evaluateAll((els) => [...new Set(els.map((e) => e.getAttribute("title")))]);
+  .evaluateAll((els) => [...new Set(els.map((e) => e.textContent))]);
 const badRows = await faulty.locator(".asm-source.bad").count();
 await faulty.screenshot({ path: `${SHOTS}/part-build-workers-failures.png` });
 check(
@@ -407,7 +405,7 @@ for (let i = 0; i < 400 && afterHeaps.length < PARTS - 1; i++) await after.waitF
 await after.waitForTimeout(800);
 const skipped = await after
   .locator(".asm-source.bad")
-  .evaluateAll((els) => [...new Set(els.map((e) => e.getAttribute("title")))]);
+  .evaluateAll((els) => [...new Set(els.map((e) => e.textContent))]);
 const skippedName = (await after.evaluate(() => window.__openpoly.read({ read: "documents" }))).find(
   (d) => d.id === lastId,
 )?.name;

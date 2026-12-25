@@ -567,6 +567,7 @@ function RowIssue({ id, name, kind, message }: { id: string; name: string; kind:
       className="row-badge warn"
       label={`Problem with ${name}`}
       delay={80}
+      row=".asm-row"
       issues={[{ key: id, title: name, kind, message }]}
     >
       ⚠
