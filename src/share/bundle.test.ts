@@ -3,7 +3,7 @@ import { createDocument } from "../document/document";
 import { createAssembly } from "../assembly/assembly";
 import type { StoredDoc } from "../storage/db";
 import type { AssemblyDoc } from "../assembly/types";
-import { buildBundle, keptMeshes, parseBundle, remapBundle, serializeBundle, latestMemberEdit } from "./bundle";
+import { buildBundle, keptMeshes, parseBundle, remapBundle, serializeBundle, shareHash, shareStatus } from "./bundle";
 import { bundleHead, readBundleHead } from "./bundleHead";
 import { packMeshes } from "./meshPack";
 
@@ -47,8 +47,6 @@ describe("share bundles", () => {
     const out = await buildBundle("a", load);
     expect(Object.keys(out!.bundle.docs).sort()).toEqual(["a", "p1", "p2"]);
     expect(out!.missing).toEqual(["gone"]);
-    expect(out!.latestEdit).toBe(9);
-    expect(await latestMemberEdit("a", load)).toBe(9);
   });
 
   it("returns null for a root that isn't there", async () => {
@@ -79,6 +77,55 @@ describe("share bundles", () => {
     const asm = copy.docs.find((d) => d.id === copy.root)!.doc.assembly!;
     const p1New = copy.docs.find((d) => !d.doc.assembly)!.id;
     expect(asm.instances.map((i) => i.source.docId)).toEqual([p1New, "gone"]);
+  });
+});
+
+describe("shareStatus", () => {
+  const edited = (rec: StoredDoc): StoredDoc => ({
+    ...rec,
+    doc: { ...rec.doc, features: [{ id: "f", type: "sketch" } as never] },
+  });
+  const meshes = [{ id: "ext1", mesh: { name: "m" } as never }];
+  const contentOf = async (id: string, load: ReturnType<typeof store>, built = 0) => {
+    const { bundle } = (await buildBundle(id, load, 10))!;
+    return { hash: await shareHash(bundle.docs), built };
+  };
+
+  it("ignores a save that changed nothing", async () => {
+    const shared = await contentOf("p1", store(part("p1", 5)));
+    expect(await shareStatus("p1", shared, store(part("p1", 99)))).toBe("same");
+  });
+
+  it("notices an edit and a rename", async () => {
+    const shared = await contentOf("p1", store(part("p1")));
+    expect(await shareStatus("p1", shared, store(edited(part("p1"))))).toBe("changed");
+    expect(await shareStatus("p1", shared, store({ ...part("p1"), name: "New" }))).toBe("changed");
+  });
+
+  it("notices an edited part of an assembly, and a missing one turning up", async () => {
+    const asm = assemblyOf("a", ["p1", "p2"]);
+    const shared = await contentOf("a", store(asm, part("p1")));
+    expect(await shareStatus("a", shared, store(asm, part("p1")))).toBe("same");
+    expect(await shareStatus("a", shared, store(asm, part("p1"), part("p2")))).toBe("changed");
+    const whole = await contentOf("a", store(asm, part("p1"), part("p2")));
+    expect(await shareStatus("a", whole, store(asm, edited(part("p1")), part("p2")))).toBe("changed");
+  });
+
+  it("can't tell when a shared part isn't on this device", async () => {
+    const asm = assemblyOf("a", ["p1", "p2"]);
+    const shared = await contentOf("a", store(asm, part("p1"), part("p2")));
+    expect(await shareStatus("a", shared, store(asm, part("p1")))).toBe("missing");
+  });
+
+  it("can't tell for a link that doesn't say what it holds", async () => {
+    expect(await shareStatus("p1", undefined, store(part("p1")))).toBe("unknown");
+  });
+
+  it("notices a build the link went out without", async () => {
+    const shared = await contentOf("p1", store(part("p1")));
+    expect(await shareStatus("p1", shared, store({ ...part("p1"), meshes, meshesStale: true }))).toBe("same");
+    expect(await shareStatus("p1", shared, store({ ...part("p1"), meshes }))).toBe("unbuilt");
+    expect(await shareStatus("p1", { ...shared, built: 1 }, store({ ...part("p1"), meshes }))).toBe("same");
   });
 });
 

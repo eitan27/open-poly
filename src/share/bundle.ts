@@ -10,6 +10,8 @@ import type { Document } from "../document/types";
 import type { AssemblyDoc } from "../assembly/types";
 import type { StoredDoc } from "../storage/db";
 import { docFileOf, validateDocFile, type DocFile } from "../storage/docFile";
+import { docHash } from "../sync/docHash";
+import type { SharedContent } from "../sync/driveApi";
 import { packMeshes, unpackMeshes, type BodyMeshes } from "./meshPack";
 
 export const SHARE_FORMAT = "openpoly-share";
@@ -70,6 +72,19 @@ export function shareMembers(root: StoredDoc): string[] {
   return ids;
 }
 
+/** A part whose saved meshes are its own: not ones saved before its latest
+ *  edit finished rebuilding, which a viewer builds from its document instead. */
+function hasBuild(rec: StoredDoc): boolean {
+  return !!rec.meshes?.length && !rec.assembly && !rec.meshesStale;
+}
+
+/** What `publishShare` writes: the bundle, and how many parts in it are built. */
+export interface BuiltShare {
+  bundle: ShareBundle;
+  missing: string[];
+  built: number;
+}
+
 /** Collect a bundle from storage. `missing` names the members that couldn't
  *  be loaded (deleted, or on Drive but not pulled to this device) — the caller
  *  warns before sharing a model with holes in it. */
@@ -77,13 +92,12 @@ export async function buildBundle(
   rootId: string,
   load: (id: string) => Promise<StoredDoc | undefined>,
   now: number = Date.now(),
-): Promise<{ bundle: ShareBundle; missing: string[]; latestEdit: number } | null> {
+): Promise<BuiltShare | null> {
   const root = await load(rootId);
   if (!root) return null;
   const docs: Record<string, DocFile> = {};
   const missing: string[] = [];
   const built: Record<string, BodyMeshes> = {};
-  let latestEdit = 0;
   for (const id of shareMembers(root)) {
     const rec = id === rootId ? root : await load(id);
     if (!rec) {
@@ -91,10 +105,7 @@ export async function buildBundle(
       continue;
     }
     docs[id] = docFileOf(rec.name, rec.doc, rec.assembly);
-    // Not meshes saved before the part's latest edit finished rebuilding: the
-    // viewer builds that part from its document instead.
-    if (rec.meshes?.length && !rec.assembly && !rec.meshesStale) built[id] = rec.meshes;
-    latestEdit = Math.max(latestEdit, rec.updatedAt);
+    if (hasBuild(rec)) built[id] = rec.meshes!;
   }
   return {
     bundle: {
@@ -111,21 +122,53 @@ export async function buildBundle(
       ...(Object.keys(built).length ? { meshes: packMeshes(built) } : {}),
     },
     missing,
-    latestEdit,
+    built: Object.keys(built).length,
   };
 }
 
-/** The newest edit among a share's members as they are now — compared with
- *  the bundle's `sharedAt` to say "changed since you shared it". */
-export async function latestMemberEdit(
+/** A hash of the documents a bundle carries: names and models, not when they
+ *  were saved or built. Recorded with the link when it's written. */
+export async function shareHash(docs: Record<string, DocFile>): Promise<string> {
+  const lines = await Promise.all(
+    Object.keys(docs)
+      .sort()
+      .map(async (id) => `${id}:${await docHash(docs[id].name, docs[id].doc, docs[id].assembly)}`),
+  );
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(lines.join("\n")));
+  return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+/** How what's stored now compares with what a link shows.
+ *  - `unbuilt`: the same, but the link went out without the built meshes of a
+ *    part that has them now, so its viewers build it themselves.
+ *  - `missing`: can't tell, as some of its parts aren't on this device.
+ *  - `unknown`: can't tell, as the link doesn't say what it holds. */
+export type ShareStatus = "same" | "changed" | "unbuilt" | "missing" | "unknown";
+
+/** Compared by content: `updatedAt` also moves when nothing was edited (opening
+ *  a document or finishing a build saves it again). */
+export async function shareStatus(
   rootId: string,
+  shared: SharedContent | undefined,
   load: (id: string) => Promise<StoredDoc | undefined>,
-): Promise<number> {
+): Promise<ShareStatus> {
+  if (!shared) return "unknown";
   const root = await load(rootId);
-  if (!root) return 0;
-  let latest = root.updatedAt;
-  for (const id of shareMembers(root).slice(1)) latest = Math.max(latest, (await load(id))?.updatedAt ?? 0);
-  return latest;
+  if (!root) return "unknown";
+  const docs: Record<string, DocFile> = {};
+  let missing = false;
+  let built = 0;
+  for (const id of shareMembers(root)) {
+    const rec = id === rootId ? root : await load(id);
+    if (!rec) {
+      missing = true;
+      continue;
+    }
+    docs[id] = docFileOf(rec.name, rec.doc, rec.assembly);
+    if (hasBuild(rec)) built++;
+  }
+  if ((await shareHash(docs)) !== shared.hash) return missing ? "missing" : "changed";
+  return built > shared.built ? "unbuilt" : "same";
 }
 
 /** The bundle's JSON, its keys in the order the server relies on: the card

@@ -26,6 +26,10 @@ export const SHARE_SUFFIX = ".openpoly-share.json";
 const SHARE_FOLDER_NAME = "Open Poly shared links";
 /** On a bundle: its link id, written by the server once the link exists. */
 const SHARE_ID = "openpolyShareId";
+/** On a bundle: `<sharedAt>:<built parts>:<hash>` of what it holds, written
+ *  once its link works (recordShared). The time ties it to that content: Drive
+ *  keeps it when an app from before it was recorded replaces the bundle. */
+const SHARE_HASH = "openpolyShareHash";
 const FIELDS = "id,name,version,modifiedTime,appProperties,size,thumbnailLink,parents";
 // Google's simple multipart upload tops out at 5 MB; STEP imports can push a
 // document past that, so larger bodies go through a resumable session.
@@ -53,6 +57,14 @@ export interface RemoteDoc {
   folderId?: string;
 }
 
+/** What a share bundle was made from (share/bundle.ts). */
+export interface SharedContent {
+  /** Hash of its documents (shareHash). */
+  hash: string;
+  /** How many of its parts came with their built meshes. */
+  built: number;
+}
+
 /** A share-link bundle file in Drive. */
 export interface RemoteShare {
   fileId: string;
@@ -65,6 +77,9 @@ export interface RemoteShare {
   name: string;
   /** When the bundle's content was written (Drive's modifiedTime, which we set). */
   sharedAt: number;
+  /** What the bundle holds, to tell whether that has changed since. Absent
+   *  when it isn't known: written by an older app, or its link wasn't made. */
+  content?: SharedContent;
 }
 
 /** A document folder in Drive (inside the "Open Poly" folder, or another
@@ -137,13 +152,21 @@ function toRemote(f: RawFile): RemoteDoc {
   };
 }
 
+function sharedContentOf(f: RawFile): SharedContent | undefined {
+  const [at, built, hash] = (f.appProperties?.[SHARE_HASH] ?? "").split(":");
+  if (!hash || Number(at) !== Date.parse(f.modifiedTime)) return undefined;
+  return { hash, built: Number(built) };
+}
+
 function toRemoteShare(f: RawFile): RemoteShare {
+  const content = sharedContentOf(f);
   return {
     fileId: f.id,
     ...(f.appProperties?.[DOC_ID] ? { docId: f.appProperties[DOC_ID] } : {}),
     ...(f.appProperties?.[SHARE_ID] ? { shareId: f.appProperties[SHARE_ID] } : {}),
     name: f.name.endsWith(SHARE_SUFFIX) ? f.name.slice(0, -SHARE_SUFFIX.length) : f.name,
     sharedAt: Date.parse(f.modifiedTime) || 0,
+    ...(content ? { content } : {}),
   };
 }
 
@@ -335,6 +358,18 @@ export function createDriveApi(opts: DriveApiOptions) {
         p.content,
       );
       return { fileId: created.fileId, docId: p.docId, name: p.name, sharedAt: p.sharedAt };
+    },
+
+    /** Note on a bundle what it holds, once its link works. */
+    async recordShared(fileId: string, sharedAt: number, content: SharedContent): Promise<void> {
+      await request(`${base}/drive/v3/files/${fileId}?fields=id`, {
+        method: "PATCH",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          appProperties: { [SHARE_HASH]: `${sharedAt}:${content.built}:${content.hash}` },
+          ...edited(sharedAt),
+        }),
+      });
     },
 
     /** Every Open Poly document file in the user's Drive (not trashed). */

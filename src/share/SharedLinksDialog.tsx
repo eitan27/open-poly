@@ -6,7 +6,7 @@ import { useCallback, useEffect, useState } from "react";
 import { Modal } from "../ui/Modal";
 import type { DriveApi, RemoteShare } from "../sync/driveApi";
 import { listMeta, loadDoc, type DocMeta } from "../storage/db";
-import { latestMemberEdit } from "./bundle";
+import { shareStatus, type ShareStatus } from "./bundle";
 import { prepareShare, publishShare, shareUrl, stopShare } from "./shareClient";
 import { SHARE_PREVIEW_THUMBNAIL } from "./previewConfig";
 import type { Shares } from "./useShares";
@@ -54,8 +54,8 @@ export function SharedLinksDialog({
   onClose,
 }: Props) {
   const [metas, setMetas] = useState<Map<string, DocMeta> | null>(null);
-  /** Per link: its document's newest edit, to say "changed since". */
-  const [edits, setEdits] = useState<Record<string, number>>({});
+  /** How each link compares with its document now, by fileId. */
+  const [statuses, setStatuses] = useState<Record<string, ShareStatus>>({});
   const [busy, setBusy] = useState<string | null>(null); // a fileId, or "all"
   const [error, setError] = useState<string | null>(null);
   const [copied, setCopied] = useState<string | null>(null);
@@ -66,11 +66,11 @@ export function SharedLinksDialog({
   const reload = useCallback(async () => {
     const m = new Map((await listMeta()).map((x) => [x.id, x]));
     setMetas(m);
-    const next: Record<string, number> = {};
+    const next: Record<string, ShareStatus> = {};
     for (const s of shares.list ?? []) {
-      if (s.docId && m.has(s.docId)) next[s.fileId] = await latestMemberEdit(s.docId, loadDoc);
+      if (s.docId && m.has(s.docId)) next[s.fileId] = await shareStatus(s.docId, s.content, loadDoc);
     }
-    setEdits(next);
+    setStatuses(next);
   }, [shares.list]);
 
   useEffect(() => {
@@ -111,7 +111,7 @@ export function SharedLinksDialog({
         if (picture) built.bundle.thumbnail = picture;
       }
       const name = metas?.get(docId)?.name ?? s.name;
-      await publishShare(api, built.bundle, name, s);
+      await publishShare(api, built, name, s);
     });
 
   const stop = (s: RemoteShare) => act(s.fileId, () => stopShare(api, s));
@@ -166,7 +166,9 @@ export function SharedLinksDialog({
                 : s.docId && cloudDocIds.has(s.docId)
                   ? "Only in Google Drive"
                   : "Document deleted";
-              const changed = meta && (edits[s.fileId] ?? 0) > s.sharedAt;
+              const status = meta && statuses[s.fileId];
+              // Not with parts missing here: updating would drop them.
+              const canUpdate = status === "changed" || status === "unbuilt" || status === "unknown";
               const rowBusy = busy === s.fileId || busy === "all";
               return (
                 <li key={s.fileId} className="shared-link-row">
@@ -175,7 +177,7 @@ export function SharedLinksDialog({
                     <span className="shared-link-meta">
                       Shared {when(s.sharedAt)}
                       {where && <> · {where}</>}
-                      {changed && <span className="share-warn"> · Changed since</span>}
+                      {status === "changed" && <span className="share-warn"> · Changed since</span>}
                     </span>
                     <a className="shared-link-url" href={shareUrl(s.shareId!)} target="_blank" rel="noreferrer">
                       {shareUrl(s.shareId!)}
@@ -191,7 +193,7 @@ export function SharedLinksDialog({
                         Open
                       </button>
                     )}
-                    {changed && (
+                    {canUpdate && (
                       <button className="text-btn" disabled={!!busy} onClick={() => void update(s)}>
                         Update
                       </button>
