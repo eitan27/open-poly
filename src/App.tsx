@@ -219,6 +219,8 @@ import { usePersistedDocuments } from "./hooks/usePersistedDocuments";
 import { useAgentBridge } from "./agent/useAgentBridge";
 import { AgentButton, AgentDialog } from "./ui/AgentDialog";
 import { AppMenu } from "./ui/AppMenu";
+import { IssueMark } from "./ui/IssueCard";
+import type { Issue } from "./ui/issues";
 import { READ_ONLY, VIEW_SHARE_ID } from "./share/viewMode";
 import { nudgeViewOnly, useViewOnlyHint } from "./share/viewOnlyHint";
 import { ReadOnlyDialogsContext } from "./ui/dialogReadOnly";
@@ -7039,14 +7041,41 @@ export default function App() {
     Object.keys(errors).length +
     Object.keys(resolved.variableErrors).length +
     Object.keys(resolved.variableNameErrors).length;
-  // Human-readable breakdown of every current error, shown when hovering the
-  // status badge (the count alone is a dead end otherwise). Feature errors are
-  // labelled by feature name; variable errors by their key.
-  const errorDetail = [
-    ...Object.entries(errors).map(([id, msg]) => `${doc.features.find((f) => f.id === id)?.name ?? id}: ${msg}`),
-    ...Object.entries(resolved.variableErrors).map(([k, msg]) => `Variable ${k}: ${msg}`),
-    ...Object.entries(resolved.variableNameErrors).map(([k, msg]) => `Variable name ${k}: ${msg}`),
-  ].join("\n");
+  // Every current error, for the status chip's card (the count alone is a dead
+  // end). A feature's name takes you to its row.
+  const showInPanel = (selector: string) => {
+    setSidebarOpen(true);
+    // Once a collapsed panel or section has opened.
+    requestAnimationFrame(() =>
+      requestAnimationFrame(() => document.querySelector(selector)?.scrollIntoView({ block: "nearest" })),
+    );
+  };
+  const variableIssue = ([id, message]: [string, string]): Issue => ({
+    key: id,
+    title: doc.variables.find((v) => v.id === id)?.name || "Unnamed",
+    kind: "Variable",
+    message,
+  });
+  const issues: Issue[] = [
+    ...(fatal ? [{ key: "fatal", title: "Kernel error", message: fatal }] : []),
+    ...Object.entries(errors).map(([id, message]): Issue => {
+      const feature = doc.features.find((f) => f.id === id);
+      if (!feature) return { key: id, title: id, message };
+      return {
+        key: id,
+        title: feature.name,
+        kind: featureTypeLabel(feature),
+        message,
+        onShow: () => {
+          selectFeature(id);
+          setTimelineOpen(true);
+          showInPanel(`[data-feature-id="${CSS.escape(id)}"]`);
+        },
+      };
+    }),
+    ...Object.entries(resolved.variableErrors).map(variableIssue),
+    ...Object.entries(resolved.variableNameErrors).map(variableIssue),
+  ];
   // The build progress card: gone once the document paints, or if the kernel
   // failed outright (nothing will paint).
   useEffect(() => {
@@ -8264,23 +8293,22 @@ export default function App() {
                   onClick={() => setDriveDialogOpen(true)}
                 />
               )}
-              {!driveOwnsStatus && (
-                <span className={`status ${statusClass}`} title={fatal ?? (errorDetail || status)}>
-                  {statusClass === "err" ? (
-                    status
+              {!driveOwnsStatus && statusClass === "err" && (
+                <IssueMark className="status err" issues={issues}>
+                  {status}
+                </IssueMark>
+              )}
+              {!driveOwnsStatus && statusClass !== "err" && (
+                <span className={`status ${statusClass}`} title={status}>
+                  {statusClass === "busy" ? (
+                    <span className="status-spinner" aria-hidden />
                   ) : (
-                    <>
-                      {statusClass === "busy" ? (
-                        <span className="status-spinner" aria-hidden />
-                      ) : (
-                        <span className="status-check" aria-hidden>
-                          ✓
-                        </span>
-                      )}
-                      {meshPercent !== null && <span aria-hidden>{meshPercent}%</span>}
-                      <span className="sr-only">{status}</span>
-                    </>
+                    <span className="status-check" aria-hidden>
+                      ✓
+                    </span>
                   )}
+                  {meshPercent !== null && <span aria-hidden>{meshPercent}%</span>}
+                  <span className="sr-only">{status}</span>
                 </span>
               )}
             </div>

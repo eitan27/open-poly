@@ -50,7 +50,7 @@ await waitIdle();
 const doc1 = await read({ read: "document" });
 const padErr = move.featureErrors?.[pad.createdId];
 check("pad survived the upstream rename (no feature error)", !padErr, padErr ?? "");
-const titles = await page.locator(".row-badge.warn").evaluateAll((els) => els.map((e) => e.title));
+const titles = await page.locator(".row-badge.warn").evaluateAll((els) => els.map((e) => e.getAttribute("aria-label")));
 check(
   "timeline warns that the profile face was re-matched geometrically",
   titles.some((t) => /profile face .* re-matched geometrically/.test(t)),

@@ -91,7 +91,7 @@ await waitIdle();
 
 // The re-match must be SURFACED, not silent: amber ⚠ badge in the timeline.
 const warnBadges = await page.locator(".row-badge.warn").count();
-const warnTitle = warnBadges ? await page.locator(".row-badge.warn").first().getAttribute("title") : null;
+const warnTitle = warnBadges ? await page.locator(".row-badge.warn").first().getAttribute("aria-label") : null;
 check("timeline shows the amber re-match warning", warnBadges >= 1, `title: ${warnTitle}`);
 
 // --- 3. A truly lost edge fails with a helpful error (not a wrong match) ---

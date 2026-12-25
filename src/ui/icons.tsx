@@ -23,6 +23,26 @@ export function EyeIcon({ size = 14 }: { size?: number }) {
   );
 }
 
+/** Two overlapping sheets: copy to the clipboard. */
+export function CopyIcon({ size = 14 }: { size?: number }) {
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 16 16"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={1.4}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <rect x="5.5" y="5.5" width="8.5" height="8.5" rx="1.6" />
+      <path d="M10.5 5.5V3.6A1.6 1.6 0 0 0 8.9 2H3.6A1.6 1.6 0 0 0 2 3.6v5.3a1.6 1.6 0 0 0 1.6 1.6h1.9" />
+    </svg>
+  );
+}
+
 /** A magnifying glass — the toolbars' "search all tools" button. Drawn rather
  *  than set as a glyph so it carries the same stroke weight as the other line
  *  icons instead of an emoji's colour and metrics. */
