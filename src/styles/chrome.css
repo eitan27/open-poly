@@ -249,24 +249,23 @@ button:disabled .kbd-hint {
   color: var(--danger-text-3);
 }
 
-/* "Connect AI agent": spelled out and tinted, since a robot alone didn't say
-   what it was for and this is the one thing here a newcomer won't look for. */
-.agent-btn {
+/* "Connect AI agent": spelled out, since a robot alone didn't say what it was
+   for. Plain like Sync with Drive beside it; blue is kept for the badge, where
+   it means an agent is connected. */
+.tool-btn.agent-btn {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: 4px;
   flex: 0 0 auto;
-  height: 26px;
-  padding: 0 10px 0 8px;
-  background: var(--accent-surface-2);
-  border-color: var(--accent-border);
-  color: var(--accent-bright);
+  width: auto;
+  min-width: 28px;
+  padding: 0 6px;
+  font-family: inherit;
+  font-size: 12px;
+  white-space: nowrap;
 }
 /* A phone's bar has room for the icon only. */
 @media (max-width: 820px) {
-  .agent-btn {
-    padding: 0 6px;
-  }
   .agent-btn-label {
     display: none;
   }

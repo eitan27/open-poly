@@ -91,7 +91,7 @@ export function AgentButton({ link, available, onClaim, onClick }: ButtonProps) 
   if (!available) return null;
   return (
     <button
-      className="text-btn agent-btn"
+      className="tool-btn agent-btn"
       title="Have Claude, ChatGPT or another AI agent model here while you watch"
       aria-label="Connect AI agent"
       onClick={onClick}
