@@ -8510,7 +8510,8 @@ export default function App() {
             <ShareDialog
               docId={activeId}
               docName={docName}
-              isAssembly={isAssembly}
+              doc={doc}
+              assembly={assembly}
               drive={drive}
               build={buildDocument}
               flushSave={flushSave}

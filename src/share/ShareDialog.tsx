@@ -4,11 +4,21 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { Modal } from "../ui/Modal";
 import type { DriveSync } from "../sync/useDriveSync";
 import type { RemoteShare } from "../sync/driveApi";
+import type { Document } from "../document/types";
+import type { AssemblyDoc } from "../assembly/types";
 import { loadDoc } from "../storage/db";
 import { readSource, type BuildDocument } from "../assembly/useAssemblySources";
-import { latestMemberEdit, shareMembers } from "./bundle";
+import { shareMembers, shareStatus, type ShareStatus } from "./bundle";
 import { SHARE_PREVIEW_THUMBNAIL } from "./previewConfig";
-import { findShare, prepareShare, publishShare, shareUrl, stopShare } from "./shareClient";
+import {
+  fetchSharedVersion,
+  findShare,
+  prepareShare,
+  publishShare,
+  ShareGoneError,
+  shareUrl,
+  stopShare,
+} from "./shareClient";
 import "../ui/DocumentsDialog.css";
 import "../ui/DriveDialog.css";
 import "./share.css";
@@ -16,7 +26,9 @@ import "./share.css";
 interface Props {
   docId: string;
   docName: string;
-  isAssembly: boolean;
+  /** The open document as it is now, saved or not. */
+  doc: Document;
+  assembly: AssemblyDoc | null;
   drive: DriveSync;
   /** Persist the open document, so the bundle has its latest edits. */
   flushSave: () => Promise<void>;
@@ -33,15 +45,26 @@ type State =
   | { kind: "loading" }
   | { kind: "none" }
   | { kind: "confirmMissing"; missing: number }
-  | { kind: "shared"; share: RemoteShare; latestEdit: number }
+  | { kind: "shared"; share: RemoteShare; status: ShareStatus | "broken" }
   | { kind: "busy"; what: string };
+
+/** What the dialog says about a link, after when it was shared. */
+const STATUS_TEXT: Record<ShareStatus | "broken", { text: string; warn?: true }> = {
+  same: { text: "It's up to date." },
+  changed: { text: "You've changed it since; viewers still see that version.", warn: true },
+  unbuilt: { text: "It was shared before it finished building. Update it so it opens faster for viewers." },
+  missing: { text: "Some parts it uses aren't on this device, so changes to it can't be checked.", warn: true },
+  unknown: { text: "" },
+  broken: { text: "Viewers can't open this link right now. Update it to repair it.", warn: true },
+};
 
 const when = (ms: number) => new Date(ms).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
 
 export function ShareDialog({
   docId,
   docName,
-  isAssembly,
+  doc,
+  assembly,
   drive,
   flushSave,
   build,
@@ -53,6 +76,10 @@ export function ShareDialog({
   const [state, setState] = useState<State>({ kind: "loading" });
   const [error, setError] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
+
+  // Read through a ref: `refresh` mustn't re-run for every edit.
+  const openRef = useRef({ name: docName, doc, assembly });
+  openRef.current = { name: docName, doc, assembly };
 
   /** Re-read the link's state. After a failure (`keepError`), the error
    *  stays up: it's what the user needs to see. */
@@ -66,7 +93,22 @@ export function ShareDialog({
           setState({ kind: "none" });
           return;
         }
-        setState({ kind: "shared", share, latestEdit: await latestMemberEdit(docId, loadDoc) });
+        // The open document as shown, since its last edit may not be saved yet.
+        // Compared without saving it: that could undo another tab's edits.
+        const status = await shareStatus(docId, share.content, async (id) => {
+          const rec = await loadDoc(id);
+          if (!rec || id !== docId) return rec;
+          const { name, doc, assembly } = openRef.current;
+          return { ...rec, name, doc, assembly: assembly ?? undefined };
+        });
+        setState({ kind: "shared", share, status });
+        // Up to date, but does it open? Its public access can be removed in
+        // Drive, and an update puts it back.
+        if (status !== "same") return;
+        fetchSharedVersion(share.shareId).catch((e) => {
+          if (!(e instanceof ShareGoneError)) return;
+          setState((s) => (s.kind === "shared" && s.share === share ? { ...s, status: "broken" } : s));
+        });
       } catch (e) {
         setError((e as Error).message);
         setState({ kind: "none" });
@@ -118,8 +160,8 @@ export function ShareDialog({
       const thumbnail = SHARE_PREVIEW_THUMBNAIL ? await captureThumbnail().catch(() => null) : null;
       if (thumbnail) built.bundle.thumbnail = thumbnail;
       if (closed.current) return;
-      const share = await publishShare(api, built.bundle, docName, existing ?? (await findShare(api, docId)));
-      setState({ kind: "shared", share, latestEdit: built.latestEdit });
+      const share = await publishShare(api, built, docName, existing ?? (await findShare(api, docId)));
+      setState({ kind: "shared", share, status: "same" });
     } catch (e) {
       setError((e as Error).message);
       await refresh({ keepError: true });
@@ -150,6 +192,7 @@ export function ShareDialog({
     }
   };
 
+  const isAssembly = !!assembly;
   const what = isAssembly ? "assembly" : "part";
 
   return (
@@ -233,12 +276,10 @@ export function ShareDialog({
             </button>
           </div>
           <p className="share-note">
-            Shared version from {when(state.share.sharedAt)}.
-            {state.latestEdit > state.share.sharedAt && (
-              <span className="share-warn"> You've changed it since; viewers still see that version.</span>
-            )}
+            Shared version from {when(state.share.sharedAt)}.{" "}
+            <span className={STATUS_TEXT[state.status].warn && "share-warn"}>{STATUS_TEXT[state.status].text}</span>
           </p>
-          {SHARE_PREVIEW_THUMBNAIL && (
+          {SHARE_PREVIEW_THUMBNAIL && state.status !== "same" && (
             <p className="share-note">
               Updating also retakes the link's preview picture, from the angle you're viewing the model at now.
             </p>
@@ -251,7 +292,12 @@ export function ShareDialog({
             <button className="text-btn" onClick={() => void stop()}>
               Stop sharing
             </button>
-            <button className="text-btn" onClick={() => void publish(false)}>
+            <button
+              className="text-btn"
+              disabled={state.status === "same"}
+              title={state.status === "same" ? "Nothing has changed since you shared it" : undefined}
+              onClick={() => void publish(false)}
+            >
               Update shared version
             </button>
           </div>

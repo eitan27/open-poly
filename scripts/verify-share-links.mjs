@@ -412,6 +412,26 @@ await owner.page.waitForFunction(() => document.querySelector(".doc-title")?.val
 const watcher = await person("watcher", link);
 await watcher.page.locator(".view-only-badge").waitFor({ timeout: 20000 });
 await ready(watcher.page);
+// Reopening the document saves it again, unedited: nothing to update yet.
+await owner.page.reload({ waitUntil: "domcontentloaded" });
+await ready(owner.page);
+await owner.page.waitForTimeout(1200);
+await owner.page.locator(".share-btn").click();
+const updateBtn = owner.page.getByRole("button", { name: "Update shared version" });
+await updateBtn.waitFor({ timeout: 10000 });
+check("Update is disabled while nothing has changed, even after a reload", await updateBtn.isDisabled());
+await shot(owner.page, "share-up-to-date");
+await owner.page.keyboard.press("Escape");
+// Its public access removed in Drive: the link reads as gone, and Update repairs it.
+const versionUrl = (u) => u.pathname.startsWith("/api/view/") && u.search.includes("version");
+await owner.page.route(versionUrl, (r) => r.fulfill({ status: 404, json: { error: "gone" } }));
+await owner.page.locator(".share-btn").click();
+await owner.page.getByText("Viewers can't open this link right now").waitFor({ timeout: 10000 });
+check("a link that stopped working can be repaired with Update", await updateBtn.isEnabled());
+await owner.page.unroute(versionUrl);
+await updateBtn.click();
+await owner.page.getByText("It's up to date").waitFor({ timeout: 15000 });
+await owner.page.keyboard.press("Escape");
 await apply(owner.page, { op: "addPrimitive", kind: "sphere" });
 // …and a change the visitor's copy will also make, differently.
 const cyl = (await owner.page.evaluate(() => window.__openpoly.read({ read: "document" }))).features.find(
@@ -423,8 +443,9 @@ await owner.page.waitForTimeout(1200);
 await owner.page.locator(".share-btn").click();
 await owner.page.getByText("You've changed it since").waitFor({ timeout: 10000 });
 check("the dialog notices edits since sharing", true);
-await owner.page.getByRole("button", { name: "Update shared version" }).click();
+await updateBtn.click();
 await owner.page.getByLabel("Share link").waitFor();
+check("…and is disabled again once updated", await updateBtn.isDisabled());
 check("updating keeps the same link", (await owner.page.getByLabel("Share link").inputValue()) === link);
 
 const fresh = await person("fresh", link);
@@ -740,8 +761,10 @@ async function viewerHeading(url, re) {
   return false;
 }
 check("a blocked owner's link says it has been disabled", await viewerHeading(bracketLink, /has been disabled/));
+// Straight from an edit, before autosave: Share must still see the change.
+await apply(owner.page, { op: "addPrimitive", kind: "box" });
 await owner.page.locator(".share-btn").click();
-await owner.page.getByRole("button", { name: "Update" }).click();
+await owner.page.getByRole("button", { name: "Update shared version" }).click();
 await owner.page
   .getByText("has turned off share links for you")
   .waitFor({ timeout: 15000 })
@@ -750,6 +773,7 @@ check(
   "…and they can't update or make links",
   (await owner.page.getByText("has turned off share links for you").count()) > 0,
 );
+check("…and Update stays available to try again", await updateBtn.isEnabled());
 await shot(owner.page, "share-blocked");
 await owner.page.keyboard.press("Escape");
 check("…until unblocked", /blocked\s+no/.test(admin("unblock", bracketLink)));

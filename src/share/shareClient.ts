@@ -3,7 +3,7 @@
 // link back, and stop one.
 import type { DriveApi, RemoteShare } from "../sync/driveApi";
 import { loadDoc } from "../storage/db";
-import { buildBundle, parseBundle, serializeBundle, type ParsedBundle, type ShareBundle } from "./bundle";
+import { buildBundle, parseBundle, serializeBundle, shareHash, type BuiltShare, type ParsedBundle } from "./bundle";
 
 /** The link is dead: its owner stopped it, or (`disabled`) Open Poly turned
  *  it off. Either way nothing more will come from it. */
@@ -55,7 +55,7 @@ export function prepareShare(docId: string) {
  *  and make sure it has a link. Resolves the share with its link id. */
 export async function publishShare(
   api: DriveApi,
-  bundle: ShareBundle,
+  { bundle, built }: BuiltShare,
   name: string,
   existing: RemoteShare | null,
 ): Promise<RemoteShare & { shareId: string }> {
@@ -68,6 +68,11 @@ export async function publishShare(
   // Asked every time: for an existing bundle it returns the same link (no KV
   // writes) and re-grants the permission if it was removed in Drive.
   const shareId = (await brokerPost<{ id: string }>("share/create", { fileId: written.fileId })).id;
+  // Only now, so a failure above leaves the link open to another try. If this
+  // fails the link still works; it just can't say it's up to date.
+  await shareHash(bundle.docs)
+    .then((hash) => api.recordShared(written.fileId, bundle.sharedAt, { hash, built }))
+    .catch(() => undefined);
   return { ...written, shareId };
 }
 
