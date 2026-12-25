@@ -14,7 +14,7 @@ export interface Settings {
   /** Color theme. Dark is the original (and still the default) look. */
   theme: ThemeChoice;
   /** Show keyboard-shortcut key caps inside toolbar button labels. Not in the
-   *  Settings dialog — it's the "?" button in the topbar (and the "?" key); it
+   *  Settings dialog — it's in the topbar's ☰ menu (and the "?" key); it
    *  lives here only so the choice survives a reload. */
   showShortcuts: boolean;
   /** Color given to a newly created body: "random" (a fresh pick from the

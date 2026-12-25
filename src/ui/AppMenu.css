@@ -1,0 +1,89 @@
+/* The top bar's ☰ menu (AppMenu.tsx). */
+
+/* Over the viewport's toolbars and the phone's side drawer. */
+.app-menu {
+  flex: 0 0 auto;
+  /* The bar's 16px gap separates sections; this ends the right-hand one. */
+  margin-left: -8px;
+  z-index: 50;
+}
+
+.app-menu-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+/* Fixed: on a phone the bar scrolls sideways, which would clip a menu hung
+   from it. Compound selector, to beat .mt-menu. */
+.mt-menu.app-menu-list {
+  position: fixed;
+  top: 44px;
+  left: auto;
+  right: 16px;
+  min-width: 220px;
+  z-index: 50;
+  box-shadow: 0 6px 20px var(--shadow-xs);
+}
+
+.mt-menu.app-menu-list > button,
+.mt-menu.app-menu-list > a {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 10px;
+  font-family: inherit;
+  font-size: 13px;
+  color: var(--text-3);
+  text-decoration: none;
+  white-space: nowrap;
+  border-radius: 5px;
+}
+
+.app-menu-list > a:hover {
+  background: var(--bg-control-hover);
+}
+
+.app-menu-icon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  color: var(--text-5);
+}
+
+/* The gear glyph draws small for its font size. */
+.app-menu-gear {
+  font-size: 17px;
+  line-height: 14px;
+}
+
+.app-menu-list .tb-row-kbd,
+.app-menu-out {
+  margin-left: auto;
+}
+
+.app-menu-out {
+  color: var(--text-6);
+}
+
+@media (max-width: 820px) {
+  /* The bar scrolls; the menu stays put at its right edge. */
+  .app-menu {
+    position: sticky;
+    right: -10px;
+    margin: 0 -10px 0 -8px;
+    padding: 0 10px 0 8px;
+    background: var(--bg-chrome);
+  }
+
+  .mt-menu.app-menu-list {
+    right: 10px;
+  }
+
+  .mt-menu.app-menu-list > button,
+  .mt-menu.app-menu-list > a {
+    padding-top: 10px;
+    padding-bottom: 10px;
+  }
+}

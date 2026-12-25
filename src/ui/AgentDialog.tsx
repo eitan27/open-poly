@@ -91,12 +91,13 @@ export function AgentButton({ link, available, onClaim, onClick }: ButtonProps) 
   if (!available) return null;
   return (
     <button
-      className="tool-btn agent-btn"
-      title="Connect an AI agent"
-      aria-label="Connect an AI agent"
+      className="text-btn agent-btn"
+      title="Have Claude, ChatGPT or another AI agent model here while you watch"
+      aria-label="Connect AI agent"
       onClick={onClick}
     >
       <AgentIcon />
+      <span className="agent-btn-label">Connect AI agent</span>
     </button>
   );
 }

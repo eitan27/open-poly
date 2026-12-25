@@ -245,6 +245,7 @@ const browser = await chromium.launch();
   await shot(page, "classic-1440");
 
   // The setting is in the Settings dialog, with the agreed wording.
+  await page.click(".app-menu-btn");
   await page.click(".settings-btn");
   const note = await page.locator(".settings-dialog").textContent();
   check(

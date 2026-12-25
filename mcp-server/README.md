@@ -6,7 +6,7 @@ transform, combine — while you watch it happen, and **read** state (document,
 scene summary, screenshot) so it can plan and self-correct.
 
 This one is for a checkout of the repo. To connect an agent to
-<https://openpoly.dev>, there is nothing to install: click the robot button at
+<https://openpoly.dev>, there is nothing to install: click **Connect AI agent** at
 the top right there.
 
 See

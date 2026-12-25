@@ -218,6 +218,7 @@ import { gearReadout, gearSizing, meshCandidates, wheelSlideRange } from "./docu
 import { usePersistedDocuments } from "./hooks/usePersistedDocuments";
 import { useAgentBridge } from "./agent/useAgentBridge";
 import { AgentButton, AgentDialog } from "./ui/AgentDialog";
+import { AppMenu } from "./ui/AppMenu";
 import { READ_ONLY, VIEW_SHARE_ID } from "./share/viewMode";
 import { nudgeViewOnly, useViewOnlyHint } from "./share/viewOnlyHint";
 import { ReadOnlyDialogsContext } from "./ui/dialogReadOnly";
@@ -313,7 +314,6 @@ import { ParamEditor } from "./ui/ParamEditor";
 import { SolidsList } from "./ui/SolidsList";
 import { VariablesSection } from "./ui/VariablesPanel";
 import { featureIdOf, sameSelection, type DatumId, type Selection, type SelectionFilter } from "./selection/types";
-import { REPO_URL } from "./lib/repo";
 import { previewName } from "./lib/site";
 import { isUntitled } from "./storage/docNames";
 import { listMeta } from "./storage/db";
@@ -1895,7 +1895,7 @@ export default function App() {
   //  have no dialog behind them — starting a sketch, and the section plane.)
   // The "New Body" dropdown (box/cylinder/sphere) in the viewport toolbar.
   const [newSolidOpen, setNewSolidOpen] = useState(false);
-  // Toggle (via the "?" button in the topbar, or the "?" key) that appends each
+  // Toggle (in the ☰ menu, or the "?" key) that appends each
   // toolbar button's keyboard shortcut to its label, e.g. "⬆ Extrude (E)".
   // Persisted with the other prefs, so it survives a reload.
   const showShortcuts = settings.showShortcuts;
@@ -8224,8 +8224,7 @@ export default function App() {
               </span>
             )}
             {/* Undo/redo belong to the document, so they stay on the left with it.
-            The app-level chrome (?, settings, report) sits at the far right —
-            see .topbar-chrome below the status chip. */}
+            What belongs to the app is in the ☰ menu at the far right. */}
             {!READ_ONLY && (
               <div className="topbar-actions">
                 <button className="tool-btn" onClick={undo} disabled={!canUndo} title="Undo (⌘Z)">
@@ -8238,7 +8237,7 @@ export default function App() {
             )}
             {/* The right-hand cluster is one group, not three loose children: the
             topbar's own 16px gap is meant to separate sections, and applied
-            between the badge, the chip and the buttons it left them adrift. */}
+            between the buttons and the chip it left them adrift. */}
             <div className="topbar-right">
               {!driveOwnsStatus && <DriveStatusButton sync={drive} onClick={() => setDriveDialogOpen(true)} />}
               {!READ_ONLY && (
@@ -8284,74 +8283,15 @@ export default function App() {
                   )}
                 </span>
               )}
-              {/* App-level chrome, parked at the right edge past the status: none of
-              it belongs to the document, and mixed in with New/Open/undo on the
-              left it read as five unrelated things in a row. Icons only — these
-              are recognised, not read, and the labels live in their tooltips. */}
-              <div className="topbar-chrome">
-                {/* Named, not a bare glyph: a lone "?" beside the gear read as
-                "help", not "show me the shortcuts". The key that toggles it
-                rides along as a key cap, the same treatment every shortcut
-                gets on every other button. */}
-                <button
-                  className={"tool-btn shortcuts-btn" + (showShortcuts ? " active" : "")}
-                  onClick={toggleShortcuts}
-                  title={`Show keyboard shortcuts in button labels (${shortcutName("app.toggleHints")})`}
-                  aria-pressed={showShortcuts}
-                >
-                  Keyboard shortcuts<span className="kbd-hint">{shortcutHint("app.toggleHints")}</span>
-                </button>
-                <button
-                  className={"tool-btn settings-btn" + (settingsOpen ? " active" : "")}
-                  onClick={() => setSettingsOpen(true)}
-                  title="Settings"
-                  aria-label="Settings"
-                >
-                  ⚙
-                </button>
-                <button
-                  className="tool-btn report-btn"
-                  onClick={() => setReportOpen(true)}
-                  title="Report an issue"
-                  aria-label="Report an issue"
-                >
-                  {/* Drawn rather than an emoji: 🐞 came through in full colour, which
-                  made the least-used control the loudest thing in the bar. This
-                  is currentColor throughout, so it wears the same grey as the ?
-                  and the gear, and the same blue when the button is hovered.
-                  The body is filled and the legs kept short — an outlined body
-                  with long legs reads as a sunburst at 14px, not a bug. */}
-                  <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
-                    <g stroke="currentColor" strokeWidth="1.15" strokeLinecap="round" fill="none">
-                      {/* Antennae off the head, then three legs a side. */}
-                      <path d="M6.8 3.3 5.8 2.2M9.2 3.3l1 -1.1" />
-                      <path d="M4.6 7.8 3 7.1M4.4 10.2H2.7M5 12.4 3.7 13.3M11.4 7.8 13 7.1M11.6 10.2h1.7M11 12.4l1.3.9" />
-                    </g>
-                    <circle cx="8" cy="4.5" r="1.6" fill="currentColor" />
-                    <rect x="4.5" y="5.8" width="7" height="7.6" rx="3.5" fill="currentColor" />
-                  </svg>
-                </button>
-                {/* The GitHub mark is the one icon everyone reads as "the source" —
-                a generic code or link glyph here would need its tooltip to say
-                so. It is an <a>, not a button, so it opens in a tab of its own
-                the usual ways (middle-click, modifier-click) and the browser
-                can show where it goes. Official octicon path, currentColor like
-                its neighbours; the mark is GitHub's trademark, used here to link
-                to GitHub, which is what their guidelines allow. */}
-                <a
-                  className="tool-btn repo-btn"
-                  href={REPO_URL}
-                  target="_blank"
-                  rel="noreferrer"
-                  title="Source on GitHub — opens in a new tab"
-                  aria-label="Source on GitHub"
-                >
-                  <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" fill="currentColor">
-                    <path d="M6.766 11.328c-2.063-.25-3.516-1.734-3.516-3.656 0-.781.281-1.625.75-2.188-.203-.515-.172-1.609.063-2.062.625-.078 1.468.25 1.968.703.594-.187 1.219-.281 1.985-.281.765 0 1.39.094 1.953.265.484-.437 1.344-.765 1.969-.687.218.422.25 1.515.046 2.047.5.593.766 1.39.766 2.203 0 1.922-1.453 3.375-3.547 3.64.531.344.89 1.094.89 1.954v1.625c0 .468.391.734.86.547C13.781 14.359 16 11.53 16 8.03 16 3.61 12.406 0 7.984 0 3.563 0 0 3.61 0 8.031a7.88 7.88 0 0 0 5.172 7.422c.422.156.828-.125.828-.547v-1.25c-.219.094-.5.156-.75.156-1.031 0-1.64-.562-2.078-1.609-.172-.422-.36-.672-.719-.719-.187-.015-.25-.093-.25-.187 0-.188.313-.328.625-.328.453 0 .844.281 1.25.86.313.452.64.655 1.031.655s.641-.14 1-.5c.266-.265.47-.5.657-.656" />
-                  </svg>
-                </a>
-              </div>
             </div>
+            {/* Last on the bar, and its own child of it so it can stay in view
+            when a phone's bar scrolls. */}
+            <AppMenu
+              showShortcuts={showShortcuts}
+              onToggleShortcuts={toggleShortcuts}
+              onSettings={() => setSettingsOpen(true)}
+              onReport={() => setReportOpen(true)}
+            />
           </header>
           {updateAvailable && (
             <div className="update-banner">

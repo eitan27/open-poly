@@ -174,6 +174,7 @@ check(
     // one already made.
     await page.keyboard.press("Escape"); // leave sketch edit so the topbar is reachable
     await page.waitForTimeout(400);
+    await page.locator(".app-menu-btn").click();
     await page.locator(".settings-btn").click();
     await page.waitForTimeout(400);
     const select = page.locator(".settings-dialog .set-toggle", { hasText: "Dimension circles as" }).locator("select");
@@ -220,6 +221,7 @@ check(
     await page.reload({ waitUntil: "domcontentloaded" });
     await page.waitForFunction(() => window.__openpoly, null, { timeout: 30000 });
     await settle();
+    await page.locator(".app-menu-btn").click();
     await page.locator(".settings-btn").click();
     await page.waitForTimeout(400);
     check("the choice survives a reload", (await select.inputValue()) === "radius");
