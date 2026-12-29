@@ -1,6 +1,6 @@
 # Path motion: a ball along a path, and the feature behind it
 
-Design only. Nothing here is built. Written 2026-12-22.
+Written 2026-12-22 as a design. **Phases 0–4 are built** (2026-12-28, branch `feat/path-motion`); §8 lists what was decided on the way and what isn't built.
 
 ## Summary
 
@@ -262,6 +262,28 @@ The modeling guide (`src/agent/modeling-guide.md`) would get a short "a part on 
 - **Scope creep toward physics.** Gravity segments are the line. Anything that needs contact is a different product.
 
 ---
+
+## 8. As built
+
+Where: `path.ts` (the curve), `paths.ts` / `motions.ts` (edits and validation), `partCurves.ts` (sketch curves and edge chains of a part), `timeline.ts` (playing a motion, gravity), `usePaths` / `useMotions` and their dialogs, `agent/motionOps.ts`.
+
+Decided:
+
+- A path mate's `a` side is a constant (`PATH_SIDE`) that names no instance; `pathId` names the path. An app from before paths refuses such an assembly instead of opening it wrong. `paths` and `motions` are absent while empty, so other documents are unchanged.
+- A waypoint heads along its connector's Z, reversed if that leads back, or is **smooth** (in line with its neighbours), which is what a vertex or a ball starts as.
+- The tangent length at a waypoint is chord / cos²(turn / 4), so an even bend is a true arc; `tension` scales it.
+- A ball or a vertex starts as **Keep facing** (it only moves); a face or an axis starts as **Turn with it**.
+- The value is mm along the path, or percent of its length (`percent`). A relation takes only mm.
+- `curve` on a waypoint is the stretch to the next one, both on one part.
+- A motion's keys are saved as they're edited, each an undo step. `ease` belongs to the stretch that starts at its key.
+- Gravity is worked out by energy along the path as it stands before the motion starts: g × 5/7 for a solid ball, 3/5 for a hollow one, 1 for sliding. It decides when the next key comes; later keys keep their gaps.
+- `repeat` does what another track does, some seconds later; its part shows and hides with the first one's times.
+
+**A motion that changes the path's shape** (the tilting head). Track values are distances along the path as it lies at rest. While the motion plays, a part keeps its place between the same two waypoints (`placeOn`), so a longer hose doesn't shift the ball in the chute. Gravity's timing is still worked out once, on the path at rest. The drawn path is rebuilt each frame it moves (`GhostMesh.follow`).
+
+**When a path is drawn.** It's a working line, like a sketch: drawn while modelling unless its eye is off, and left out while anything plays and of a video or GIF. The Motion dialog's **Show paths** (off, not saved) draws it there too. A share link opens with every path hidden in the viewer's own copy (`hidePaths`); its eye shows one, and Copy to my workspace gets the paths as the owner left them.
+
+Not built: a formula of time as a track, drawing a hose along a path, a ballistic arc (the launch is a straight stretch), keying by dragging a part, and collisions.
 
 ### Sources
 

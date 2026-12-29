@@ -113,6 +113,9 @@
   --warn-surface-6: #7d6a3a;
   --warn-surface-7: #4a4326;
 
+  /* --- an assembly's paths (violet, as their line in the view) --- */
+  --path-line: #b48cff;
+
   /* --- success (green) --- */
   --ok: #6fcf97;
   --ok-2: #5fd08a;
@@ -239,6 +242,8 @@
   --warn-text-3: #7d5a14;
   --warn-text-4: #86571a;
   --warn-text-5: #7f5c1c;
+
+  --path-line: #7a45d6;
   --warn-dot: #e08b1a;
   --warn-dot-glow: rgba(224, 139, 26, 0.55);
   --warn-border: #d9a441;

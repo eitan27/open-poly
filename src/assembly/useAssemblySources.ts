@@ -12,6 +12,7 @@
 // References are live: a source edited elsewhere is reloaded when this tab
 // next gets the focus (or the user asks).
 import { gearGeomOf, type GearGeom } from "./gearMesh";
+import { sketchCurves, type SketchCurve } from "./partCurves";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { migrateDocument } from "../document/document";
 import { partAppearance } from "../document/parts";
@@ -32,6 +33,9 @@ export interface SourcePart {
   gear?: GearGeom;
   /** Set instead when a Gear feature made it but its teeth can't be read. */
   gearProblem?: string;
+  /** The curves its document's sketches draw, for a path to follow (worked
+   *  out when first asked for). */
+  curves?: () => SketchCurve[];
 }
 
 export type SourceState =
@@ -62,12 +66,14 @@ export function sourceParts(doc: Document, meshes: { id: string; mesh: ShapeMesh
     const g = doc.features.some((f) => f.type === "gear") ? gearGeomOf(doc, m.id) : null;
     const gear = g && "problem" in g ? null : g;
     const gearProblem = g && "problem" in g ? g.problem : undefined;
+    let curves: SketchCurve[] | undefined;
     return {
       partId: m.id,
       name: look.name,
       color: look.color,
       opacity: look.opacity,
       mesh: m.mesh,
+      curves: () => (curves ??= sketchCurves(doc, m.id)),
       ...(gear ? { gear } : {}),
       ...(gearProblem ? { gearProblem } : {}),
     };

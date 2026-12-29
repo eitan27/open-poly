@@ -14,11 +14,12 @@
 // cleared, and a value it blocks is refused. So is one the group can't reach
 // even with every expression cleared.
 import { keepSolved } from "./assembly";
-import { dofLabel } from "./mateTypes";
+import { dofLabel, joinedText } from "./mateTypes";
 import { relationDriving } from "./relations";
 import { formatValue, isDriven, isRotation, MATE_DOFS, solve, type Drive, type Solution } from "./solve";
-import type { AssemblyDoc, Dof, Mat4, Mate, MateConnector } from "./types";
+import type { AssemblyDoc, Dof, Mate } from "./types";
 import type { Scope } from "../document/expression";
+import type { FrameOf } from "./path";
 
 /** One value typed: `text` as the user gave it ("" resets to 0). */
 export interface LoopEntry {
@@ -52,9 +53,8 @@ export function loopOf(solution: Pick<Solution, "loops">, mateId: string) {
 export function whereIs(a: AssemblyDoc, mateId: string, dof: Dof): string {
   const m = a.mates.find((x) => x.id === mateId);
   if (!m) return `${dof} of a removed mate`;
-  const name = (id: string) => a.instances.find((i) => i.id === id)?.name ?? "?";
   const label = dofLabel(m.type, dof).replace(/ \(.*\)$/, "");
-  return `the ${label} of ${m.name} (${name(m.a.instanceId)} ↔ ${name(m.b.instanceId)})`;
+  return `the ${label} of ${m.name} (${joinedText(a, m)})`;
 }
 
 const withValue = (a: AssemblyDoc, mateId: string, dof: Dof, text: string): AssemblyDoc => ({
@@ -76,7 +76,7 @@ const withValue = (a: AssemblyDoc, mateId: string, dof: Dof, text: string): Asse
 export function planLoopInput(
   assembly: AssemblyDoc,
   solution: Solution,
-  frameOf: (c: MateConnector) => Mat4 | string,
+  frameOf: FrameOf,
   scope: Scope,
   entries: LoopEntry[],
 ): LoopInputPlan | null {

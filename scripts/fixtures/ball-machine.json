@@ -1,0 +1,830 @@
+{
+  "ids": {
+    "arc": {
+      "sketchId": "e070fe20-e9cb-43e1-a622-d0f30447be6e",
+      "entityId": "a7c1a93d-2f04-4100-8db6-e45df47a4103"
+    },
+    "centreline": {
+      "sketchId": "5d157056-2fc5-49e4-a312-c413631b83d7",
+      "entityId": "dfc5efa9-0419-4569-894a-1eb9be235435"
+    },
+    "pan": "18911cf9-30c5-4ff7-9212-001b7713a5bb",
+    "panWall": "1f6ce697-3b65-437c-8761-54110af52dce",
+    "exitHole": "e6d3c88f-4fc9-4ebc-95a4-0cceb341b0fd",
+    "farHole": "e7ddbb13-8f65-4602-84a1-5a50740ef765",
+    "table": "ba8cdb73-2aa4-4a0b-81d4-c29c58eb18b4",
+    "axle": "23fa3e01-3648-47ae-bc34-af2be1c9430b",
+    "tube": "30c44018-9fe4-4360-99f4-904ab8a8ab68",
+    "outer": "a00b2b86-4b33-4643-8091-fd5f3fc0ee71",
+    "plate": "a3d23208-e580-4b63-b05d-6809936532d1",
+    "upper": "01ea010f-0f2a-43de-852b-9802a76d65f2",
+    "lower": "68e71580-094d-4e40-876b-454677fb05dd",
+    "wheel": "30732814-c894-47b1-8dc3-03db86861c95",
+    "hub": "1c465295-d7f0-452e-b7a6-6a56613df6d6",
+    "board": "d3f0fde7-9816-49de-b617-39014dfb7a36",
+    "eye": "7ab6229c-68bf-4b25-b39f-26abc7269b2c",
+    "ball": "df39fbfd-5ddf-42c1-be4c-66634ee95a99"
+  },
+  "doc": {
+    "features": [
+      {
+        "id": "18911cf9-30c5-4ff7-9212-001b7713a5bb",
+        "type": "primitive",
+        "kind": "cylinder",
+        "name": "Pan",
+        "suppressed": false,
+        "params": {
+          "radius": "100",
+          "height": "30",
+          "x": "0",
+          "y": "0",
+          "z": "-4"
+        },
+        "color": 9417944,
+        "opacity": 0.35
+      },
+      {
+        "id": "84d81dfa-0bc5-47d9-bb45-2777375b32e7",
+        "type": "sketch",
+        "name": "Sketch 1",
+        "suppressed": false,
+        "plane": {
+          "kind": "datum",
+          "id": "plane-top"
+        },
+        "entities": [
+          {
+            "type": "circle",
+            "id": "81f52bdb-3886-4db9-a1cf-7efb5c9d7caf",
+            "c": [0, 0],
+            "r": 96
+          }
+        ],
+        "constraints": []
+      },
+      {
+        "id": "1f6ce697-3b65-437c-8761-54110af52dce",
+        "type": "extrude",
+        "name": "Extrude 1",
+        "suppressed": false,
+        "profiles": [
+          {
+            "kind": "sketchRegion",
+            "sketchId": "84d81dfa-0bc5-47d9-bb45-2777375b32e7",
+            "regionId": "region-81f52bdb-3886-4db9-a1cf-7efb5c9d7caf"
+          }
+        ],
+        "distance": "100",
+        "flip": true,
+        "extent": "blind",
+        "mode": "remove",
+        "targetId": "18911cf9-30c5-4ff7-9212-001b7713a5bb",
+        "color": 12244582,
+        "opacity": 1
+      },
+      {
+        "id": "d1927802-64c1-4144-a464-a9e218e72047",
+        "type": "sketch",
+        "name": "Sketch 2",
+        "suppressed": false,
+        "plane": {
+          "kind": "datum",
+          "id": "plane-top"
+        },
+        "entities": [
+          {
+            "type": "circle",
+            "id": "5c3884c6-d660-4a39-80be-cf9723ddbff3",
+            "c": [56, 0],
+            "r": 37
+          }
+        ],
+        "constraints": []
+      },
+      {
+        "id": "e6d3c88f-4fc9-4ebc-95a4-0cceb341b0fd",
+        "type": "extrude",
+        "name": "Extrude 2",
+        "suppressed": false,
+        "profiles": [
+          {
+            "kind": "sketchRegion",
+            "sketchId": "d1927802-64c1-4144-a464-a9e218e72047",
+            "regionId": "region-5c3884c6-d660-4a39-80be-cf9723ddbff3"
+          }
+        ],
+        "distance": "3000",
+        "flip": false,
+        "extent": "symmetric",
+        "mode": "remove",
+        "targetId": "18911cf9-30c5-4ff7-9212-001b7713a5bb",
+        "color": 14060390,
+        "opacity": 1
+      },
+      {
+        "id": "a103e301-307a-46e7-8c59-4dcf03b02576",
+        "type": "sketch",
+        "name": "Sketch 3",
+        "suppressed": false,
+        "plane": {
+          "kind": "datum",
+          "id": "plane-top"
+        },
+        "entities": [
+          {
+            "type": "circle",
+            "id": "f4742201-09a7-41e3-8ef4-65e8ad5d9321",
+            "c": [-56, 0],
+            "r": 3
+          }
+        ],
+        "constraints": []
+      },
+      {
+        "id": "e7ddbb13-8f65-4602-84a1-5a50740ef765",
+        "type": "extrude",
+        "name": "Extrude 3",
+        "suppressed": false,
+        "profiles": [
+          {
+            "kind": "sketchRegion",
+            "sketchId": "a103e301-307a-46e7-8c59-4dcf03b02576",
+            "regionId": "region-f4742201-09a7-41e3-8ef4-65e8ad5d9321"
+          }
+        ],
+        "distance": "3000",
+        "flip": false,
+        "extent": "symmetric",
+        "mode": "remove",
+        "targetId": "18911cf9-30c5-4ff7-9212-001b7713a5bb",
+        "color": 6739614,
+        "opacity": 1
+      },
+      {
+        "id": "3f5f3673-8195-48d0-8ab1-4eead9c4e975",
+        "type": "plane",
+        "name": "Plane 1",
+        "suppressed": false,
+        "method": "offset",
+        "base": {
+          "kind": "datum",
+          "id": "plane-top"
+        },
+        "offset": "35",
+        "color": 6739661
+      },
+      {
+        "id": "e070fe20-e9cb-43e1-a622-d0f30447be6e",
+        "type": "sketch",
+        "name": "Pocket circle",
+        "suppressed": false,
+        "plane": {
+          "kind": "plane",
+          "planeId": "3f5f3673-8195-48d0-8ab1-4eead9c4e975"
+        },
+        "entities": [
+          {
+            "type": "arc",
+            "id": "a7c1a93d-2f04-4100-8db6-e45df47a4103",
+            "c": [0, 0],
+            "r": 56,
+            "start": 0,
+            "end": 3.141592653589793,
+            "construction": true
+          }
+        ],
+        "constraints": []
+      },
+      {
+        "id": "ba8cdb73-2aa4-4a0b-81d4-c29c58eb18b4",
+        "type": "primitive",
+        "kind": "cylinder",
+        "name": "Turntable",
+        "suppressed": false,
+        "params": {
+          "radius": "94",
+          "height": "24",
+          "x": "0",
+          "y": "0",
+          "z": "1"
+        },
+        "color": 14721610,
+        "opacity": 1
+      },
+      {
+        "id": "9f669e73-4c52-4e8e-a512-76b143237adc",
+        "type": "sketch",
+        "name": "Sketch 5",
+        "suppressed": false,
+        "plane": {
+          "kind": "datum",
+          "id": "plane-top"
+        },
+        "entities": [
+          {
+            "type": "circle",
+            "id": "1e82ce72-4a08-4ee5-ae5e-8d55c3c34910",
+            "c": [56, 0],
+            "r": 35.5
+          }
+        ],
+        "constraints": []
+      },
+      {
+        "id": "074faa20-1c1b-4f6d-abd8-1e3633d3d4b7",
+        "type": "extrude",
+        "name": "Extrude 4",
+        "suppressed": false,
+        "profiles": [
+          {
+            "kind": "sketchRegion",
+            "sketchId": "9f669e73-4c52-4e8e-a512-76b143237adc",
+            "regionId": "region-1e82ce72-4a08-4ee5-ae5e-8d55c3c34910"
+          }
+        ],
+        "distance": "3000",
+        "flip": false,
+        "extent": "symmetric",
+        "mode": "remove",
+        "targetId": "ba8cdb73-2aa4-4a0b-81d4-c29c58eb18b4",
+        "color": 14051030,
+        "opacity": 1
+      },
+      {
+        "id": "332a37be-cb5b-4888-827f-8792e0d6e626",
+        "type": "sketch",
+        "name": "Sketch 6",
+        "suppressed": false,
+        "plane": {
+          "kind": "datum",
+          "id": "plane-top"
+        },
+        "entities": [
+          {
+            "type": "circle",
+            "id": "1c039520-43a4-4938-a37e-b405a77590a3",
+            "c": [0, 56],
+            "r": 35.5
+          }
+        ],
+        "constraints": []
+      },
+      {
+        "id": "34f51cac-0d8c-4aea-b174-839ab863e1a9",
+        "type": "extrude",
+        "name": "Extrude 5",
+        "suppressed": false,
+        "profiles": [
+          {
+            "kind": "sketchRegion",
+            "sketchId": "332a37be-cb5b-4888-827f-8792e0d6e626",
+            "regionId": "region-1c039520-43a4-4938-a37e-b405a77590a3"
+          }
+        ],
+        "distance": "3000",
+        "flip": false,
+        "extent": "symmetric",
+        "mode": "remove",
+        "targetId": "ba8cdb73-2aa4-4a0b-81d4-c29c58eb18b4",
+        "color": 14051030,
+        "opacity": 1
+      },
+      {
+        "id": "857c6545-cba4-4c0c-90f2-349a9ff56223",
+        "type": "sketch",
+        "name": "Sketch 7",
+        "suppressed": false,
+        "plane": {
+          "kind": "datum",
+          "id": "plane-top"
+        },
+        "entities": [
+          {
+            "type": "circle",
+            "id": "0e9c6712-deaf-445e-8ef3-71cf14bbb8d5",
+            "c": [-56, 0],
+            "r": 35.5
+          }
+        ],
+        "constraints": []
+      },
+      {
+        "id": "e8bbaa92-c4c1-4857-9f3a-4f95254d9168",
+        "type": "extrude",
+        "name": "Extrude 6",
+        "suppressed": false,
+        "profiles": [
+          {
+            "kind": "sketchRegion",
+            "sketchId": "857c6545-cba4-4c0c-90f2-349a9ff56223",
+            "regionId": "region-0e9c6712-deaf-445e-8ef3-71cf14bbb8d5"
+          }
+        ],
+        "distance": "3000",
+        "flip": false,
+        "extent": "symmetric",
+        "mode": "remove",
+        "targetId": "ba8cdb73-2aa4-4a0b-81d4-c29c58eb18b4",
+        "color": 6739614,
+        "opacity": 1
+      },
+      {
+        "id": "12b29477-cfd2-4a0c-8d51-f44457137f58",
+        "type": "sketch",
+        "name": "Sketch 8",
+        "suppressed": false,
+        "plane": {
+          "kind": "datum",
+          "id": "plane-top"
+        },
+        "entities": [
+          {
+            "type": "circle",
+            "id": "6bd3d49e-4345-4e90-a5b1-5fcb433d4cf7",
+            "c": [0, -56],
+            "r": 35.5
+          }
+        ],
+        "constraints": []
+      },
+      {
+        "id": "488a42b1-da6a-4b57-b6bc-ccd623af4a1f",
+        "type": "extrude",
+        "name": "Extrude 7",
+        "suppressed": false,
+        "profiles": [
+          {
+            "kind": "sketchRegion",
+            "sketchId": "12b29477-cfd2-4a0c-8d51-f44457137f58",
+            "regionId": "region-6bd3d49e-4345-4e90-a5b1-5fcb433d4cf7"
+          }
+        ],
+        "distance": "3000",
+        "flip": false,
+        "extent": "symmetric",
+        "mode": "remove",
+        "targetId": "ba8cdb73-2aa4-4a0b-81d4-c29c58eb18b4",
+        "color": 6719702,
+        "opacity": 1
+      },
+      {
+        "id": "503ad8ae-7afd-44bc-a964-09c4ee935ff5",
+        "type": "sketch",
+        "name": "Sketch 9",
+        "suppressed": false,
+        "plane": {
+          "kind": "datum",
+          "id": "plane-top"
+        },
+        "entities": [
+          {
+            "type": "circle",
+            "id": "758040b8-55c4-44ce-9eff-a3d6c6f9692e",
+            "c": [0, 0],
+            "r": 6
+          }
+        ],
+        "constraints": []
+      },
+      {
+        "id": "23fa3e01-3648-47ae-bc34-af2be1c9430b",
+        "type": "extrude",
+        "name": "Extrude 8",
+        "suppressed": false,
+        "profiles": [
+          {
+            "kind": "sketchRegion",
+            "sketchId": "503ad8ae-7afd-44bc-a964-09c4ee935ff5",
+            "regionId": "region-758040b8-55c4-44ce-9eff-a3d6c6f9692e"
+          }
+        ],
+        "distance": "3000",
+        "flip": false,
+        "extent": "symmetric",
+        "mode": "remove",
+        "targetId": "ba8cdb73-2aa4-4a0b-81d4-c29c58eb18b4",
+        "color": 6739661,
+        "opacity": 1
+      },
+      {
+        "id": "5d157056-2fc5-49e4-a312-c413631b83d7",
+        "type": "sketch",
+        "name": "Tube centreline",
+        "suppressed": false,
+        "plane": {
+          "kind": "datum",
+          "id": "plane-front"
+        },
+        "entities": [
+          {
+            "type": "spline",
+            "id": "dfc5efa9-0419-4569-894a-1eb9be235435",
+            "points": [
+              [56, -4],
+              [56, -80],
+              [80, -170],
+              [145, -245],
+              [240, -290],
+              [340, -300]
+            ]
+          }
+        ],
+        "constraints": []
+      },
+      {
+        "id": "77d2236e-5eb5-4f66-ba88-cb72f728eafc",
+        "type": "plane",
+        "name": "Plane 2",
+        "suppressed": false,
+        "method": "offset",
+        "base": {
+          "kind": "datum",
+          "id": "plane-top"
+        },
+        "offset": "-4",
+        "color": 6731222
+      },
+      {
+        "id": "cd5d4467-b6c7-4ee3-a27d-646aac219f25",
+        "type": "sketch",
+        "name": "Sketch 11",
+        "suppressed": false,
+        "plane": {
+          "kind": "plane",
+          "planeId": "77d2236e-5eb5-4f66-ba88-cb72f728eafc"
+        },
+        "entities": [
+          {
+            "type": "circle",
+            "id": "68fd7e72-403c-4465-8168-c191b9742c87",
+            "c": [56, 0],
+            "r": 40
+          }
+        ],
+        "constraints": []
+      },
+      {
+        "id": "a00b2b86-4b33-4643-8091-fd5f3fc0ee71",
+        "type": "sweep",
+        "name": "Sweep 1",
+        "suppressed": false,
+        "profile": {
+          "sketchId": "cd5d4467-b6c7-4ee3-a27d-646aac219f25",
+          "regionId": "region-68fd7e72-403c-4465-8168-c191b9742c87"
+        },
+        "path": {
+          "sketchId": "5d157056-2fc5-49e4-a312-c413631b83d7",
+          "entityId": "dfc5efa9-0419-4569-894a-1eb9be235435"
+        },
+        "color": 14051030,
+        "opacity": 1
+      },
+      {
+        "id": "73057334-ccb7-4b9a-9d59-bd9ebf7e93df",
+        "type": "sketch",
+        "name": "Sketch 12",
+        "suppressed": false,
+        "plane": {
+          "kind": "plane",
+          "planeId": "77d2236e-5eb5-4f66-ba88-cb72f728eafc"
+        },
+        "entities": [
+          {
+            "type": "circle",
+            "id": "f5784bfd-ded2-4644-92cc-cbfd61e9fd99",
+            "c": [56, 0],
+            "r": 37
+          }
+        ],
+        "constraints": []
+      },
+      {
+        "id": "8edbe57c-5b1c-4a59-9b4f-5f880b70a71d",
+        "type": "sweep",
+        "name": "Sweep 2",
+        "suppressed": false,
+        "profile": {
+          "sketchId": "73057334-ccb7-4b9a-9d59-bd9ebf7e93df",
+          "regionId": "region-f5784bfd-ded2-4644-92cc-cbfd61e9fd99"
+        },
+        "path": {
+          "sketchId": "5d157056-2fc5-49e4-a312-c413631b83d7",
+          "entityId": "dfc5efa9-0419-4569-894a-1eb9be235435"
+        },
+        "color": 14072422,
+        "opacity": 1
+      },
+      {
+        "id": "30c44018-9fe4-4360-99f4-904ab8a8ab68",
+        "type": "boolean",
+        "name": "Tube",
+        "suppressed": false,
+        "op": "subtract",
+        "operands": ["a00b2b86-4b33-4643-8091-fd5f3fc0ee71", "8edbe57c-5b1c-4a59-9b4f-5f880b70a71d"],
+        "color": 12174540,
+        "opacity": 0.35
+      },
+      {
+        "id": "a3d23208-e580-4b63-b05d-6809936532d1",
+        "type": "primitive",
+        "kind": "box",
+        "name": "Frame",
+        "suppressed": false,
+        "params": {
+          "width": "90",
+          "depth": "6",
+          "height": "340",
+          "x": "430",
+          "y": "47",
+          "z": "-470"
+        },
+        "color": 5858155,
+        "opacity": 1
+      },
+      {
+        "id": "dbd3edee-3110-435e-b405-4f66048358a0",
+        "type": "sketch",
+        "name": "Sketch 13",
+        "suppressed": false,
+        "plane": {
+          "kind": "datum",
+          "id": "plane-front"
+        },
+        "entities": [
+          {
+            "type": "circle",
+            "id": "974c5746-da50-4b24-bcae-12c8bfa2c4bb",
+            "c": [430, -190],
+            "r": 8
+          }
+        ],
+        "constraints": []
+      },
+      {
+        "id": "01ea010f-0f2a-43de-852b-9802a76d65f2",
+        "type": "extrude",
+        "name": "Extrude 9",
+        "suppressed": false,
+        "profiles": [
+          {
+            "kind": "sketchRegion",
+            "sketchId": "dbd3edee-3110-435e-b405-4f66048358a0",
+            "regionId": "region-974c5746-da50-4b24-bcae-12c8bfa2c4bb"
+          }
+        ],
+        "distance": "3000",
+        "flip": false,
+        "extent": "symmetric",
+        "mode": "remove",
+        "targetId": "a3d23208-e580-4b63-b05d-6809936532d1",
+        "color": 6731222,
+        "opacity": 1
+      },
+      {
+        "id": "74c20359-f434-428c-afb9-9bc4ec13889c",
+        "type": "sketch",
+        "name": "Sketch 14",
+        "suppressed": false,
+        "plane": {
+          "kind": "datum",
+          "id": "plane-front"
+        },
+        "entities": [
+          {
+            "type": "circle",
+            "id": "a2c8d456-cc9b-458f-95d7-14fb2fc448ce",
+            "c": [430, -410],
+            "r": 8
+          }
+        ],
+        "constraints": []
+      },
+      {
+        "id": "68e71580-094d-4e40-876b-454677fb05dd",
+        "type": "extrude",
+        "name": "Extrude 10",
+        "suppressed": false,
+        "profiles": [
+          {
+            "kind": "sketchRegion",
+            "sketchId": "74c20359-f434-428c-afb9-9bc4ec13889c",
+            "regionId": "region-a2c8d456-cc9b-458f-95d7-14fb2fc448ce"
+          }
+        ],
+        "distance": "3000",
+        "flip": false,
+        "extent": "symmetric",
+        "mode": "remove",
+        "targetId": "a3d23208-e580-4b63-b05d-6809936532d1",
+        "color": 14072422,
+        "opacity": 1
+      },
+      {
+        "id": "30732814-c894-47b1-8dc3-03db86861c95",
+        "type": "primitive",
+        "kind": "cylinder",
+        "name": "Wheel",
+        "suppressed": false,
+        "params": {
+          "radius": "80",
+          "height": "50",
+          "x": "0",
+          "y": "0",
+          "z": "-25"
+        },
+        "color": 3116907,
+        "opacity": 1
+      },
+      {
+        "id": "631fe711-db65-401b-ba44-f9a43e2ccb6c",
+        "type": "sketch",
+        "name": "Sketch 15",
+        "suppressed": false,
+        "plane": {
+          "kind": "datum",
+          "id": "plane-top"
+        },
+        "entities": [
+          {
+            "type": "circle",
+            "id": "3261f3dc-8ac9-4652-b2b0-cae6721f74f2",
+            "c": [0, 0],
+            "r": 8
+          }
+        ],
+        "constraints": []
+      },
+      {
+        "id": "1c465295-d7f0-452e-b7a6-6a56613df6d6",
+        "type": "extrude",
+        "name": "Extrude 11",
+        "suppressed": false,
+        "profiles": [
+          {
+            "kind": "sketchRegion",
+            "sketchId": "631fe711-db65-401b-ba44-f9a43e2ccb6c",
+            "regionId": "region-3261f3dc-8ac9-4652-b2b0-cae6721f74f2"
+          }
+        ],
+        "distance": "3000",
+        "flip": false,
+        "extent": "symmetric",
+        "mode": "remove",
+        "targetId": "30732814-c894-47b1-8dc3-03db86861c95",
+        "color": 12244582,
+        "opacity": 1
+      },
+      {
+        "id": "0015c5e9-7b7a-433b-823a-b4ae17a59001",
+        "type": "sketch",
+        "name": "Sketch 16",
+        "suppressed": false,
+        "plane": {
+          "kind": "datum",
+          "id": "plane-top"
+        },
+        "entities": [
+          {
+            "type": "circle",
+            "id": "7aedb3d9-df46-4f8c-b16d-117de922efb6",
+            "c": [0, 45],
+            "r": 20
+          }
+        ],
+        "constraints": []
+      },
+      {
+        "id": "43fd4afe-00ba-402d-8c82-87b20ce1d661",
+        "type": "extrude",
+        "name": "Extrude 12",
+        "suppressed": false,
+        "profiles": [
+          {
+            "kind": "sketchRegion",
+            "sketchId": "0015c5e9-7b7a-433b-823a-b4ae17a59001",
+            "regionId": "region-7aedb3d9-df46-4f8c-b16d-117de922efb6"
+          }
+        ],
+        "distance": "3000",
+        "flip": false,
+        "extent": "symmetric",
+        "mode": "remove",
+        "targetId": "30732814-c894-47b1-8dc3-03db86861c95",
+        "color": 6719702,
+        "opacity": 1
+      },
+      {
+        "id": "e1d42418-5763-48d1-aa2a-eea5c52d7d86",
+        "type": "sketch",
+        "name": "Sketch 17",
+        "suppressed": false,
+        "plane": {
+          "kind": "datum",
+          "id": "plane-top"
+        },
+        "entities": [
+          {
+            "type": "circle",
+            "id": "456bb97d-f241-4833-9690-a893b82a4b69",
+            "c": [0, -45],
+            "r": 12
+          }
+        ],
+        "constraints": []
+      },
+      {
+        "id": "81ef3b0f-b935-4352-ac0a-159f226592cb",
+        "type": "extrude",
+        "name": "Extrude 13",
+        "suppressed": false,
+        "profiles": [
+          {
+            "kind": "sketchRegion",
+            "sketchId": "e1d42418-5763-48d1-aa2a-eea5c52d7d86",
+            "regionId": "region-456bb97d-f241-4833-9690-a893b82a4b69"
+          }
+        ],
+        "distance": "3000",
+        "flip": false,
+        "extent": "symmetric",
+        "mode": "remove",
+        "targetId": "30732814-c894-47b1-8dc3-03db86861c95",
+        "color": 6739661,
+        "opacity": 1
+      },
+      {
+        "id": "d3f0fde7-9816-49de-b617-39014dfb7a36",
+        "type": "primitive",
+        "kind": "box",
+        "name": "Target",
+        "suppressed": false,
+        "params": {
+          "width": "8",
+          "depth": "180",
+          "height": "180",
+          "x": "1200",
+          "y": "0",
+          "z": "-390"
+        },
+        "color": 13654606,
+        "opacity": 1
+      },
+      {
+        "id": "98a693c7-3826-40c5-85ea-2f414a4c2126",
+        "type": "sketch",
+        "name": "Sketch 18",
+        "suppressed": false,
+        "plane": {
+          "kind": "datum",
+          "id": "plane-right"
+        },
+        "entities": [
+          {
+            "type": "circle",
+            "id": "54dd75e9-c8e2-4cdf-89b0-0840199b789e",
+            "c": [0, -300],
+            "r": 60
+          }
+        ],
+        "constraints": []
+      },
+      {
+        "id": "7ab6229c-68bf-4b25-b39f-26abc7269b2c",
+        "type": "extrude",
+        "name": "Extrude 14",
+        "suppressed": false,
+        "profiles": [
+          {
+            "kind": "sketchRegion",
+            "sketchId": "98a693c7-3826-40c5-85ea-2f414a4c2126",
+            "regionId": "region-54dd75e9-c8e2-4cdf-89b0-0840199b789e"
+          }
+        ],
+        "distance": "3000",
+        "flip": false,
+        "extent": "symmetric",
+        "mode": "remove",
+        "targetId": "d3f0fde7-9816-49de-b617-39014dfb7a36",
+        "color": 14072422,
+        "opacity": 1
+      },
+      {
+        "id": "df39fbfd-5ddf-42c1-be4c-66634ee95a99",
+        "type": "primitive",
+        "kind": "sphere",
+        "name": "Ball",
+        "suppressed": false,
+        "params": {
+          "radius": "33.5",
+          "x": "0",
+          "y": "0",
+          "z": "22"
+        },
+        "color": 14282826,
+        "opacity": 1
+      }
+    ],
+    "variables": [],
+    "rollbackIndex": 43
+  }
+}

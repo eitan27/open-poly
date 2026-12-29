@@ -29,7 +29,8 @@ import {
 import { placeRack, RACK_PLACED_TOL, rackOffBy, rackTravelLimits, withTravelLimits } from "./rackPlace";
 import { MATE_DOFS, solve } from "./solve";
 import type { SourceState } from "./useAssemblySources";
-import type { AssemblyDoc, Mat4, MateConnector, Relation } from "./types";
+import type { AssemblyDoc, Relation } from "./types";
+import type { FrameOf } from "./path";
 
 const DRAFT_ID = "__draft-relation";
 
@@ -44,7 +45,7 @@ export function useRelations({
   /** Commit an edit (keeping the solve, as mate edits do); edits sharing a
    *  key coalesce into one undo step. */
   commit: (a: AssemblyDoc, coalesceKey?: string) => void;
-  frameFor: (a: AssemblyDoc) => (c: MateConnector) => Mat4 | string;
+  frameFor: (a: AssemblyDoc) => FrameOf;
   genId: () => string;
   /** The part documents, for the gears a relation's mates turn. */
   sources: ReadonlyMap<string, SourceState>;

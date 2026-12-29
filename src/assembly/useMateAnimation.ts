@@ -23,11 +23,19 @@ import {
   type SweepCheck,
   type TogetherCheck,
 } from "./animate";
-import { EXPORT_FPS, exportAnimation, exportFrameValues, extensionOf, type ExportFormat } from "./exportAnimation";
+import {
+  EXPORT_FPS,
+  exportAnimation,
+  exportFrameValues,
+  extensionOf,
+  groupFrames,
+  type ExportFormat,
+} from "./exportAnimation";
 import { saveBlob } from "../lib/download";
 import { multiply } from "./placement";
 import { formatValue, invertRigid, isRotation, type Solution } from "./solve";
-import type { AssemblyDoc, Dof, Mat4, MateConnector } from "./types";
+import type { AssemblyDoc, Dof, Mat4 } from "./types";
+import type { FrameOf } from "./path";
 
 /** How often the dialog's live value is refreshed while playing. */
 const READOUT_MS = 100;
@@ -81,7 +89,7 @@ export function useMateAnimation({
 }: {
   assembly: AssemblyDoc | null;
   solution: Solution | null;
-  frameFor: (a: AssemblyDoc) => (c: MateConnector) => Mat4 | string;
+  frameFor: (a: AssemblyDoc) => FrameOf;
   viewApi: { current: ViewportApi | null };
 }): MateAnimation {
   const [mateId, setMateId] = useState<string | null>(null);
@@ -144,7 +152,8 @@ export function useMateAnimation({
     const d = dof && dofs.includes(dof) ? dof : dofs[0];
     if (!d) return null;
     const current = solution?.values.get(id)?.[d] ?? 0;
-    return defaultSpec(mate, d, current, evaluateVariables(assembly.variables).scope);
+    const curve = mate.pathId ? solution?.paths.get(mate.pathId)?.curve : undefined;
+    return defaultSpec(mate, d, current, evaluateVariables(assembly.variables).scope, curve);
   };
 
   const open = (id: string, opts?: { play?: boolean }) => {
@@ -207,7 +216,7 @@ export function useMateAnimation({
       const was = baked.get(id);
       if (was) poses.set(id, multiply(p, invertRigid(was)));
     }
-    viewApi.current?.poseBodies(poses);
+    viewApi.current?.poseBodies(poses, undefined, s.paths);
     posed.current = true;
   };
 
@@ -264,7 +273,7 @@ export function useMateAnimation({
         // The sweep went somewhere the mates can't follow: stop there.
         const other = bad.find((id) => id !== spec.mateId);
         setError(
-          `Stopped at ${formatSweepValue(value, spec.dof)}: ${other ? mateName(other) : "the mates"} can't follow.`,
+          `Stopped at ${formatSweepValue(value, spec.dof, isPercent(spec.mateId))}: ${other ? mateName(other) : "the mates"} can't follow.`,
         );
         raf.current = null;
         setPlaying(false);
@@ -288,10 +297,18 @@ export function useMateAnimation({
   const exportAs = async (format: ExportFormat) => {
     release();
     const vp = viewApi.current;
-    if (!assembly || !solution || !spec || !vp || exportAbort.current) return;
+    if (!assembly || !solution || !vp || exportAbort.current) return;
     const baked = solution.placements;
-    const run = animator(assembly, frameFor(assembly), spec);
-    const values = exportFrameValues(spec, EXPORT_FPS[format]);
+    const cycle = group
+      ? together?.kept.length && groupFrames(together.kept, EXPORT_FPS[format])
+      : spec && { values: exportFrameValues(spec, EXPORT_FPS[format]), once: spec.mode === "once" };
+    if (!cycle) return;
+    const { values, once } = cycle;
+    const frames = frameFor(assembly);
+    const all = group && groupAnimator(assembly, frames, together!.kept);
+    const one = !all && animator(assembly, frames, spec!);
+    const when = (value: number) =>
+      one ? formatSweepValue(value, spec!.dof, isPercent(spec!.mateId)) : `${value.toFixed(2)} s`;
     const abort = new AbortController();
     exportAbort.current = abort;
     setError(null);
@@ -301,26 +318,26 @@ export function useMateAnimation({
         format,
         values,
         aspect: vp.frameAspect(),
-        once: spec.mode === "once",
+        once,
         signal: abort.signal,
         draw: (value, ctx) => {
-          const s = run.at(value);
+          const s = one ? one.at(value) : (all as ReturnType<typeof groupAnimator>).at(value).solution;
           const bad = [...s.problems.keys()].find((id) => !solution.problems.has(id));
           // A frame the mates can't hold would show parts pulled apart: stop.
-          if (bad) throw new Error(`the motion jams at ${formatSweepValue(value, spec.dof)} (${mateName(bad)}).`);
+          if (bad) throw new Error(`the motion jams at ${when(value)} (${mateName(bad)}).`);
           const poses = new Map<string, Mat4>();
           for (const [id, p] of s.placements) {
             const was = baked.get(id);
             if (was) poses.set(id, multiply(p, invertRigid(was)));
           }
-          vp.poseBodies(poses);
+          vp.poseBodies(poses, undefined, s.paths);
           posed.current = true;
           vp.drawFrame(ctx);
         },
         onProgress: (done, total) => setExporting({ format, done, total }),
       });
-      const mate = assembly.mates.find((m) => m.id === spec.mateId);
-      saveBlob(blob, `${mate?.name ?? "Animation"} ${spec.dof}.${extensionOf(blob.type)}`);
+      const name = one ? `${mateName(spec!.mateId)} ${spec!.dof}` : "All mates";
+      saveBlob(blob, `${name}.${extensionOf(blob.type)}`);
     } catch (e) {
       if ((e as Error).name !== "AbortError") setError(`Export failed: ${(e as Error).message}`);
     } finally {
@@ -369,6 +386,7 @@ export function useMateAnimation({
     if (together.kept.length) play();
   }, [together]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  const isPercent = (id: string) => !!assembly?.mates.find((m) => m.id === id)?.percent;
   const mateName = (id: string) => assembly?.mates.find((m) => m.id === id)?.name ?? "a mate";
 
   const names = (ids: string[]) =>
@@ -386,7 +404,7 @@ export function useMateAnimation({
         }
       : check?.kind === "jams" && spec
         ? {
-            text: `Jams at ${formatSweepValue(check.at, spec.dof)}${check.blocker ? ` (${mateName(check.blocker)} can't follow)` : ""}. Set From and To short of it to export.`,
+            text: `Jams at ${formatSweepValue(check.at, spec.dof, isPercent(spec.mateId))}${check.blocker ? ` (${mateName(check.blocker)} can't follow)` : ""}. Set From and To short of it to export.`,
             play: true,
             exportable: false,
           }
@@ -433,6 +451,6 @@ export function useMateAnimation({
   };
 }
 
-/** A sweep value with its unit: 132° or 12.5 mm. */
-export const formatSweepValue = (v: number, dof: Dof) =>
-  isRotation(dof) ? `${formatValue(v, true)}°` : `${formatValue(v, false)} mm`;
+/** A sweep value with its unit: 132°, 12.5 mm, or 40% of a path. */
+export const formatSweepValue = (v: number, dof: Dof, percent?: boolean) =>
+  isRotation(dof) ? `${formatValue(v, true)}°` : `${formatValue(v, false)}${percent ? "%" : " mm"}`;

@@ -4,7 +4,7 @@
 // Stop or Close puts every part back.
 import { useEffect, useState } from "react";
 import { DraggableDialog } from "../ui/DraggableDialog";
-import type { AnimateMode } from "./animate";
+import { MODES, useCollapsed } from "./animateUi";
 import { videoMimeType } from "./exportAnimation";
 import { dofLabel } from "./mateTypes";
 import { formatValue, isRotation } from "./solve";
@@ -12,37 +12,16 @@ import type { MateAnimation } from "./useMateAnimation";
 import type { Dof, Mate } from "./types";
 import { MateIcon } from "./MateIcon";
 
-const MODES: { mode: AnimateMode; label: string; title: string }[] = [
-  { mode: "once", label: "Once", title: "From → to, then stop" },
-  { mode: "loop", label: "Loop", title: "From → to, again and again" },
-  { mode: "bounce", label: "Bounce", title: "From → to → from, again and again" },
-];
-
-/** Whether the Animate dialogs are folded to their title and buttons, kept
- *  across openings (on a phone the dialog otherwise covers much of the model). */
-const COLLAPSED_KEY = "openpoly.animateCollapsed";
-function useCollapsed(): [boolean, () => void] {
-  const [collapsed, set] = useState(() => {
-    try {
-      return localStorage.getItem(COLLAPSED_KEY) === "1";
-    } catch {
-      return false;
-    }
-  });
-  const toggle = () =>
-    set((c) => {
-      try {
-        localStorage.setItem(COLLAPSED_KEY, c ? "0" : "1");
-      } catch {
-        /* best-effort */
-      }
-      return !c;
-    });
-  return [collapsed, toggle];
-}
-
 /** The title (the drag handle) and, beside it, the fold toggle. */
-function AnimateHead({ title, collapsed, onToggle }: { title: string; collapsed: boolean; onToggle: () => void }) {
+export function AnimateHead({
+  title,
+  collapsed,
+  onToggle,
+}: {
+  title: string;
+  collapsed: boolean;
+  onToggle: () => void;
+}) {
   return (
     <div className="asm-animate-head">
       <div className="ed-title" data-drag-handle>
@@ -77,8 +56,7 @@ export function AnimateDialog({ mate, anim, dofs }: { mate: Mate; anim: MateAnim
   const [collapsed, toggle] = useCollapsed();
   if (!spec) return null;
   const rot = isRotation(spec.dof);
-  const canVideo = videoMimeType() !== null;
-  const unit = rot ? "°" : "mm";
+  const unit = rot ? "°" : mate.percent ? "%" : "mm";
   // Export waits for the sweep to be checked, and needs it to run clean.
   const exportable = anim.check !== null && !anim.blocked;
   return (
@@ -126,6 +104,45 @@ export function AnimateDialog({ mate, anim, dofs }: { mate: Mate; anim: MateAnim
       ) : (
         anim.error && <p className="ed-warning">{anim.error}</p>
       )}
+      <ExportButtons anim={anim} exportable={exportable} />
+      <div className="ed-actions">
+        {anim.playing || anim.paused ? (
+          <>
+            {anim.playing ? (
+              <button className="ed-primary asm-animate-pause" title="Hold it where it is" onClick={anim.pause}>
+                ❚❚ Pause
+              </button>
+            ) : (
+              <button className="ed-primary asm-animate-resume" title="Go on from here" onClick={anim.resume}>
+                ▶ Resume
+              </button>
+            )}
+            <button className="asm-animate-stop" title="Put every part back" onClick={anim.stop}>
+              ■ Stop
+            </button>
+          </>
+        ) : (
+          <button
+            className="ed-primary asm-animate-play"
+            disabled={!!anim.exporting || anim.blocked?.play === false}
+            onClick={anim.play}
+          >
+            ▶ Play
+          </button>
+        )}
+        <button className="asm-animate-close" onClick={anim.close}>
+          Close
+        </button>
+      </div>
+    </DraggableDialog>
+  );
+}
+
+/** Save what's playing as a video or a GIF, or how far that's got. */
+function ExportButtons({ anim, exportable }: { anim: MateAnimation; exportable: boolean }) {
+  const canVideo = videoMimeType() !== null;
+  return (
+    <>
       <div className="bool-group-label">Export one cycle</div>
       {anim.exporting ? (
         <div className="asm-export-progress">
@@ -160,36 +177,7 @@ export function AnimateDialog({ mate, anim, dofs }: { mate: Mate; anim: MateAnim
           </button>
         </div>
       )}
-      <div className="ed-actions">
-        {anim.playing || anim.paused ? (
-          <>
-            {anim.playing ? (
-              <button className="ed-primary asm-animate-pause" title="Hold it where it is" onClick={anim.pause}>
-                ❚❚ Pause
-              </button>
-            ) : (
-              <button className="ed-primary asm-animate-resume" title="Go on from here" onClick={anim.resume}>
-                ▶ Resume
-              </button>
-            )}
-            <button className="asm-animate-stop" title="Put every part back" onClick={anim.stop}>
-              ■ Stop
-            </button>
-          </>
-        ) : (
-          <button
-            className="ed-primary asm-animate-play"
-            disabled={!!anim.exporting || anim.blocked?.play === false}
-            onClick={anim.play}
-          >
-            ▶ Play
-          </button>
-        )}
-        <button className="asm-animate-close" onClick={anim.close}>
-          Close
-        </button>
-      </div>
-    </DraggableDialog>
+    </>
   );
 }
 
@@ -238,6 +226,7 @@ export function AnimateAllDialog({ mates, anim }: { mates: Mate[]; anim: MateAni
         </>
       )}
       {anim.error && <p className="ed-warning">{anim.error}</p>}
+      <ExportButtons anim={anim} exportable={kept.length > 0} />
       <div className="ed-actions">
         {anim.playing || anim.paused ? (
           <>
@@ -255,7 +244,11 @@ export function AnimateAllDialog({ mates, anim }: { mates: Mate[]; anim: MateAni
             </button>
           </>
         ) : (
-          <button className="ed-primary asm-animate-play" disabled={!kept.length} onClick={anim.play}>
+          <button
+            className="ed-primary asm-animate-play"
+            disabled={!kept.length || !!anim.exporting}
+            onClick={anim.play}
+          >
             ▶ Play
           </button>
         )}
@@ -269,7 +262,7 @@ export function AnimateAllDialog({ mates, anim }: { mates: Mate[]; anim: MateAni
 
 /** A number typed and kept on Enter or leaving the field; anything that isn't
  *  one puts the last good value back. */
-function NumberField({
+export function NumberField({
   label,
   value,
   min,

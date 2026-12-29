@@ -99,6 +99,7 @@ export const SHORTCUTS = [
   { id: "asm.matePlanar", key: "p", mode: "assembly", anyShift: true, label: "Planar mate" },
   { id: "asm.mateBall", key: "b", mode: "assembly", anyShift: true, label: "Ball mate" },
   { id: "asm.mateWidth", key: "w", mode: "assembly", anyShift: true, label: "Width mate" },
+  { id: "asm.matePath", key: "t", mode: "assembly", anyShift: true, label: "Path mate (along a track)" },
 
   // ---- Modeling toolbar (only while NOT editing a sketch) ----
   { id: "view.home", key: "h", mode: "modeling", anyShift: true, assembly: true, label: "Home view — fit everything" },

@@ -12,7 +12,7 @@ import { solve } from "../assembly/solve";
 import type { AssemblyDoc, MateConnector } from "../assembly/types";
 import type { SourceState } from "../assembly/useAssemblySources";
 import type { ShapeMeshPayload } from "../kernel/types";
-import { animateMate, applyOperation, type AgentContext } from "./commands";
+import { animateMate, animateMotion, applyOperation, readSceneSummary, type AgentContext } from "./commands";
 import { operationSchema } from "./operations";
 
 type V = [number, number, number];
@@ -948,5 +948,157 @@ describe("several at once", () => {
     expect(await t.apply({ op: "duplicateInstance", instanceIds: ["ghost"] })).toMatchObject({
       errorKind: "not_found",
     });
+  });
+});
+
+describe("paths and motions", () => {
+  /** A path straight up from the plate's top to 100 mm above it, and the cube on it. */
+  async function lift() {
+    const t = await plateAndCube();
+    const p = await t.apply({
+      op: "addPath",
+      waypoints: [
+        { instanceId: t.plate, face: "box/+z", offset: { z: 100 } },
+        { instanceId: t.plate, face: "box/+z" },
+      ],
+    });
+    expect(p).toMatchObject({ ok: true });
+    const m = await t.apply({
+      op: "addMate",
+      type: "path",
+      pathId: p.createdId,
+      b: { instanceId: t.cube, face: "box/-z" },
+      orient: "keep",
+    });
+    expect(m).toMatchObject({ ok: true });
+    return { ...t, path: p.createdId!, mate: m.createdId! };
+  }
+  const summary = (t: { ctx: AgentContext }) =>
+    readSceneSummary(t.ctx) as Extract<ReturnType<typeof readSceneSummary>, { kind: "assembly" }>;
+
+  it("makes a path that leads on from point to point, and rides it", async () => {
+    const t = await lift();
+    const [p] = summary(t).paths!;
+    expect(p.length).toBeCloseTo(100, 3);
+    // Down, against the face's normal, at both ends.
+    expect(p.waypoints.map((w) => [w.heading, w.distance])).toEqual([
+      ["reverse", 0],
+      ["reverse", 100],
+    ]);
+    expect(at(t, t.cube, [5, 5, 0])[2]).toBeCloseTo(104, 3);
+    await t.apply({ op: "setMateValue", mateId: t.mate, dof: "tz", value: 30 });
+    expect(at(t, t.cube, [5, 5, 0])[2]).toBeCloseTo(74, 3);
+    expect(summary(t).mates[0]).toMatchObject({ type: "path", pathId: t.path, orient: "keep" });
+    expect(summary(t).mates[0].a).toBeUndefined();
+  });
+
+  it("measures a closed path's points on from its start, past half way round too", async () => {
+    const t = await plateAndCube();
+    const point = (x: number, heading: "along" | "reverse") => ({
+      ...{ instanceId: t.plate, face: "box/+z", heading },
+      offset: { x },
+    });
+    // A long arch over to the second point, and a short way back.
+    const waypoints = [point(0, "along"), point(100, "reverse"), point(90, "along")];
+    expect(await t.apply({ op: "addPath", closed: true, waypoints })).toMatchObject({ ok: true });
+    const [p] = summary(t).paths!;
+    const [first, second, third] = p.waypoints.map((w) => w.distance!);
+    expect(first).toBe(0);
+    expect(second).toBeGreaterThan(p.length! / 2);
+    expect(third).toBeGreaterThan(second);
+    expect(third).toBeLessThan(p.length!);
+  });
+
+  it("drops a part under gravity, and says when it lands", async () => {
+    const t = await lift();
+    const r = await t.apply({
+      op: "addMotion",
+      seconds: 1,
+      mode: "once",
+      tracks: [
+        {
+          mateId: t.mate,
+          dof: "tz",
+          keys: [
+            { t: 0, value: 0, ease: "gravity", roll: "slide" },
+            { t: 0.5, value: 100 },
+          ],
+        },
+      ],
+    });
+    // √(2 · 100 / 9810) = 0.143 s
+    expect(r).toMatchObject({ ok: true });
+    expect(r.warnings![r.createdId!]).toMatch(/0\.00 s, 0\.14 s/);
+    const poses: number[] = [];
+    t.ctx.getViewport = () => ({
+      setView: () => {},
+      capturePNG: () => "data:image/png;base64,x",
+      poseBodies: (p) => void (p && poses.push(p.get(t.cube)![14])),
+    });
+    const f = animateMotion(t.ctx, { motionId: r.createdId!, frames: 3 });
+    expect(f.frames.map((x) => x.t)).toEqual([0, 0.5, 1]);
+    expect(poses.map(Math.round)).toEqual([0, -100, -100]);
+  });
+
+  it("keeps a part where it is when its unit changes, and its keys and limits with it", async () => {
+    const t = await lift();
+    await t.apply({ op: "editPath", pathId: t.path, name: "Way" });
+    await t.apply({ op: "editMate", mateId: t.mate, values: { tz: 30 }, limits: { tz: { max: 80 } } });
+    await t.apply({
+      op: "addMotion",
+      seconds: 1,
+      tracks: [{ mateId: t.mate, dof: "tz", keys: [{ t: 0, value: 60 }] }],
+    });
+    // Twice as long, so percent and millimetres differ.
+    const plate = { instanceId: t.plate, face: "box/+z" };
+    await t.apply({ op: "editPath", pathId: t.path, waypoints: [{ ...plate, offset: { z: 200 } }, plate] });
+    const z = at(t, t.cube, [5, 5, 0])[2];
+    expect(await t.apply({ op: "editMate", mateId: t.mate, percent: true })).toMatchObject({ ok: true });
+    expect(t.assembly().mates[0]).toMatchObject({ percent: true, values: { tz: "15" }, limits: { tz: { max: "40" } } });
+    expect(t.assembly().motions![0].tracks[0].keys[0].value).toBe("30");
+    expect(at(t, t.cube, [5, 5, 0])[2]).toBeCloseTo(z, 3);
+    await t.apply({ op: "editMate", mateId: t.mate, percent: false, values: { tz: 10 } });
+    expect(t.assembly().mates[0]).toMatchObject({ values: { tz: "10" }, limits: { tz: { max: "80" } } });
+    expect(t.assembly().motions![0].tracks[0].keys[0].value).toBe("60");
+  });
+
+  it("edits a mate onto a path and off it, and deletes what a path carried", async () => {
+    const t = await lift();
+    const off = await t.apply({ op: "editMate", mateId: t.mate, type: "fastened" });
+    expect(off.error).toMatch(/needs both sides/);
+    expect(
+      await t.apply({
+        op: "editMate",
+        mateId: t.mate,
+        type: "fastened",
+        a: { instanceId: t.plate, face: "box/+z" },
+      }),
+    ).toMatchObject({ ok: true });
+    expect(t.assembly().mates[0]).not.toHaveProperty("pathId");
+    expect(t.assembly().mates[0]).not.toHaveProperty("orient");
+    expect(
+      await t.apply({ op: "editMate", mateId: t.mate, type: "path", pathId: t.path, percent: true }),
+    ).toMatchObject({ ok: true });
+    await t.apply({
+      op: "addMotion",
+      seconds: 1,
+      tracks: [{ mateId: t.mate, dof: "tz", keys: [{ t: 0, value: 0 }] }],
+    });
+    expect(await t.apply({ op: "delete", featureId: t.path })).toMatchObject({ ok: true });
+    expect(t.assembly()).not.toHaveProperty("paths");
+    expect(t.assembly().mates).toEqual([]);
+    expect(t.assembly().motions![0].tracks).toEqual([]);
+  });
+
+  it("says what's wrong", async () => {
+    const t = await lift();
+    const b = { instanceId: t.cube, face: "box/-z" };
+    expect((await t.apply({ op: "addMate", type: "path", b })).error).toMatch(/needs pathId/);
+    expect((await t.apply({ op: "addMate", type: "path", pathId: "no", b })).error).toMatch(/No path "no"/);
+    expect((await t.apply({ op: "addMate", type: "slider", b })).error).toMatch(/needs both sides/);
+    const track = { mateId: t.mate, dof: "rz" as const, keys: [{ t: 0, value: 0 }] };
+    expect((await t.apply({ op: "addMotion", seconds: 1, tracks: [track] })).error).toMatch(/leaves tz free, not rz/);
+    expect((await t.apply({ op: "editPath", pathId: "no" })).errorKind).toBe("not_found");
+    expect((await t.apply({ op: "editMotion", motionId: "no" })).errorKind).toBe("not_found");
   });
 });

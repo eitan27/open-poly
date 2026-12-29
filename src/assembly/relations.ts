@@ -95,6 +95,9 @@ function relationProblem(
   if (!endsFit(rel.type, rel.driver.dof, rel.driven.dof))
     return rel.type === "gear" ? "A gear couples two rotations." : "It couples a rotation and a translation.";
   const driven = byId.get(rel.driven.mateId)!;
+  // Percent of a length that can change isn't a distance to gear to.
+  for (const m of [byId.get(rel.driver.mateId)!, driven])
+    if (m.percent) return `${m.name} is set in percent: switch it to mm to relate it.`;
   if (isDriven(driven, rel.driven.dof))
     return `${driven.name}'s ${rel.driven.dof} is set by "${driven.values![rel.driven.dof]}".`;
   return null;

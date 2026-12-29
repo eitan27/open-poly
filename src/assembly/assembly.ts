@@ -1,12 +1,15 @@
 // Pure operations on an AssemblyDoc. No DOM, no storage, no kernel — like
 // document/document.ts is for parts.
 import type { ConnectorRef } from "./frames";
-import type { AssemblyDoc, Dof, Instance, Mat4, Mate, MateType, Relation, RelationType } from "./types";
+import type { AssemblyDoc, Dof, Instance, Mat4, Mate, MateType, PathCurveRef, Relation, RelationType } from "./types";
+import { dropOrphanMotion, isMotion } from "./motions";
+import { PATH_SIDE } from "./path";
+import { isPath, pathsOf } from "./paths";
 import { multiply } from "./placement";
 import { dropOrphanRelations, relationDriving } from "./relations";
 import { formatValue, isDriven, isRotation, MATE_DOFS, type Solution } from "./solve";
 
-const MATE_TYPES: MateType[] = ["fastened", "revolute", "slider", "cylindrical", "planar", "ball", "width"];
+const MATE_TYPES: MateType[] = ["fastened", "revolute", "slider", "cylindrical", "planar", "ball", "width", "path"];
 const RELATION_TYPES: RelationType[] = ["gear", "rack", "screw"];
 const DOFS: Dof[] = ["tx", "ty", "tz", "rx", "ry", "rz"];
 
@@ -49,7 +52,11 @@ export function migrateAssembly(raw: unknown): AssemblyDoc {
   for (const m of mates) {
     const width = m?.type === "width";
     const ok =
-      m && typeof m.id === "string" && MATE_TYPES.includes(m.type as MateType) && side(m.a, width) && side(m.b, width);
+      m &&
+      typeof m.id === "string" &&
+      MATE_TYPES.includes(m.type as MateType) &&
+      (m.type === "path" ? typeof m.pathId === "string" : side(m.a, width)) &&
+      side(m.b, width);
     if (!ok) throw new Error("Assembly data is missing or corrupt.");
   }
   const relations = Array.isArray(a.relations) ? (a.relations as Partial<Relation>[]) : [];
@@ -64,11 +71,16 @@ export function migrateAssembly(raw: unknown): AssemblyDoc {
       end(r.driven);
     if (!ok) throw new Error("Assembly data is missing or corrupt.");
   }
+  const paths = Array.isArray(a.paths) ? a.paths : [];
+  const motions = Array.isArray(a.motions) ? a.motions : [];
+  if (!paths.every(isPath) || !motions.every(isMotion)) throw new Error("Assembly data is missing or corrupt.");
   return {
     instances: a.instances,
-    mates: mates as Mate[],
+    mates: (mates as Mate[]).map((m) => (m.type === "path" ? { ...m, a: PATH_SIDE } : m)),
     variables: Array.isArray(a.variables) ? a.variables : [],
     ...(relations.length ? { relations: relations as Relation[] } : {}),
+    ...(paths.length ? { paths } : {}),
+    ...(motions.length ? { motions } : {}),
   };
 }
 
@@ -142,14 +154,18 @@ export function moveInstance(a: AssemblyDoc, id: string, motion: Mat4): Assembly
   return updateInstance(a, id, { transform: multiply(motion, inst.transform) });
 }
 
-/** Remove instances, and the mates that joined them to anything. */
+/** Remove instances, and the mates that joined them to anything. A path keeps
+ *  its points on them, and says so (solve.ts): dropping them would quietly
+ *  change where it goes. */
 export function removeInstances(a: AssemblyDoc, ids: string[]): AssemblyDoc {
   const drop = new Set(ids);
-  return dropOrphanRelations({
-    ...a,
-    instances: a.instances.filter((i) => !drop.has(i.id)),
-    mates: a.mates.filter((m) => !drop.has(m.a.instanceId) && !drop.has(m.b.instanceId)),
-  });
+  return dropOrphanMotion(
+    dropOrphanRelations({
+      ...a,
+      instances: a.instances.filter((i) => !drop.has(i.id)),
+      mates: a.mates.filter((m) => !drop.has(m.a.instanceId) && !drop.has(m.b.instanceId)),
+    }),
+  );
 }
 
 const TYPE_NAMES: Record<MateType, string> = {
@@ -160,6 +176,8 @@ const TYPE_NAMES: Record<MateType, string> = {
   planar: "Planar",
   ball: "Ball",
   width: "Width",
+  // Not just "Path": the path it rides is called that.
+  path: "Path mate",
 };
 
 /** "Revolute 2": the type and the lowest number not taken. */
@@ -181,10 +199,10 @@ export function updateMate(a: AssemblyDoc, mate: Mate): AssemblyDoc {
   return { ...a, mates: a.mates.map((m) => (m.id === mate.id ? mate : m)) };
 }
 
-/** Remove mates, and the relations that used them. */
+/** Remove mates, and the relations and motion tracks that used them. */
 export function removeMates(a: AssemblyDoc, ids: string[]): AssemblyDoc {
   const drop = new Set(ids);
-  return dropOrphanRelations({ ...a, mates: a.mates.filter((m) => !drop.has(m.id)) });
+  return dropOrphanMotion(dropOrphanRelations({ ...a, mates: a.mates.filter((m) => !drop.has(m.id)) }));
 }
 
 /** Store solved placements as the instances' own, so a part a mate was
@@ -230,12 +248,24 @@ export function keepSolved(a: AssemblyDoc, solution: Pick<Solution, "placements"
  *  fingerprint: the face or edge it named is gone (an edit to the part renamed
  *  it) and a match was found where it was. The user should check it's the one
  *  they meant, as a part's timeline flags a re-matched reference. One message
- *  per mate; `rematched` says how a connector ref resolved. */
+ *  per mate, or path; `rematched` says how a connector ref resolved, and
+ *  `curveRematched` a curve one. */
 export function connectorWarnings(
   a: AssemblyDoc,
   rematched: (instanceId: string, ref: ConnectorRef) => boolean,
+  curveRematched: (instanceId: string, ref: PathCurveRef) => boolean = () => false,
 ): Map<string, string> {
   const out = new Map<string, string>();
+  for (const p of pathsOf(a))
+    p.waypoints.forEach((w, i) => {
+      const point = rematched(w.instanceId, w.ref);
+      if (out.has(p.id) || (!point && !(w.curve && curveRematched(w.instanceId, w.curve)))) return;
+      const name = a.instances.find((x) => x.id === w.instanceId)?.name ?? "a part";
+      out.set(
+        p.id,
+        `Re-found ${point ? `point ${i + 1}'s ${w.ref.kind}` : `the curve from point ${i + 1}`} on ${name} by where it was: an edit to the part renamed it. Check it's the one you meant, and re-pick it if not.`,
+      );
+    });
   for (const m of a.mates)
     for (const c of [m.a, m.b])
       for (const ref of [c.ref, ...(c.ref2 ? [c.ref2] : [])]) {
@@ -249,7 +279,7 @@ export function connectorWarnings(
   return out;
 }
 
-const offsetRenamed = (c: Mate["a"], rename: (expr: string) => string): Mate["a"] =>
+const offsetRenamed = <C extends Mate["a"]>(c: C, rename: (expr: string) => string): C =>
   c.offset
     ? {
         ...c,
@@ -258,7 +288,7 @@ const offsetRenamed = (c: Mate["a"], rename: (expr: string) => string): Mate["a"
     : c;
 
 /** An assembly's mates with every value, limit and connector offset passed
- *  through `rename`, and its relations' values:
+ *  through `rename`, and its relations', paths' and motions' values:
  *  what renaming one of its variables does to them (see renameVariable). */
 export function renameInMates(a: AssemblyDoc, rename: (expr: string) => string): AssemblyDoc {
   const each = <V>(rec: Partial<Record<Dof, V>> | undefined, fn: (v: V) => V) =>
@@ -280,6 +310,25 @@ export function renameInMates(a: AssemblyDoc, rename: (expr: string) => string):
         : {}),
     })),
     ...(a.relations ? { relations: a.relations.map((r) => ({ ...r, value: rename(r.value) })) } : {}),
+    ...(a.paths
+      ? {
+          paths: a.paths.map((p) => ({
+            ...p,
+            waypoints: p.waypoints.map((w) => ({
+              ...offsetRenamed(w, rename),
+              ...(w.tension !== undefined ? { tension: rename(w.tension) } : {}),
+            })),
+          })),
+        }
+      : {}),
+    ...(a.motions
+      ? {
+          motions: a.motions.map((m) => ({
+            ...m,
+            tracks: m.tracks.map((t) => ({ ...t, keys: t.keys.map((k) => ({ ...k, value: rename(k.value) })) })),
+          })),
+        }
+      : {}),
   };
 }
 

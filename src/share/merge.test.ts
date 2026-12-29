@@ -206,6 +206,32 @@ describe("mergeVersions, lists one side doesn't have", () => {
     expect((r.assembly!.relations ?? []).map((x) => x.id)).toEqual(["r2"]);
   });
 
+  it("merges paths and motions item by item, and says which changed", () => {
+    const asm = (paths?: unknown[], motions?: unknown[]): Version => ({
+      name: "Rig",
+      doc: createDocument(),
+      assembly: {
+        instances: [],
+        mates: [],
+        variables: [],
+        ...(paths ? { paths } : {}),
+        ...(motions ? { motions } : {}),
+      } as unknown as AssemblyDoc,
+    });
+    const path = (id: string) => ({ id, name: "Path 1", waypoints: [] });
+    const motion = (seconds: number) => ({ id: "m", name: "Motion 1", seconds, mode: "loop", tracks: [] });
+    const b = asm(undefined, [motion(1)]);
+    const t = asm([path("theirs")], [motion(2)]);
+    const r = mergeVersions(b, asm([path("ours")], [motion(1)]), t);
+    expect(r.conflicts).toEqual([]);
+    expect(r.assembly!.paths!.map((p) => p.name).sort()).toEqual(["Path 1", "Path 2"]);
+    expect(r.assembly!.motions![0].seconds).toBe(2);
+    expect(changesBetween(b, t).map((c) => `${c.kind} ${c.label}`)).toEqual([
+      "added Path “Path 1”",
+      "changed Motion “Motion 1”",
+    ]);
+  });
+
   it("doesn't change the versions it was given", () => {
     const I = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1] as Instance["transform"];
     const inst = (id: string, name: string): Instance => ({

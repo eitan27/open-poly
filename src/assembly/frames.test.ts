@@ -442,3 +442,49 @@ describe("candidatePoints", () => {
     expect(c.points.slice(0, 3).map((p) => Math.round(p[2]))).toEqual([20, 0, 40]);
   });
 });
+
+describe("a ball", () => {
+  /** A latitude/longitude sphere, one face, as a tessellated ball. */
+  const ball = (r: number, c: Vec3, lat: [number, number] = [-90, 90]) => {
+    const vertices: number[] = [];
+    const triangles: number[] = [];
+    const [m, n] = [12, 24];
+    for (let i = 0; i <= m; i++)
+      for (let j = 0; j <= n; j++) {
+        const [a, b] = [((lat[0] + ((lat[1] - lat[0]) * i) / m) * Math.PI) / 180, (2 * Math.PI * j) / n];
+        vertices.push(
+          c[0] + r * Math.cos(a) * Math.cos(b),
+          c[1] + r * Math.cos(a) * Math.sin(b),
+          c[2] + r * Math.sin(a),
+        );
+      }
+    for (let i = 0; i < m; i++)
+      for (let j = 0; j < n; j++) {
+        const k = i * (n + 1) + j;
+        triangles.push(k, k + 1, k + n + 2, k, k + n + 2, k + n + 1);
+      }
+    return {
+      name: "ball",
+      faces: { vertices, triangles, faceGroups: [{ start: 0, count: triangles.length, faceId: 1, name: "ball/s" }] },
+      edges: { lines: [], edgeGroups: [] },
+    } as unknown as ShapeMeshPayload;
+  };
+
+  it("anchors at its centre, with the part's own axes", () => {
+    const got = connectorRefOf(ball(33.5, [10, -4, 7]), { kind: "face", faceId: 1 })!;
+    expect(got.shape.kind).toBe("sphere");
+    const f = shapeFrame(got.shape, "center");
+    f.origin.forEach((v, i) => expect(v).toBeCloseTo([10, -4, 7][i], 4));
+    expect(f.z).toEqual([0, 0, 1]);
+    // Renamed by an edit, it's found again where it was.
+    expect(resolveConnector(ball(33.5, [10, -4, 7]), { ...got.ref, name: "old" })?.rematched).toBe(true);
+  });
+
+  it("does for a part of one, and not for what isn't", () => {
+    expect(faceShape(ball(20, [0, 0, 0], [10, 60]).faces, 1)?.kind).toBe("sphere");
+    const egg = ball(20, [0, 0, 0]);
+    const v = egg.faces.vertices as number[];
+    for (let i = 2; i < v.length; i += 3) v[i] *= 1.1;
+    expect(faceShape(egg.faces, 1)).toBeNull();
+  });
+});

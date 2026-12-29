@@ -10,9 +10,10 @@
 import { keepPlacements } from "./assembly";
 import { relationDriving } from "./relations";
 import { formatValue, isRotation, MATE_DOFS, solve, type Solution } from "./solve";
-import type { AssemblyDoc, Dof, Mat4, Mate, MateConnector } from "./types";
+import type { AssemblyDoc, Dof, Mate } from "./types";
 import type { Scope } from "../document/expression";
 import { evaluateExpression } from "../document/expression";
+import { cachedFrames, type FrameOf, type PathCurve } from "./path";
 
 export type AnimateMode = "once" | "loop" | "bounce";
 
@@ -45,8 +46,8 @@ export function valueAt(spec: AnimateSpec, t: number): { value: number; done: bo
 
 /** The sweep the Animate dialog starts with for `dof`: between its limits when
  *  both are set, else from where it is now a full turn (a rotation, looping) or
- *  20 mm (a translation, bouncing). */
-export function defaultSpec(mate: Mate, dof: Dof, current: number, scope: Scope): AnimateSpec {
+ *  20 mm (a translation, bouncing). Along a path (`curve`), all of it. */
+export function defaultSpec(mate: Mate, dof: Dof, current: number, scope: Scope, curve?: PathCurve): AnimateSpec {
   const lim = mate.limits?.[dof];
   const num = (t?: string) => {
     if (!t?.trim()) return undefined;
@@ -62,10 +63,22 @@ export function defaultSpec(mate: Mate, dof: Dof, current: number, scope: Scope)
   const round = (v: number) => Number(formatValue(v, rot));
   if (min !== undefined && max !== undefined && min < max)
     return { mateId: mate.id, dof, from: min, to: max, seconds: 2, mode: "bounce" };
+  if (mate.type === "path" && curve)
+    return {
+      mateId: mate.id,
+      dof,
+      from: 0,
+      to: mate.percent ? 100 : pathEnd(curve.length),
+      seconds: 4,
+      mode: "loop",
+    };
   return rot
     ? { mateId: mate.id, dof, from: round(current), to: round(current + 360), seconds: 4, mode: "loop" }
     : { mateId: mate.id, dof, from: round(current), to: round(current + 20), seconds: 2, mode: "bounce" };
 }
+
+/** A path's length as a value to stop at: rounded down, so it isn't past it. */
+export const pathEnd = (length: number) => Math.floor(length * 1000) / 1000;
 
 /** The DOFs of `mate` an animation can sweep: its free ones, but not those a
  *  relation drives — animating the driver turns them. */
@@ -78,18 +91,11 @@ export const animatableDofs = (assembly: AssemblyDoc, mate: Mate): Dof[] =>
  *  them changes while an animation runs. */
 export function animator(
   assembly: AssemblyDoc,
-  frameOf: (c: MateConnector) => Mat4 | string,
+  frameOf: FrameOf,
   spec: Pick<AnimateSpec, "mateId" | "dof">,
   scope?: Scope,
 ): { at(value: number): Solution } {
-  const frames = new Map<string, Mat4 | string>();
-  const key = (c: MateConnector) => JSON.stringify(c);
-  const cached = (c: MateConnector) => {
-    const k = key(c);
-    let f = frames.get(k);
-    if (f === undefined) frames.set(k, (f = frameOf(c)));
-    return f;
-  };
+  const cached = cachedFrames(frameOf);
   let seed = assembly;
   return {
     at(value) {
@@ -121,18 +127,12 @@ const MAX_BLOCKER_SEARCH = 40;
  *  have at rest count. */
 export function checkSweep(
   assembly: AssemblyDoc,
-  frameOf: (c: MateConnector) => Mat4 | string,
+  frameOf: FrameOf,
   spec: Pick<AnimateSpec, "mateId" | "dof" | "from" | "to">,
   current: number,
   scope?: Scope,
 ): SweepCheck {
-  const cache = new Map<string, Mat4 | string>();
-  const cached = (c: MateConnector) => {
-    const k = JSON.stringify(c);
-    let f = cache.get(k);
-    if (f === undefined) cache.set(k, (f = frameOf(c)));
-    return f;
-  };
+  const cached = cachedFrames(frameOf);
   const atRest = new Set(solve(assembly, cached, scope).problems.keys());
   const fresh = (s: Solution) => [...s.problems.keys()].filter((id) => !atRest.has(id));
   // A nudge either way from where it stands: if neither holds, it's locked.
@@ -170,17 +170,11 @@ export const cycleSeconds = (spec: Pick<AnimateSpec, "seconds" | "mode">) =>
  *  seeded from the frame before. Done once every sweep is ("once" sweeps). */
 export function groupAnimator(
   assembly: AssemblyDoc,
-  frameOf: (c: MateConnector) => Mat4 | string,
+  frameOf: FrameOf,
   specs: readonly AnimateSpec[],
   scope?: Scope,
 ): { at(t: number): { solution: Solution; done: boolean } } {
-  const frames = new Map<string, Mat4 | string>();
-  const cached = (c: MateConnector) => {
-    const k = JSON.stringify(c);
-    let f = frames.get(k);
-    if (f === undefined) frames.set(k, (f = frameOf(c)));
-    return f;
-  };
+  const cached = cachedFrames(frameOf);
   let seed = assembly;
   return {
     at(t) {
@@ -215,7 +209,7 @@ const TOGETHER_SAMPLES = 48;
  *  that can't move at all is left out as well. */
 export function checkTogether(
   assembly: AssemblyDoc,
-  frameOf: (c: MateConnector) => Mat4 | string,
+  frameOf: FrameOf,
   specs: readonly AnimateSpec[],
   scope?: Scope,
 ): TogetherCheck {
@@ -230,17 +224,11 @@ export function checkTogether(
  *  caller can let the page breathe between them, and returns the result. */
 export function* checkTogetherSteps(
   assembly: AssemblyDoc,
-  frameOf: (c: MateConnector) => Mat4 | string,
+  frameOf: FrameOf,
   specs: readonly AnimateSpec[],
   scope?: Scope,
 ): Generator<void, TogetherCheck, void> {
-  const cache = new Map<string, Mat4 | string>();
-  const cached = (c: MateConnector) => {
-    const k = JSON.stringify(c);
-    let f = cache.get(k);
-    if (f === undefined) cache.set(k, (f = frameOf(c)));
-    return f;
-  };
+  const cached = cachedFrames(frameOf);
   const atRest = new Set(solve(assembly, cached, scope).problems.keys());
   const kept: AnimateSpec[] = [];
   const dropped: TogetherCheck["dropped"] = [];

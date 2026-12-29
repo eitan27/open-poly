@@ -3,7 +3,7 @@
 // as it is now (`ours`) and the owner's new version (`theirs`).
 //
 // Documents are JSON, and every list that matters (timeline steps, variables,
-// instances, mates, relations) holds objects with ids, so the merge is
+// instances, mates, relations, paths, motions) holds objects with ids, so the merge is
 // structural rather than textual:
 //   - changed on one side only → that side's value;
 //   - changed on both, the same way → that value;
@@ -14,7 +14,7 @@
 //   - a sketch is one unit: its solver moves every point when one dimension
 //     changes, so merging two sketches point by point would make nonsense.
 // Names that collide once both sides' additions are in one list are numbered
-// (features, instances, mates, relations) or, for a variable, which formulas
+// (features, instances, mates, relations, paths, motions) or, for a variable, which formulas
 // name, become a conflict: only one of two variables named `width` can stay.
 //
 // Pure code, Node-tested.
@@ -280,6 +280,8 @@ export function mergeVersions(
     a.instances = numberClashes(a.instances ?? [], b.instances, o.instances);
     a.mates = numberClashes(a.mates ?? [], b.mates, o.mates);
     if (a.relations) a.relations = numberClashes(a.relations, b.relations ?? [], o.relations ?? []);
+    if (a.paths) a.paths = numberClashes(a.paths, b.paths ?? [], o.paths ?? []);
+    if (a.motions) a.motions = numberClashes(a.motions, b.motions ?? [], o.motions ?? []);
     a.variables = settleVariableClashes(
       a.variables ?? [],
       o.variables,
@@ -313,6 +315,8 @@ const LIST_LABEL: Record<string, string> = {
   instances: "Instance",
   mates: "Mate",
   relations: "Relation",
+  paths: "Path",
+  motions: "Motion",
 };
 
 function labelOf(group: string, ...versions: (Version | undefined)[]): string {
@@ -339,6 +343,8 @@ export function changesBetween(from: Version, to: Version): Change[] {
     ["instances", "assembly", "assembly/instances"],
     ["mates", "assembly", "assembly/mates"],
     ["relations", "assembly", "assembly/relations"],
+    ["paths", "assembly", "assembly/paths"],
+    ["motions", "assembly", "assembly/motions"],
     ["variables", "assembly", "assembly/variables"],
   ];
   for (const [list, where, prefix] of lists) {

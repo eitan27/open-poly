@@ -5,7 +5,14 @@
 // schemas, so neither can drift. Isomorphic: no DOM, no Node, no MCP SDK.
 // Conventions restated in the descriptions for the model: millimetres, Z-up.
 import { z } from "zod";
-import { operationSchema, readQuerySchema, OPERATION_NAMES, READ_NAMES, type AnimationFrames } from "./operations.ts";
+import {
+  operationSchema,
+  readQuerySchema,
+  OPERATION_NAMES,
+  READ_NAMES,
+  type AnimationFrames,
+  type MotionFrames,
+} from "./operations.ts";
 import type { ResultMsg } from "./protocol.ts";
 
 /** `.options` is a heterogeneous union of ZodObjects; treat each as a generic
@@ -73,7 +80,7 @@ const OP_DESCRIPTIONS: Record<string, string> = {
     "Set a body's color (0xRRGGBB), opacity (0..1), and/or hidden flag. `hidden` also hides or shows a sketch or a reference plane; what's built on it stays.",
   rename: "Rename a feature/body so later steps and the human can read it.",
   delete:
-    "Delete a feature (undoable). On an assembly: delete an instance (with the mates and relations that used it), a mate (with its relations) or a relation, by id — what's left stays where it is.",
+    "Delete a feature (undoable). On an assembly: delete an instance (with the mates and relations that used it), a mate (with its relations), a relation, a path (with the mates on it) or a motion, by id — what's left stays where it is.",
   deletePart:
     "Delete ONE part — a single screw of a Screw feature, one copy of a pattern — by its body id from get_scene_summary (`<featureId>#<n>` for the 2nd, 3rd…), leaving the feature that made it as it is. Adds a Delete part step to the timeline; delete that step to bring the part back. Use `delete` for a whole feature.",
   setRollback: "Move the timeline rollback bar to an index (features at/after it are not regenerated).",
@@ -95,17 +102,25 @@ const OP_DESCRIPTIONS: Record<string, string> = {
   groundInstance:
     "ASSEMBLY only. Fix an instance where it is (grounded: true, the default) so mates place others against it, or free it (grounded: false).",
   addMate:
-    "ASSEMBLY only. Join two instances with a mate; b moves to a. Each side names ONE entity of its instance's part from get_scene_summary's parts: {face} | {edge} | {vertex: {edge, end: 'start'|'end'}}, plus optional anchor ('center' default; a round wall also offers 'start'/'end') and offset {x,y,z} (mm in the connector's own frame). type: fastened (no motion), revolute (turns about Z: rz), slider (along Z: tz), cylindrical (tz + rz), planar (slides tx/ty and turns rz on the plane), ball (rx/ry/rz), width (centres b between two faces of a; give face AND face2 on both sides). Connector Z is a face's outward normal / an edge's direction / a round wall's axis; by default the two Z axes face each other (two faces touching) — flip:true points them the same way; turns (0-3) rotates b by quarter turns about Z. values set free DOFs (mm / degrees, numbers or variable expressions); limits {min,max} bound them. A mate the solver can't hold returns ok:false with its createdId and the reason — fix the cause or delete it.",
+    "ASSEMBLY only. Join two instances with a mate; b moves to a. Each side names ONE entity of its instance's part from get_scene_summary's parts: {face} | {edge} | {vertex: {edge, end: 'start'|'end'}}, plus optional anchor ('center' default; a round wall also offers 'start'/'end') and offset {x,y,z} (mm in the connector's own frame). type: fastened (no motion), revolute (turns about Z: rz), slider (along Z: tz), cylindrical (tz + rz), planar (slides tx/ty and turns rz on the plane), ball (rx/ry/rz), width (centres b between two faces of a; give face AND face2 on both sides), path (b rides a path from add_path: give pathId and no a; tz = distance along it in mm, or percent of its length with percent: true; orient follow turns b with its connector Z along the travel, keep only moves it — the default for a ball or a vertex). Connector Z is a face's outward normal / an edge's direction / a round wall's axis; by default the two Z axes face each other (two faces touching) — flip:true points them the same way; turns (0-3) rotates b by quarter turns about Z. values set free DOFs (mm / degrees, numbers or variable expressions); limits {min,max} bound them. A mate the solver can't hold returns ok:false with its createdId and the reason — fix the cause or delete it.",
   setMateValue:
     "ASSEMBLY only. Set one free DOF of a mate (dof from get_scene_summary's mate `free` list: mm for t*, degrees for r*), a number or a variable expression (an expression keeps driving it); \"\" resets it to 0. A DOF a relation drives (`drivenBy`) can't take its own value: give a number and its driver is set to what puts it there. Inside a loop group a number drives the loop once (the rest moves as little as it must); if that needs an expression elsewhere in the loop cleared, it fails naming it — ask the user, then retry with clearExpressions: true to replace it with its plain number.",
   editMate:
-    'ASSEMBLY only. Change a mate in place, keeping its id, name and the relations that use it — only the fields given change: type, a / b (a whole connector, as in add_mate), flip, turns, name; values merge in ("" clears one) and limits merge in per DOF (null clears one). Changing type drops the values and limits of DOFs the new type lacks (reported in warnings; a relation that used one then reports a problem). To become a width mate, give a and b again with face2. A mate edited into one the solver can\'t hold returns ok:false with the reason.',
+    'ASSEMBLY only. Change a mate in place, keeping its id, name and the relations that use it — only the fields given change: type, a / b (a whole connector, as in add_mate), flip, turns, name; values merge in ("" clears one) and limits merge in per DOF (null clears one). Changing type drops the values and limits of DOFs the new type lacks (reported in warnings; a relation that used one then reports a problem). To become a width mate, give a and b again with face2. pathId, orient and percent are for a path mate. A mate edited into one the solver can\'t hold returns ok:false with the reason.',
   setSuppressed:
     "ASSEMBLY only. Leave a mate or relation out of the solve while keeping it (suppressed: true, the default), or bring it back (false). Parts a suppressed mate held stay where they are; a relation using a suppressed mate reports why it can't apply. Use it to find which mate over-constrains an assembly: suppress suspects one at a time and watch the problems go, without losing them.",
   editRelation:
     "ASSEMBLY only. Change a relation in place, keeping its id — only the fields given change: type, driver, driven, value, reverse, name. alignTeeth / placeRack / limitToRack (as in add_relation) run only when given true. Ends are checked as in add_relation; one the solver then refuses (a loop, a DOF driven twice) returns ok:false with the reason.",
   addRelation:
     "ASSEMBLY only. Drive one mate's free DOF from another's, linearly: gear (rotation → rotation, value = ratio: driven turns per driver turn, opposite ways as meshed gears turn), rack (rotation ↔ translation, value = pinion radius mm), screw (rotation ↔ translation, value = pitch mm per turn — a cylindrical mate's own rz → tz is a screw). The driven DOF's own value becomes a phase added on top. reverse flips the direction. Between Gear feature parts (two gears, or a spur gear on the turning mate and a rack on the sliding one) omit value and reverse — they come from the teeth — and by default alignTeeth meshes the teeth, and for a rack placeRack moves the rack to the gear's pitch distance (shifting its mate's connector offset, so a plain slider along the rack works) and limitToRack limits the driver to the rack's teeth (unless it has limits); pass false to skip any. The note says what each did. Relations chain (a gear train); a loop of them, or a DOF driven twice, is refused — returned as ok:false with the relation's createdId to delete.",
+  addPath:
+    "ASSEMBLY only. Make a smooth 3D curve through `waypoints` (2+) for path mates to ride: a ball through a machine, a cable car. Each waypoint names one entity of an instance's part, as a mate's side does ({face}|{edge}|{vertex}, anchor, offset), so the path moves with the parts. The path leaves along the connector's Z (a hole's axis, a face's normal): heading 'along' | 'reverse' picks the way, 'smooth' lines up with the neighbours instead; left out, it's worked out. `tension` (default 1) is how far it holds that direction. `follow` ({edge} or {sketchId, entityId}) runs the stretch to the next waypoint along a curve of the part both are on — the way to trace a tube's own centreline. closed joins the ends. get_scene_summary then gives its length and each waypoint's distance along it. A path that can't be built returns ok:false with its createdId and why.",
+  editPath:
+    "ASSEMBLY only. Change a path in place, keeping the mates on it: name, closed, hidden (not drawn), or `waypoints`, which replaces the whole list (as in add_path).",
+  addMotion:
+    "ASSEMBLY only. Save a clip that moves several mates on one clock, for the user to play and export. `seconds` long; mode once|loop (default)|bounce; speed 0.25 = quarter-speed slow motion. Each track is one free DOF of a mate: `keys` [{t, value, ease}] in seconds and the DOF's units (expressions allowed); ease goes from that key to the next: linear (default), in, out, inOut, hold, or gravity — on a path mate only: it falls or rolls along the path and the NEXT key's time is worked out (roll: solid ball (default), hollow ball (a tennis ball), slide); later keys keep their gaps. Instead of keys, `repeat` {mateId, dof, delay} does what another track does, `delay` seconds later (the next ball). `visibility` shows or hides instances at times. A DOF a relation drives can't have a track: key its driver. The note gives gravity's times and any jam. Check with animate_motion.",
+  editMotion:
+    "ASSEMBLY only. Change a motion in place: name, seconds, mode, speed; `tracks` and `visibility`, when given, replace the whole lists.",
   duplicateDocument:
     "Duplicate a document (id defaults to the active one) and open the copy — a safe sandbox before risky edits.",
   createFolder:
@@ -120,12 +135,12 @@ const READ_TOOLS: Record<string, { tool: string; description: string }> = {
   document: {
     tool: "get_document",
     description:
-      "Return the full document JSON (ground truth): a part's features, or an assembly's instances, mates, relations and variables.",
+      "Return the full document JSON (ground truth): a part's features, or an assembly's instances, mates, relations, paths, motions and variables.",
   },
   sceneSummary: {
     tool: "get_scene_summary",
     description:
-      "Compact, LLM-first digest: bodies (named faces/edges, bbox), sketches (entities by id+type, regions, constraints by id+type+refs), planes, variables, rollback, selection. Your primary planning input — read it to get the entity id for a revolve axis, region ids, face/edge names, and constraint ids to remove. On an ASSEMBLY (kind: 'assembly') it lists instead: parts (each once, with the face/edge names a mate connector can use), instances (part, grounded, mated, world bbox), mates (type, both connectors, each free DOF with its value — `expression` when one drives it, `drivenBy` a relation id), relations (gear/rack/screw), loop groups, variables, and every problem or ⚠. A big model's summary is long: `sections` returns only the lists you name, and `ids` only those bodies or instances.",
+      "Compact, LLM-first digest: bodies (named faces/edges, bbox), sketches (entities by id+type, regions, constraints by id+type+refs), planes, variables, rollback, selection. Your primary planning input — read it to get the entity id for a revolve axis, region ids, face/edge names, and constraint ids to remove. On an ASSEMBLY (kind: 'assembly') it lists instead: parts (each once, with the face/edge names a mate connector can use), instances (part, grounded, mated, world bbox), mates (type, both connectors, each free DOF with its value — `expression` when one drives it, `drivenBy` a relation id), relations (gear/rack/screw), loop groups, paths (length, each waypoint's place and distance along), motions (tracks and keys), variables, and every problem or ⚠. A big model's summary is long: `sections` returns only the lists you name, and `ids` only those bodies or instances.",
   },
   selection: { tool: "get_selection", description: "Return the current viewport selection." },
   screenshot: {
@@ -137,6 +152,11 @@ const READ_TOOLS: Record<string, { tool: string; description: string }> = {
     tool: "animate_mate",
     description:
       "ASSEMBLY only. See a mechanism move: sweep one free DOF of a mate (dof defaults to its first; one a relation drives can't be swept — sweep its driver, and everything it drives moves too) from `from` to `to` and return a screenshot at each of `frames` (2-8, default 4) evenly spaced values, captioned with the value. from/to default to the DOF's limits, else a full turn (rotation) or 20 mm (translation) from where it is. Nothing is saved. A frame where the motion jams (a mate that can't hold there) is captioned with why.",
+  },
+  animateMotion: {
+    tool: "animate_motion",
+    description:
+      "ASSEMBLY only. See a saved motion play: a screenshot at each of `frames` (2-8, default 6) evenly spaced moments between `from` and `to` seconds (default the whole of it). Nothing is saved. A frame where a mate can't hold is captioned with why.",
   },
   checkInterference: {
     tool: "check_interference",
@@ -253,12 +273,23 @@ export function toToolResult(tool: ToolDef, res: ResultMsg, indent?: number): To
   if (!res.ok) return textResult(res.error?.message ?? "Request failed.", true);
   if (tool.target === "animateMate") {
     const r = res.payload as AnimationFrames;
-    const unit = r.dof.startsWith("r") ? "°" : " mm";
+    const unit = r.dof.startsWith("r") ? "°" : r.percent ? "%" : " mm";
     const content: ToolContent[] = [
       { type: "text", text: `${r.dof} of mate ${r.mateId}, ${r.from}${unit} → ${r.to}${unit}:` },
     ];
     for (const f of r.frames) {
       content.push({ type: "text", text: `${r.dof} = ${f.value}${unit}${f.problem ? ` — ${f.problem}` : ""}` });
+      content.push(imageContent(f.image));
+    }
+    return { content };
+  }
+  if (tool.target === "animateMotion") {
+    const r = res.payload as MotionFrames;
+    const content: ToolContent[] = [
+      { type: "text", text: [`${r.name}, ${r.from} s → ${r.to} s:`, ...r.problems].join("\n") },
+    ];
+    for (const f of r.frames) {
+      content.push({ type: "text", text: `t = ${f.t} s${f.problem ? ` — ${f.problem}` : ""}` });
       content.push(imageContent(f.image));
     }
     return { content };

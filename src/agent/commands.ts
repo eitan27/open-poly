@@ -107,7 +107,7 @@ import { createFolder, moveDocument, moveFolder } from "../storage/folderOps";
 import type { MeshedEdges, MeshedFaces, ShapeMeshPayload } from "../kernel/types";
 import type { SectionViewState } from "../document/sectionView";
 import type { Selection } from "../selection/types";
-import type { BodyPoses, ViewName } from "../viewport/types";
+import type { BodyPoses, PosedPaths, ViewName } from "../viewport/types";
 import { assemblySummary, type AssemblyAgentState } from "./assemblySummary";
 import {
   planAddRelation,
@@ -122,13 +122,16 @@ import {
   planSetMateValue,
   planSetVariable,
 } from "./assemblyOps";
-import type { AssemblyDoc, Dof, Mat4, MateConnector } from "../assembly/types";
+import { motionNote, planAddMotion, planAddPath, planEditMotion, planEditPath, playedIn } from "./motionOps";
+import { motionAnimator } from "../assembly/timeline";
+import type { FrameOf } from "../assembly/path";
+import type { AssemblyDoc, Dof, Mat4 } from "../assembly/types";
 import { animatableDofs, animator, defaultSpec } from "../assembly/animate";
 import { checkInterference } from "../assembly/interference";
 import type { Kernel } from "../kernel/types";
 import { multiply } from "../assembly/placement";
 import { evaluateVariables } from "../document/document";
-import { invertRigid, isRotation } from "../assembly/solve";
+import { invertRigid, isRotation, type Solution } from "../assembly/solve";
 import { relationDriving } from "../assembly/relations";
 import type { SourceState } from "../assembly/useAssemblySources";
 import {
@@ -139,6 +142,7 @@ import {
   type DocumentListing,
   type FolderListing,
   type AnimationFrames,
+  type MotionFrames,
   type InterferenceFindings,
   type AssemblySummary,
   type OpResult,
@@ -203,7 +207,7 @@ export interface AgentContext {
     settle(before: AssemblyDoc): Promise<{ timedOut?: boolean }>;
     /** A connector's frame in its part (or why it can't be found), for the
      *  open assembly: what the solver works from. */
-    frameOf(c: MateConnector): Mat4 | string;
+    frameOf: FrameOf;
     /** The kernel, for interference checks (null before it's up; absent in
      *  tests that don't need it). */
     kernel?: () => Pick<Kernel, "interfere"> | null;
@@ -213,7 +217,7 @@ export interface AgentContext {
     setView(name: ViewName, opts?: { fit?: boolean; through?: readonly BodyPoses[] }): void;
     capturePNG(opts?: { fit?: boolean }): string | null;
     /** Pose bodies by matrix (see ViewportApi.poseBodies); null releases. */
-    poseBodies(poses: BodyPoses | null): void;
+    poseBodies(poses: BodyPoses | null, hidden?: ReadonlySet<string>, paths?: PosedPaths): void;
   } | null;
   /** Multi-document workspace. All mutations run through the
    *  App's switch flow (flush → load → adopt) — NEVER a raw setDoc — so
@@ -718,6 +722,10 @@ const ASSEMBLY_OPS: ReadonlySet<Operation["op"]> = new Set([
   "editMate",
   "editRelation",
   "setSuppressed",
+  "addPath",
+  "editPath",
+  "addMotion",
+  "editMotion",
   "setVariable",
   "delete",
 ]);
@@ -731,6 +739,10 @@ const ASSEMBLY_ONLY: ReadonlySet<Operation["op"]> = new Set([
   "editMate",
   "editRelation",
   "setSuppressed",
+  "addPath",
+  "editPath",
+  "addMotion",
+  "editMotion",
 ]);
 
 /** Apply an assembly op: plan it, commit it through the assembly's undo
@@ -791,6 +803,32 @@ async function applyAssemblyOp(ctx: AgentContext, state: AssemblyAgentState, op:
         note = `A ${op.type} mate has no ${r.dropped.join(", ")}: their values and limits were dropped.`;
       break;
     }
+    case "addPath": {
+      const r = planAddPath(state, op, genId, ctx.assemblyEdit.frameOf);
+      if ("error" in r) throw new OpError("invalid_op", r.error);
+      next = r.assembly;
+      createdIds = [r.id];
+      break;
+    }
+    case "editPath": {
+      const r = planEditPath(state, op, ctx.assemblyEdit.frameOf);
+      if ("error" in r) throw new OpError(/^No path/.test(r.error) ? "not_found" : "invalid_op", r.error);
+      next = r;
+      break;
+    }
+    case "addMotion": {
+      const r = planAddMotion(state, op, genId);
+      if ("error" in r) throw new OpError("invalid_op", r.error);
+      next = r.assembly;
+      createdIds = [r.id];
+      break;
+    }
+    case "editMotion": {
+      const r = planEditMotion(state, op);
+      if ("error" in r) throw new OpError(/^No motion/.test(r.error) ? "not_found" : "invalid_op", r.error);
+      next = r;
+      break;
+    }
     case "setSuppressed": {
       const r = planSuppress(state, op);
       if ("error" in r) throw new OpError("not_found", r.error);
@@ -831,16 +869,23 @@ async function applyAssemblyOp(ctx: AgentContext, state: AssemblyAgentState, op:
         ? op.mateId
         : op.op === "editRelation"
           ? op.relationId
-          : op.op === "setSuppressed"
-            ? op.id
-            : undefined);
+          : op.op === "editPath"
+            ? op.pathId
+            : op.op === "editMotion"
+              ? op.motionId
+              : op.op === "setSuppressed"
+                ? op.id
+                : undefined);
   const multi = createdIds.length > 1 ? { createdIds } : {};
   // What the solver says now: every mate's and relation's problem, and each
   // re-found connector; a new mate that doesn't hold is the op's own failure.
   const featureErrors: Record<string, string> = {};
   for (const [id, p] of after?.solution?.problems ?? []) featureErrors[id] = p;
   for (const [id, p] of after?.solution?.relationProblems ?? []) featureErrors[id] = p;
+  for (const [id, r] of after?.solution?.paths ?? []) if (r.problem) featureErrors[id] = r.problem;
   const warnings: Record<string, string> = { ...newWarnings(ctx, Object.fromEntries(after?.warnings ?? [])) };
+  if ((op.op === "addMotion" || op.op === "editMotion") && after?.solution && createdId)
+    note = motionNote(after, createdId, ctx.assemblyEdit.frameOf);
   if (note && createdId) warnings[createdId] = note;
   if (timedOut)
     warnings[createdId ?? "assembly"] = "The assembly didn't finish loading in time; read it again shortly.";
@@ -849,7 +894,7 @@ async function applyAssemblyOp(ctx: AgentContext, state: AssemblyAgentState, op:
     ...(Object.keys(warnings).length ? { warnings } : {}),
   };
   // A mate or relation made or edited into one the solver can't hold.
-  const made = ["addMate", "addRelation", "editMate", "editRelation"].includes(op.op);
+  const made = ["addMate", "addRelation", "editMate", "editRelation", "addPath", "editPath"].includes(op.op);
   if (made && createdId && featureErrors[createdId])
     return { ok: false, createdId, error: featureErrors[createdId], errorKind: "invalid_op", ...extra };
   return { ok: true, ...(createdId ? { createdId } : {}), ...multi, ...extra };
@@ -1652,6 +1697,10 @@ export async function applyOperation(ctx: AgentContext, given: Operation): Promi
       case "editMate":
       case "editRelation":
       case "setSuppressed":
+      case "addPath":
+      case "editPath":
+      case "addMotion":
+      case "editMotion":
         throw new OpError("invalid_op", `${op.op} works on an assembly.`);
       case "openDocument": {
         if (op.id === ctx.documents.info().id) return { ok: true, createdId: op.id };
@@ -1845,7 +1894,7 @@ function constraintRefIds(c: SketchConstraint): string[] {
  *  assembly's (assemblySummary.ts) or a part's (getSceneSummary). */
 export function readSceneSummary(ctx: AgentContext): SceneSummary | AssemblySummary {
   const a = ctx.getAssembly();
-  return a ? assemblySummary(a, ctx.documents.info()) : getSceneSummary(ctx);
+  return a ? assemblySummary(a, ctx.documents.info(), ctx.assemblyEdit.frameOf) : getSceneSummary(ctx);
 }
 
 /** A part document's summary. */
@@ -2055,6 +2104,70 @@ export async function checkInterferenceRead(
   };
 }
 
+/** A saved motion as stills (the animateMotion read), solved and posed as the
+ *  Motion dialog plays it. Nothing is written. */
+export function animateMotion(
+  ctx: AgentContext,
+  q: { motionId: string; from?: number; to?: number; frames?: number; view?: ViewName },
+): MotionFrames {
+  const state = ctx.getAssembly();
+  if (!state) throw new Error("animate_motion works on an assembly; the open document is a part.");
+  const vp = ctx.getViewport();
+  if (!vp) throw new Error("No viewport to capture.");
+  const { assembly, solution } = state;
+  if (!solution) throw new Error("The assembly is still loading; try again shortly.");
+  const motion = assembly.motions?.find((m) => m.id === q.motionId);
+  if (!motion) throw new Error(`No motion "${q.motionId}" — ids are in get_scene_summary's motions.`);
+  const from = Math.min(q.from ?? 0, motion.seconds);
+  const to = Math.min(q.to ?? motion.seconds, motion.seconds);
+  if (to <= from) throw new Error(`from must be before to, within the motion's ${motion.seconds} s.`);
+  const n = q.frames ?? 6;
+  // A whole loop's last frame is its first again.
+  const step = (to - from) / (motion.mode === "loop" && to - from === motion.seconds ? n : n - 1);
+  const { scope, played } = playedIn(state, motion);
+  const run = motionAnimator(assembly, ctx.assemblyEdit.frameOf, played, scope);
+  const sweep = Array.from({ length: n }, (_, i) => {
+    const t = from + step * i;
+    const { solution: s, hidden } = run.at(t);
+    const fresh = [...s.problems].find(([id]) => !solution.problems.has(id));
+    return { t, hidden, paths: s.paths, poses: posesFrom(solution, s), problem: fresh?.[1] };
+  });
+  if (q.view) vp.setView(q.view, { fit: true, through: sweep.map((s) => s.poses) });
+  const nameOf = (key: string) => {
+    const [mateId, dof] = key.split(":");
+    return `${assembly.mates.find((m) => m.id === mateId)?.name ?? mateId} ${dof}`;
+  };
+  const frames: MotionFrames["frames"] = [];
+  try {
+    for (const { t, poses, hidden, paths, problem } of sweep) {
+      vp.poseBodies(poses, hidden, paths);
+      const image = vp.capturePNG();
+      if (!image) throw new Error("No viewport to capture.");
+      frames.push({ t: Math.round(t * 1000) / 1000, image, ...(problem ? { problem } : {}) });
+    }
+  } finally {
+    vp.poseBodies(null);
+  }
+  return {
+    motionId: motion.id,
+    name: motion.name,
+    from,
+    to,
+    problems: [...played.problems].map(([key, p]) => `${nameOf(key)}: ${p}`),
+    frames,
+  };
+}
+
+/** Each part posed by its motion from where its mesh is baked. */
+function posesFrom(baked: Solution, s: Solution): Map<string, Mat4> {
+  const poses = new Map<string, Mat4>();
+  for (const [id, p] of s.placements) {
+    const was = baked.placements.get(id);
+    if (was) poses.set(id, multiply(p, invertRigid(was)));
+  }
+  return poses;
+}
+
 /** Sweep a mate's DOF and screenshot it at evenly spaced values (the
  *  animateMate read): each frame is a solve with the DOF driven, as the
  *  Animate dialog's are, posed by matrix and captured, then released, so
@@ -2091,7 +2204,8 @@ export function animateMate(
     );
   }
   const scope = evaluateVariables(assembly.variables).scope;
-  const spec = defaultSpec(mate, dof, solution.values.get(mate.id)?.[dof] ?? 0, scope);
+  const curve = mate.pathId ? solution.paths.get(mate.pathId)?.curve : undefined;
+  const spec = defaultSpec(mate, dof, solution.values.get(mate.id)?.[dof] ?? 0, scope, curve);
   const from = q.from ?? spec.from;
   const to = q.to ?? spec.to;
   const n = q.frames ?? 4;
@@ -2102,21 +2216,16 @@ export function animateMate(
   const run = animator(assembly, ctx.assemblyEdit.frameOf, { mateId: mate.id, dof });
   const sweep = values.map((value) => {
     const s = run.at(value);
-    // Each part posed by its motion from where its mesh is baked.
-    const poses = new Map<string, Mat4>();
-    for (const [id, p] of s.placements) {
-      const was = solution.placements.get(id);
-      if (was) poses.set(id, multiply(p, invertRigid(was)));
-    }
+    const poses = posesFrom(solution, s);
     const fresh = [...s.problems].find(([id]) => !solution.problems.has(id));
-    return { value, poses, problem: fresh?.[1] };
+    return { value, poses, paths: s.paths, problem: fresh?.[1] };
   });
   // One view for the whole motion, so no part moves out of the picture.
   if (q.view) vp.setView(q.view, { fit: true, through: sweep.map((s) => s.poses) });
   const frames: AnimationFrames["frames"] = [];
   try {
-    for (const { value, poses, problem } of sweep) {
-      vp.poseBodies(poses);
+    for (const { value, poses, paths, problem } of sweep) {
+      vp.poseBodies(poses, undefined, paths);
       const image = vp.capturePNG();
       if (!image) throw new Error("No viewport to capture.");
       frames.push({ value: Math.round(value * 1000) / 1000, image, ...(problem ? { problem } : {}) });
@@ -2124,5 +2233,5 @@ export function animateMate(
   } finally {
     vp.poseBodies(null);
   }
-  return { mateId: mate.id, dof, from, to, frames };
+  return { mateId: mate.id, dof, ...(mate.percent ? { percent: true } : {}), from, to, frames };
 }

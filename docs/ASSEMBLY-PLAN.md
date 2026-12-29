@@ -537,6 +537,10 @@ A translation driving a rotation uses 1/k; Reverse negates k.
   mates, which the view doesn't show. Its problem line is a solve of the
   assembly with the draft added, so it says what the solver would.
 
+### Paths and motions
+
+A **path** is a smooth curve through connectors on the parts, rebuilt from where they are at every solve; a **path mate** puts a part on it, with the distance along as its one free DOF. A **motion** is a saved clip: tracks of keys on several mates, on one clock, with gravity along a path, repeats and hiding. The design, and what was decided building it, is in [PATH-MOTION-DESIGN.md](PATH-MOTION-DESIGN.md).
+
 ## Export
 
 **Export ▾** in the Instances header (`exportAssembly.ts`) saves the assembly

@@ -338,7 +338,9 @@ import { MateDialog } from "./assembly/MateDialog";
 import { useAssemblyWorkspace } from "./assembly/useAssemblyWorkspace";
 import { InterferenceIcon, MateIcon } from "./assembly/MateIcon";
 import { InterferenceDialog } from "./assembly/InterferenceDialog";
-import { MATE_TYPES } from "./assembly/mateTypes";
+import { joinedText, MATE_TYPES, mateTypeName } from "./assembly/mateTypes";
+import { MotionDialog } from "./assembly/MotionDialog";
+import { PathDialog } from "./assembly/PathDialog";
 import type { BuildDocument } from "./assembly/useAssemblySources";
 import type {
   ExtrudeGizmo,
@@ -872,6 +874,8 @@ function extrudeOptsOf(d: {
     offset: d.mode === "remove" ? d.offset : "",
   };
 }
+
+const NO_GHOSTS: GhostMesh[] = [];
 
 /** The history lock for a share link's viewer (see useHistory): it refuses
  *  every edit, whatever reached it. The controls are hidden; this is the net
@@ -2392,6 +2396,10 @@ export default function App() {
     askDuplicate,
     closeDuplicate,
     duplicate,
+    paths: asmPaths,
+    openPath,
+    motions: asmMotions,
+    openMotion,
     relations: mateRelations,
     openRelation,
     interference,
@@ -2498,6 +2506,8 @@ export default function App() {
   const editMate = (id: string) => {
     setAsmSelected([]);
     mateAnimation.close();
+    asmMotions.close();
+    asmPaths.close();
     mateRelations.close();
     mates.openEdit(id);
   };
@@ -3323,11 +3333,15 @@ export default function App() {
       return null; // a half-typed size: nothing to light
     }
   }, [hole.dialog, holeRowHover, doc, resolved]);
-  // An assembly's ghosts: the Mate dialog's connector glyphs, and the
-  // Interference panel's overlaps.
+  // An assembly's ghosts: the Mate dialog's connector glyphs, the Interference
+  // panel's overlaps, and its paths. A path is a working line, so playing leaves
+  // it out, unless the Motion dialog's Show paths is on.
+  const asmPlaying = !!mateAnimation.mateId || !!mateAnimation.group || !!asmMotions.motion;
+  const showPlayedPaths = !!asmMotions.motion && asmMotions.showPaths;
+  const pathGhosts = !asmPlaying ? asmPaths.ghosts : showPlayedPaths ? asmPaths.playGhosts : NO_GHOSTS;
   const asmGhosts = useMemo<GhostMesh[]>(
-    () => (interference.ghosts.length ? [...mates.glyphs, ...interference.ghosts] : mates.glyphs),
-    [mates.glyphs, interference.ghosts],
+    () => [...mates.glyphs, ...interference.ghosts, ...pathGhosts],
+    [mates.glyphs, interference.ghosts, pathGhosts],
   );
   const ghostMeshes = useMemo<GhostMesh[]>(
     () => [
@@ -3445,7 +3459,7 @@ export default function App() {
     commit: (next) => setAssembly(next),
     readSource: (id) => readSource(id, buildDocument),
     settle: (before) => settleAssembly(agentAssemblyRef, before),
-    frameOf: (c) => (assembly ? mates.frameFor(assembly)(c) : "No assembly is open."),
+    frameOf: assembly ? mates.frameFor(assembly) : () => "No assembly is open.",
     kernel: () => kernelRef.current,
   };
   agentDocApiRef.current = {
@@ -4615,6 +4629,8 @@ export default function App() {
     onCancel: () => {
       if (isAssembly) {
         if (mateAnimation.mateId || mateAnimation.group) mateAnimation.close();
+        else if (asmMotions.motion) asmMotions.close();
+        else if (asmPaths.dialog) asmPaths.dialog.onCancel();
         else if (mateRelations.dialog) mateRelations.close();
         else if (mates.sessionOpen) mates.close();
         else {
@@ -4758,7 +4774,7 @@ export default function App() {
     assemblyActions: {
       "view.home": () => viewApiRef.current?.homeView(),
       "asm.insert": () => {
-        if (!mates.sessionOpen) setInsertOpen(true);
+        if (!mates.sessionOpen && !asmPaths.dialog) setInsertOpen(true);
       },
       "asm.mate": () => openMateDialog(),
       ...Object.fromEntries(MATE_TYPES.map((t) => [t.key, () => openMateDialog(t.type)])),
@@ -7703,7 +7719,7 @@ export default function App() {
       shortcut: shortcutHint("asm.insert"),
       title: `Insert (${shortcutName("asm.insert")}): place parts from a part document`,
       keywords: ["add", "part", "instance", "place"],
-      disabled: mates.sessionOpen,
+      disabled: mates.sessionOpen || !!asmPaths.dialog,
       onSelect: () => setInsertOpen(true),
     },
     ...MATE_TYPES.map((t): ToolbarItem => ({
@@ -7711,9 +7727,9 @@ export default function App() {
       icon: <MateIcon type={t.type} />,
       label: t.label,
       shortcut: shortcutHint(t.key),
-      title: `${t.label} mate (${shortcutName(t.key)}): ${t.title}`,
+      title: `${mateTypeName(t.type)} (${shortcutName(t.key)}): ${t.title}`,
       keywords: ["mate", "joint", "constraint"],
-      disabled: !canMate,
+      disabled: !canMate || !!asmPaths.dialog,
       onSelect: () => openMateDialog(t.type),
     })),
     {
@@ -8712,6 +8728,22 @@ export default function App() {
                     onEditRelation={(id) => openRelation(id)}
                     onRenameRelation={mateRelations.rename}
                     onRemoveRelation={mateRelations.remove}
+                    pathCurves={mates.solution?.paths ?? NO_PROBLEMS}
+                    editingPathId={asmPaths.editingId}
+                    onNewPath={() => openPath()}
+                    onEditPath={openPath}
+                    onHoverPath={asmPaths.hover}
+                    onRenamePath={asmPaths.rename}
+                    onTogglePath={(id) => {
+                      const next = asmPaths.toggled(id);
+                      if (next) (READ_ONLY ? replaceAssembly : setAssembly)(next);
+                    }}
+                    onRemovePath={asmPaths.remove}
+                    openMotionId={asmMotions.motion?.id ?? null}
+                    onNewMotion={() => openMotion()}
+                    onOpenMotion={(id, play) => openMotion(id, { play })}
+                    onRenameMotion={asmMotions.rename}
+                    onRemoveMotion={asmMotions.remove}
                     onAnimateMate={openAnimation}
                     animatingMateId={mateAnimation.mateId}
                     onRenameMate={(id, name) => {
@@ -8966,6 +8998,8 @@ export default function App() {
                 // Its corner is the dialogs': it steps aside while one is open.
                 !mateAnimation.mateId &&
                 !mateAnimation.group &&
+                !asmMotions.motion &&
+                !asmPaths.dialog &&
                 !asmMoveOpen &&
                 !mates.dialog &&
                 !mateRelations.dialog &&
@@ -8978,14 +9012,15 @@ export default function App() {
                     (m) =>
                       !m.suppressed && !mates.solution!.problems.has(m.id) && animatableDofs(assembly, m).length > 0,
                   );
-                  const part = (id: string) => assembly.instances.find((i) => i.id === id)?.name ?? "?";
                   return (
                     <AnimateLauncher
+                      motions={(assembly.motions ?? []).filter((m) => m.tracks.length)}
+                      onPlayMotion={(id) => openMotion(id, { play: true })}
                       mates={movable.map((m) => ({
                         id: m.id,
                         name: m.name,
                         type: m.type,
-                        between: `${part(m.a.instanceId)} ↔ ${part(m.b.instanceId)}`,
+                        between: joinedText(assembly, m),
                       }))}
                       onPlay={(id) => openAnimation(id, { play: true })}
                       onPlayAll={() => openAnimationAll(movable.map((m) => m.id))}
@@ -9008,6 +9043,18 @@ export default function App() {
                     </ReadOnlyDialogsContext.Provider>
                   ) : null;
                 })()}
+              {isAssembly && assembly && asmMotions.motion && (
+                // Playing changes nothing, so a viewer may; it hides the rest.
+                <ReadOnlyDialogsContext.Provider value={null}>
+                  <MotionDialog
+                    key={asmMotions.motion.id}
+                    assembly={assembly}
+                    player={asmMotions}
+                    readOnly={READ_ONLY}
+                  />
+                </ReadOnlyDialogsContext.Provider>
+              )}
+              {isAssembly && asmPaths.dialog && <PathDialog {...asmPaths.dialog} />}
               {asmMoveOpen && asmMoveTarget && (
                 // In a viewer it is a view of the instance: titled by its name
                 // (the app-wide view title names features), and Close deselects.
@@ -9042,11 +9089,12 @@ export default function App() {
                       .filter((m) => m.a.instanceId === asmMoveTarget.id || m.b.instanceId === asmMoveTarget.id)
                       .map((m) => {
                         const otherId = m.a.instanceId === asmMoveTarget.id ? m.b.instanceId : m.a.instanceId;
+                        const path = m.type === "path" && assembly!.paths?.find((p) => p.id === m.pathId);
                         return {
                           id: m.id,
                           name: m.name,
                           type: m.type,
-                          other: assembly!.instances.find((i) => i.id === otherId)?.name ?? "?",
+                          other: path ? path.name : (assembly!.instances.find((i) => i.id === otherId)?.name ?? "?"),
                           problem: mates.solution?.problems.get(m.id),
                           suppressed: !!m.suppressed,
                         };

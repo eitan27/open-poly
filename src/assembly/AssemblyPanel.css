@@ -192,6 +192,11 @@
   color: var(--accent-soft);
 }
 
+/* A path, in the violet of its line in the view (PATH_COLOR, Viewport.tsx). */
+.path-icon {
+  color: var(--path-line);
+}
+
 /* The Mate dialog. Its six types wrap to two rows of three. */
 .feature-dialog.asm-mate {
   width: 280px;
@@ -620,4 +625,306 @@
   padding: 2px 0;
   font-size: 12px;
   color: var(--text-3);
+}
+
+/* The Path dialog's points: numbered rows, the picked one opened to its
+   settings. */
+.asm-path-points {
+  list-style: none;
+  margin: 0 0 6px;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-height: 46vh;
+  overflow-y: auto;
+}
+.asm-path-points > li {
+  border: 1px solid var(--border-control);
+  border-radius: 6px;
+}
+.asm-path-points > li.selected {
+  border-color: var(--accent);
+}
+.asm-path-point {
+  display: flex;
+  align-items: center;
+}
+.asm-path-point-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 8px;
+  font: inherit;
+  font-size: 12px;
+  text-align: left;
+  color: var(--text-2);
+  background: none;
+  border: none;
+  cursor: pointer;
+}
+.asm-path-number {
+  flex: none;
+  min-width: 14px;
+  color: var(--text-6);
+}
+.asm-path-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.asm-path-settings {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 2px 8px 8px;
+}
+.asm-path-settings .ed-modes {
+  margin: 0;
+}
+.asm-path-curve {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 12px;
+  color: var(--text-6);
+}
+.asm-path-curve .asm-mate-type,
+.asm-motion .asm-mate-type {
+  margin-bottom: 0;
+}
+.asm-path .mt-menu,
+.asm-motion .mt-menu,
+.asm-mate-path .mt-menu {
+  max-height: 40vh;
+  overflow-y: auto;
+}
+.asm-mate-new-path {
+  width: 100%;
+  margin-bottom: 8px;
+  padding: 6px 10px;
+  font: inherit;
+  font-size: 13px;
+  color: var(--text-2);
+  background: none;
+  border: 1px solid var(--border-control);
+  border-radius: 6px;
+  cursor: pointer;
+}
+.asm-mate-new-path:hover {
+  border-color: var(--accent);
+}
+.asm-mate-type-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* The Motion dialog: a playhead over a row for each thing that moves. */
+.feature-dialog.asm-motion {
+  width: 340px;
+  max-height: calc(100vh - 150px);
+  overflow-y: auto;
+}
+/* Folded, it has no timeline to make room for: as narrow as Animate's. */
+.feature-dialog.asm-motion.collapsed {
+  width: 230px;
+}
+.asm-motion-clock {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 6px;
+}
+.asm-motion-clock input {
+  flex: 1 1 auto;
+  min-width: 0;
+  margin: 0;
+  accent-color: var(--accent);
+}
+.asm-motion-time {
+  flex: none;
+  min-width: 78px;
+  text-align: right;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-5);
+}
+.asm-motion-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-bottom: 8px;
+}
+.asm-motion-row {
+  padding: 4px 6px 6px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+}
+.asm-motion-row.selected {
+  border-color: var(--accent);
+}
+.asm-motion-row .ed-warning {
+  margin: 6px 0 0;
+}
+.asm-motion-row-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.asm-motion-row-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 0;
+  font: inherit;
+  font-size: 12px;
+  text-align: left;
+  color: var(--text-2);
+  background: none;
+  border: none;
+  cursor: pointer;
+}
+.asm-motion-value {
+  flex: none;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-6);
+}
+.asm-motion-lane {
+  position: relative;
+  height: 14px;
+  margin: 2px 6px 0;
+  cursor: pointer;
+  /* The line the keys sit on. */
+  background: linear-gradient(var(--border-control), var(--border-control)) center / 100% 2px no-repeat;
+}
+.asm-motion-lane.repeats {
+  opacity: 0.55;
+}
+.asm-motion-playhead {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 1px;
+  background: var(--accent);
+  pointer-events: none;
+}
+.asm-motion-dot {
+  position: absolute;
+  top: 3px;
+  width: 8px;
+  height: 8px;
+  padding: 0;
+  margin-left: -4px;
+  transform: rotate(45deg);
+  background: var(--accent-soft);
+  border: none;
+  border-radius: 1px;
+  cursor: pointer;
+  touch-action: none;
+}
+/* A key whose time a drop decides: hollow, as it can't be dragged. */
+.asm-motion-dot.derived {
+  background: var(--bg-panel);
+  box-shadow: inset 0 0 0 2px var(--accent-soft);
+}
+.asm-motion-keys {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-bottom: 8px;
+  padding: 8px;
+  border: 1px solid var(--border-control);
+  border-radius: 6px;
+}
+.asm-motion-key {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--text-6);
+}
+.asm-motion-key input {
+  width: 0;
+  flex: 1 1 60px;
+  min-width: 0;
+  padding: 4px 6px;
+  font: inherit;
+  color: var(--text-2);
+  background: var(--bg-sunken);
+  border: 1px solid var(--border);
+  border-radius: 5px;
+}
+.asm-motion-at {
+  flex: 0 0 70px;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.asm-motion-at input:read-only {
+  color: var(--text-6);
+  background: none;
+  border-color: transparent;
+}
+.asm-motion-unit {
+  flex: none;
+  width: 20px;
+}
+.asm-motion-ease {
+  display: flex;
+  gap: 6px;
+  margin: 4px 0 2px 76px;
+}
+.asm-motion-ease .asm-mate-type {
+  flex: 1 1 0;
+  min-width: 0;
+}
+.asm-motion-ease .asm-mate-type-btn,
+.asm-motion-repeat .asm-mate-type-btn {
+  padding: 3px 8px;
+  font-size: 12px;
+}
+.asm-motion-ease .mt-menu {
+  width: max-content;
+  min-width: 100%;
+}
+.asm-motion-toggle,
+.asm-motion-add-key {
+  padding: 4px 8px;
+  font: inherit;
+  font-size: 12px;
+  color: var(--text-2);
+  background: none;
+  border: 1px solid var(--border-control);
+  border-radius: 6px;
+  cursor: pointer;
+}
+.asm-motion-toggle {
+  flex: 1 1 auto;
+}
+.asm-motion-toggle:hover,
+.asm-motion-add-key:hover {
+  border-color: var(--accent);
+}
+.asm-motion-add {
+  display: flex;
+  gap: 6px;
+  margin-bottom: 8px;
+}
+.asm-motion-add .asm-mate-type {
+  flex: 1 1 0;
+  min-width: 0;
+}
+.asm-motion-add .asm-mate-type-btn {
+  font-size: 12px;
+}
+.asm-motion-add .mt-menu {
+  width: max-content;
+  min-width: 100%;
+  max-width: 300px;
 }

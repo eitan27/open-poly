@@ -94,7 +94,8 @@ it; `get_scene_summary`'s `warnings` lists all that still stand.
   `insert_instance` (`count` for several), `duplicate_instance`,
   `ground_instance`, `add_mate`, `edit_mate`,
   `set_mate_value`, `add_relation`, `edit_relation`, `set_suppressed`,
-  `set_variable`, `delete`, and the reads `animate_mate` and
+  `add_path`, `edit_path`, `add_motion`, `edit_motion`,
+  `set_variable`, `delete`, and the reads `animate_mate`, `animate_motion` and
   `check_interference`.
 
 All mutations route through undo, so the human can revert anything you do.
@@ -207,6 +208,8 @@ DOFs with their current values.
   a tab in a slot. Give `face` AND `face2` on both sides (the tab's two sides,
   the slot's two walls). Its mid-planes start aligned, so no `flip` is needed.
 
+- **path** `tz` — rides a path (see [Paths and motions](#paths-and-motions)).
+
 `values` sets free DOFs when the mate is made; `limits` `{min, max}` bound them.
 `set_mate_value` changes one later (`""` resets it to 0). `edit_mate` changes
 anything else in place — type, either connector, flip, turns, limits (`null`
@@ -286,6 +289,37 @@ its limits, else a full turn or 20 mm. Sweep a relation's **driver** and
 everything it drives moves too. Frames captioned with a problem show where the
 motion jams. A symmetric part can look the same half a turn apart, so pick a
 frame count that shows the motion you care about.
+
+### Paths and motions
+
+For something that travels — a ball through a machine, a cable car, a drag
+chain — make a **path**, put the part on it with a **path mate**, and save a
+**motion** that plays it.
+
+1. `add_path` through connectors on the parts it passes: a hole's round wall
+   (the path runs along its axis; `anchor` `start`/`end` picks an end), a flat
+   face (straight through it), a vertex or a ball (no direction: `smooth`). Two
+   or three waypoints usually do: put one where the path enters each part and
+   one where it leaves. Where it must follow a bent tube, `follow` the sketch
+   line, arc or spline the tube was swept along (both waypoints on that part).
+   Points can be offset off a face (`offset` `{z: …}`) for a place with no
+   geometry. The path moves with the parts.
+2. `add_mate` type `path` with `pathId` and `b` on the part that rides: a ball's
+   round face (its centre rides, `orient: "keep"`). `tz` is mm along the path,
+   or percent of it with `percent: true`, which survives the path's length
+   changing. The summary's `paths` gives the length and each waypoint's
+   `distance`: use those for keys.
+3. `add_motion`: tracks of keys `{t, value, ease}` on mates' free DOFs. Several
+   tracks run on one clock (a turntable's `rz` and the ball's `tz`). Give a ball
+   that drops or rolls `ease: "gravity"` (`roll: "hollow"` for a tennis ball):
+   the next key's time is worked out from the drop, not from its `t`, and later
+   keys move with it; the op's note says when each comes. Fast parts are easier
+   to see with `speed: 0.25`. The next ball: its own instance and path mate, and
+   a track with `repeat: {mateId, dof, delay}`. `visibility` hides it before it
+   appears and after it leaves.
+4. `animate_motion` to look: pass `from`/`to` to look closely at a part of it.
+
+Gravity follows the path; it doesn't bounce, collide or fly free.
 
 ### Checking for clashes
 

@@ -45,6 +45,7 @@ export type ConnectorShape =
   | { kind: "cylinder"; axisPoint: Vec3; dir: Vec3; radius: number; tMin: number; tMax: number }
   | { kind: "circle"; center: Vec3; normal: Vec3; radius: number }
   | { kind: "line"; mid: Vec3; dir: Vec3 }
+  | { kind: "sphere"; center: Vec3; radius: number }
   | { kind: "point"; origin: Vec3 };
 
 const sub = (a: Vec3, b: Vec3): Vec3 => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
@@ -226,9 +227,48 @@ function trianglesOf(faces: MeshedFaces, faceIds: number[]): Tri[] {
   return out;
 }
 
-/** What a face is for mating: a plane (centroid + outward normal) or a
- *  cylinder (axis fitted to its facets), else null — a sphere, a fillet blend
- *  round a corner, a freeform loft can't anchor a mate yet. */
+/** The sphere a face's triangles lie on, or null. Every vertex must sit on it
+ *  and every facet face straight out from (or into) its centre, so a shallow
+ *  freeform patch or a torus doesn't pass for one. */
+function sphereOf(tris: Tri[]): ConnectorShape | null {
+  const pts = distinct(tris.flatMap((t) => t.p));
+  if (pts.length < 6) return null;
+  const mean = scale(
+    pts.reduce((s, p) => add(s, p), [0, 0, 0] as Vec3),
+    1 / pts.length,
+  );
+  // |p − c|² = r², centred on the mean, is linear in c: 2p·c + k = |p|².
+  // Eliminate k with the means, then the 3×3 normal equations.
+  const q = pts.map((p) => sub(p, mean));
+  const w = q.map((p) => dot(p, p));
+  const wMean = w.reduce((a, b) => a + b, 0) / w.length;
+  const m = [0, 1, 2].map((i) => [0, 1, 2].map((j) => q.reduce((s, p) => s + 2 * p[i] * p[j], 0)));
+  const rhs = [0, 1, 2].map((i) => q.reduce((s, p, k) => s + p[i] * (w[k] - wMean), 0));
+  const size = Math.max(...m.map((row, i) => row[i]));
+  if (!(size > 0)) return null;
+  const c = solve3(
+    m.map((row) => row.map((x) => x / size)),
+    rhs.map((x) => x / size),
+  );
+  if (!c) return null;
+  const center = add(c as Vec3, mean);
+  const r = pts.reduce((s, p) => s + len(sub(p, center)), 0) / pts.length;
+  if (!(r > 1e-6) || pts.some((p) => Math.abs(len(sub(p, center)) - r) > 2e-3 * r)) return null;
+  let sign = 0;
+  for (const t of tris) {
+    const mid = scale(add(add(t.p[0], t.p[1]), t.p[2]), 1 / 3);
+    const d = dot(t.n, unit(sub(mid, center)));
+    // A sliver at a pole can face well off: only sizeable facets are held to it.
+    if (t.area < 1e-4 * r * r) continue;
+    if (Math.abs(d) < 0.9 || d * sign < 0) return null;
+    sign = Math.sign(d);
+  }
+  return sign ? { kind: "sphere", center, radius: r } : null;
+}
+
+/** What a face is for mating: a plane (centroid + outward normal), a cylinder
+ *  (axis fitted to its facets) or a sphere (its centre), else null — a fillet
+ *  blend round a corner, a freeform loft can't anchor a mate yet. */
 export function faceShape(faces: MeshedFaces, faceId: number): ConnectorShape | null {
   const own = trianglesOf(faces, [faceId]);
   if (own.length === 0) return null;
@@ -244,7 +284,7 @@ export function faceShape(faces: MeshedFaces, faceId: number): ConnectorShape | 
   const planar = own.every((t) => dot(t.n, normal) > 0.99996); // within ~0.5°
   const plane: ConnectorShape = { kind: "plane", origin: scale(cSum, 1 / area), normal };
   const cluster = clusterOf(faces, faceId);
-  if (cluster.length === 1) return planar ? plane : cylinderOf(own);
+  if (cluster.length === 1) return planar ? plane : (cylinderOf(own) ?? sphereOf(own));
   // A facet of a round wall is flat but means the wall's axis, so a cluster is
   // tried as a cylinder first. A cluster can also take in flat faces a fillet
   // or a slot's round end runs tangent into; then the whole won't fit one
@@ -259,7 +299,7 @@ export function faceShape(faces: MeshedFaces, faceId: number): ConnectorShape | 
   // spans a wide arc of it, and means its own plane.
   const grown = growCylinder(faces, faceId, cluster);
   if (grown && arcSpan(own, grown) < (20 * Math.PI) / 180) return grown;
-  return planar ? plane : null;
+  return planar ? plane : sphereOf(own);
 }
 
 /** The angle a face's points span around a cylinder's axis. */
@@ -478,6 +518,9 @@ export function shapeFrame(shape: ConnectorShape, anchor: Anchor): Frame {
     // corner keep their modelled orientations against each other.
     case "point":
       return { origin: shape.origin, z: [0, 0, 1], x: [1, 0, 0] };
+    // Nor has a ball.
+    case "sphere":
+      return { origin: shape.center, z: [0, 0, 1], x: [1, 0, 0] };
     case "cylinder": {
       const t = anchor === "start" ? shape.tMin : anchor === "end" ? shape.tMax : (shape.tMin + shape.tMax) / 2;
       return { origin: add(shape.axisPoint, scale(shape.dir, t)), z: shape.dir, x: defaultX(shape.dir) };
@@ -594,6 +637,8 @@ function fingerprint(s: ConnectorShape): { center: Vec3; normal?: Vec3 } {
       return { center: add(s.axisPoint, scale(s.dir, (s.tMin + s.tMax) / 2)) };
     case "point":
       return { center: s.origin };
+    case "sphere":
+      return { center: s.center };
   }
 }
 
