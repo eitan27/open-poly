@@ -5,8 +5,7 @@
       "Paths: draw a smooth 3D path through your assembly, and have a part ride along it",
       "Motions: move several parts together on one timeline, with gravity and slow motion, and export it as a video"
     ],
-    "bold": ["Paths", "Motions"],
-    "try": "In an assembly, press T to put a part on a path, then click ＋ Motion"
+    "bold": ["Paths", "Motions"]
   },
   {
     "date": "2026-12-23",
