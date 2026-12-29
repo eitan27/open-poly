@@ -23,15 +23,25 @@
 import { evaluateVariables } from "../document/document";
 import type { Scope } from "../document/expression";
 import { keepPlacements, moveInstance, updateMate } from "./assembly";
-import { multiply } from "./placement";
+import { pathEnd } from "./animate";
+import type { FrameOf, PathCurve } from "./path";
+import { IDENTITY, multiply } from "./placement";
 import { clearExpressions, clearMessage, standingExpressions } from "./loopInput";
 import { relationDriving, routeToDriver } from "./relations";
-import { formatValue, isDriven, isRotation, MATE_DOFS, mateValues, solve, valuesForPose, type Solution } from "./solve";
-import type { AssemblyDoc, Dof, Mat4, Mate, MateConnector } from "./types";
+import {
+  formatValue,
+  isDriven,
+  isRotation,
+  MATE_DOFS,
+  mateValues,
+  pathValue,
+  solve,
+  valuesForPose,
+  type Solution,
+} from "./solve";
+import type { AssemblyDoc, Dof, Mat4, Mate } from "./types";
 
 export { formatValue };
-
-type FrameOf = (c: MateConnector) => Mat4 | string;
 
 /** The first free DOF of `mate` whose value is an expression: the user's, which
  *  a drag doesn't overwrite. */
@@ -39,20 +49,27 @@ const expressionDof = (mate: Mate): Dof | undefined => MATE_DOFS[mate.type].find
 
 /** `mate`'s values that put its `b` side at `tb` against `a` at `ta`, projected
  *  onto its free DOFs, clamped to its limits and rounded as stored. Null when
- *  they can't be written. */
+ *  they can't be written. A path mate's are along `curve`, not against `ta`. */
 function fitValues(
   mate: Mate,
+  curve: PathCurve | undefined,
   frameOf: FrameOf,
   ta: Mat4,
   tb: Mat4,
   previous: Partial<Record<Dof, number>>,
   scope: Scope,
 ): Partial<Record<Dof, string>> | null {
-  const ca = frameOf(mate.a);
+  const ca = mate.type === "path" ? IDENTITY : frameOf(mate.a);
   const cb = frameOf(mate.b);
   if (typeof ca === "string" || typeof cb === "string") return null;
   const dofs = MATE_DOFS[mate.type];
-  const got = valuesForPose(mate, ca, cb, ta, tb, previous);
+  let got: Partial<Record<Dof, number>>;
+  if (mate.type === "path") {
+    if (!curve) return null;
+    got = pathValue(mate, curve, cb, tb, previous);
+    // The end of the path, rounded, mustn't come out past it.
+    if (!curve.closed) got.tz = Math.min(got.tz!, mate.percent ? 100 : pathEnd(curve.length));
+  } else got = valuesForPose(mate, ca, cb, ta, tb, previous);
   let clamped: Partial<Record<Dof, number>>;
   try {
     // Limits may name the assembly's variables.
@@ -76,6 +93,7 @@ export function dragAssembly(
   motion: Mat4,
 ): DragResult {
   const before = (id: string) => solution.placements.get(id);
+  const curveOf = (m: Mate) => (m.pathId ? solution.paths.get(m.pathId)?.curve : undefined);
   const scope = evaluateVariables(assembly.variables).scope;
   const name = assembly.instances.find((i) => i.id === instanceId)?.name ?? "it";
   let next: AssemblyDoc;
@@ -126,12 +144,12 @@ export function dragAssembly(
       assembly = clearExpressions(assembly, exprs, solution);
       own = assembly.mates.find((m) => m.id === by.mateId)!;
     }
-    const pa = before(own.a.instanceId);
+    const pa = own.type === "path" ? IDENTITY : before(own.a.instanceId);
     const pb = before(own.b.instanceId);
     if (!pa || !pb) return { next: null, error: null };
     const ta = by.reversed ? multiply(motion, pa) : pa;
     const tb = by.reversed ? pb : multiply(motion, pb);
-    const values = fitValues(own, frameOf, ta, tb, solution.values.get(own.id) ?? {}, scope);
+    const values = fitValues(own, curveOf(own), frameOf, ta, tb, solution.values.get(own.id) ?? {}, scope);
     if (!values) return { next: null, error: null };
     const routed = throughDrivers(assembly, own, values, solution.values.get(own.id) ?? {}, scope);
     if ("error" in routed) return { next: null, error: routed.error };
@@ -153,6 +171,7 @@ export function dragAssembly(
     if (parent !== instanceId || !stay) continue;
     const values = fitValues(
       mate,
+      curveOf(mate),
       frameOf,
       cb.reversed ? stay : moved,
       cb.reversed ? moved : stay,

@@ -14,6 +14,7 @@ import { z } from "zod";
 import { genId } from "../document/document";
 import { evaluateExpression, type Scope } from "../document/expression";
 import type { EntityExprs, SketchEntity, Vec2 } from "../document/types";
+import type { MotionTrack, MotionVisibility } from "../assembly/types";
 import type { BooleanOp, PrimitiveKind } from "../kernel/types";
 
 // --- Small shared schemas -------------------------------------------------
@@ -172,6 +173,56 @@ const connectorSpecSchema = z.object({
 export type ConnectorSpec = z.infer<typeof connectorSpecSchema>;
 
 const dofSchema = z.enum(["tx", "ty", "tz", "rx", "ry", "rz"]);
+
+/** A point a path goes through: a connector, and how it's gone through. */
+const waypointSpecSchema = connectorSpecSchema.omit({ face2: true }).extend({
+  /** "along" / "reverse" its connector's Z, or "smooth": lined up with the
+   *  points either side. Absent: smooth for a vertex or a ball; else whichever
+   *  way along Z leads on from the point before. */
+  heading: z.enum(["along", "reverse", "smooth"]).optional(),
+  /** How far the path holds that direction (default 1; 0 heads straight on). */
+  tension: expr.optional(),
+  /** The stretch from here to the next point runs along this curve of the part
+   *  both are on: a named edge (with the ones it runs on into), or an entity
+   *  of one of the part's sketches. */
+  follow: z
+    .union([z.object({ edge: z.string() }), z.object({ sketchId: z.string(), entityId: z.string() })])
+    .optional(),
+});
+export type WaypointSpec = z.infer<typeof waypointSpecSchema>;
+
+const motionTrackSchema = z.object({
+  mateId: z.string(),
+  dof: dofSchema,
+  /** t in seconds; value in the DOF's units; ease is from this key to the
+   *  next (default linear). gravity: along a path only; roll says how. */
+  keys: z
+    .array(
+      z.object({
+        t: z.number().min(0),
+        value: expr,
+        ease: z.enum(["linear", "in", "out", "inOut", "hold", "gravity"]).optional(),
+        roll: z.enum(["solid", "hollow", "slide"]).optional(),
+      }),
+    )
+    .optional(),
+  /** Instead of keys: do what that track does, delay seconds later. */
+  repeat: z.object({ mateId: z.string(), dof: dofSchema, delay: z.number().min(0) }).optional(),
+});
+export type MotionTrackSpec = z.infer<typeof motionTrackSchema>;
+const visibilitySchema = z.object({
+  instanceId: z.string(),
+  keys: z.array(z.object({ t: z.number().min(0), visible: z.boolean() })),
+});
+/** What only a path mate has: the path b rides; whether b also turns to face
+ *  along it (follow, the default for a connector with a direction) or only
+ *  moves (keep); and whether its value is percent of the length, not mm. */
+const pathMateFields = {
+  pathId: z.string().optional(),
+  orient: z.enum(["follow", "keep"]).optional(),
+  percent: z.boolean().optional(),
+};
+const motionMode = z.enum(["once", "loop", "bounce"]);
 
 const selectionSchema = z.union([
   z.object({ kind: z.literal("feature"), id: z.string() }),
@@ -762,10 +813,12 @@ export const operationSchema = z.discriminatedUnion("op", [
    *  the free DOFs (mm / degrees, numbers or expressions). */
   z.object({
     op: z.literal("addMate"),
-    type: z.enum(["fastened", "revolute", "slider", "cylindrical", "planar", "ball", "width"]),
-    a: connectorSpecSchema,
+    type: z.enum(["fastened", "revolute", "slider", "cylindrical", "planar", "ball", "width", "path"]),
+    /** Every type but path, whose first side is pathId. */
+    a: connectorSpecSchema.optional(),
     b: connectorSpecSchema,
     name: z.string().optional(),
+    ...pathMateFields,
     flip: z.boolean().optional(),
     turns: z.number().int().min(0).max(3).optional(),
     values: z.partialRecord(dofSchema, expr).optional(),
@@ -797,10 +850,11 @@ export const operationSchema = z.discriminatedUnion("op", [
   z.object({
     op: z.literal("editMate"),
     mateId: z.string(),
-    type: z.enum(["fastened", "revolute", "slider", "cylindrical", "planar", "ball", "width"]).optional(),
+    type: z.enum(["fastened", "revolute", "slider", "cylindrical", "planar", "ball", "width", "path"]).optional(),
     a: connectorSpecSchema.optional(),
     b: connectorSpecSchema.optional(),
     name: z.string().min(1).optional(),
+    ...pathMateFields,
     flip: z.boolean().optional(),
     turns: z.number().int().min(0).max(3).optional(),
     values: z.partialRecord(dofSchema, expr).optional(),
@@ -853,6 +907,43 @@ export const operationSchema = z.discriminatedUnion("op", [
     limitToRack: z.boolean().optional(),
     name: z.string().optional(),
   }),
+  /** A smooth curve through points on the parts, for path mates to ride. */
+  z.object({
+    op: z.literal("addPath"),
+    waypoints: z.array(waypointSpecSchema).min(2),
+    closed: z.boolean().optional(),
+    name: z.string().optional(),
+  }),
+  /** Change a path; waypoints, when given, replace them all. */
+  z.object({
+    op: z.literal("editPath"),
+    pathId: z.string(),
+    waypoints: z.array(waypointSpecSchema).min(2).optional(),
+    closed: z.boolean().optional(),
+    hidden: z.boolean().optional(),
+    name: z.string().min(1).optional(),
+  }),
+  /** A saved clip: several mates' DOFs keyed on one clock. */
+  z.object({
+    op: z.literal("addMotion"),
+    seconds: z.number().positive(),
+    mode: motionMode.optional(),
+    speed: z.number().positive().optional(),
+    tracks: z.array(motionTrackSchema).min(1),
+    visibility: z.array(visibilitySchema).optional(),
+    name: z.string().optional(),
+  }),
+  /** Change a motion; tracks and visibility, when given, replace them all. */
+  z.object({
+    op: z.literal("editMotion"),
+    motionId: z.string(),
+    seconds: z.number().positive().optional(),
+    mode: motionMode.optional(),
+    speed: z.number().positive().optional(),
+    tracks: z.array(motionTrackSchema).optional(),
+    visibility: z.array(visibilitySchema).optional(),
+    name: z.string().min(1).optional(),
+  }),
 ]);
 
 export type Operation = z.infer<typeof operationSchema>;
@@ -874,6 +965,8 @@ export const SUMMARY_SECTIONS = [
   "mates",
   "relations",
   "loops",
+  "paths",
+  "motions",
 ] as const;
 
 export const readQuerySchema = z.discriminatedUnion("read", [
@@ -922,6 +1015,15 @@ export const readQuerySchema = z.discriminatedUnion("read", [
     frames: z.number().int().min(2).max(8).optional(),
     view: z.enum(["front", "back", "left", "right", "top", "bottom", "iso"]).optional(),
   }),
+  /** ASSEMBLY only: a saved motion at `frames` evenly spaced moments. */
+  z.object({
+    read: z.literal("animateMotion"),
+    motionId: z.string(),
+    from: z.number().min(0).optional(),
+    to: z.number().min(0).optional(),
+    frames: z.number().int().min(2).max(8).optional(),
+    view: z.enum(["front", "back", "left", "right", "top", "bottom", "iso"]).optional(),
+  }),
 ]);
 export type ReadQuery = z.infer<typeof readQuerySchema>;
 
@@ -943,9 +1045,22 @@ export const READ_NAMES = readQuerySchema.options.map((o) => o.shape.read.value)
 export interface AnimationFrames {
   mateId: string;
   dof: string;
+  /** The values are percent of a path's length. */
+  percent?: boolean;
   from: number;
   to: number;
   frames: { value: number; image: string; problem?: string }[];
+}
+
+/** What animateMotion returns: each frame's moment (seconds), PNG data URL, and
+ *  any mate that can't hold then; and tracks that can't play as written. */
+export interface MotionFrames {
+  motionId: string;
+  name: string;
+  from: number;
+  to: number;
+  problems: string[];
+  frames: { t: number; image: string; problem?: string }[];
 }
 
 export type ErrorKind = "not_found" | "invalid_op" | "kernel_error";
@@ -1102,8 +1217,12 @@ export interface AssemblySummary {
     id: string;
     name: string;
     type: string;
-    a: AssemblyConnectorSummary;
+    /** Absent for a path mate: its first side is the path. */
+    a?: AssemblyConnectorSummary;
     b: AssemblyConnectorSummary;
+    pathId?: string;
+    orient?: string;
+    percent?: boolean;
     flip?: boolean;
     /** Quarter turns of b about the mate's Z. */
     turns?: number;
@@ -1138,6 +1257,34 @@ export interface AssemblySummary {
   /** Groups of instances solved together (a closed loop of mates, or two mates
    *  between one pair): their plain-number mate values only report. */
   loops: { instanceIds: string[]; mateIds: string[] }[];
+  paths?: {
+    id: string;
+    name: string;
+    closed?: boolean;
+    hidden?: boolean;
+    /** mm, where the parts are now. */
+    length?: number;
+    waypoints: (AssemblyConnectorSummary & {
+      heading: "along" | "reverse" | "smooth";
+      tension?: string;
+      follow?: { edge: string } | { sketchId: string; entityId: string };
+      /** World position, and how far along the path it is (mm). */
+      at?: [number, number, number];
+      distance?: number;
+    })[];
+    problem?: string;
+  }[];
+  motions?: {
+    id: string;
+    name: string;
+    seconds: number;
+    mode: string;
+    speed?: number;
+    /** As written, with the time each key really comes (`times`) when gravity
+     *  decides one. */
+    tracks: (MotionTrack & { times?: number[]; problem?: string })[];
+    visibility?: MotionVisibility[];
+  }[];
   variables: { name: string; expression: string; value?: number }[];
   /** Selected instance ids. */
   selection: string[];

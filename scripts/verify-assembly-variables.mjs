@@ -264,7 +264,7 @@ check(
     (await page.locator(".asm-mate-types").count()) === 0,
 );
 await typeBtn.click();
-check("…which opens a menu of all seven", (await page.locator(".asm-mate-types button").count()) === 7);
+check("…which opens a menu of all eight", (await page.locator(".asm-mate-types button").count()) === 8);
 await page.screenshot({ path: "/tmp/asm-mate-type-menu.png" });
 await page.keyboard.press("Escape");
 await page.waitForTimeout(200);

@@ -3,6 +3,8 @@
 // which way it faces read at a glance. Drawn as a ghost (no depth test), so a
 // connector inside a bore still shows.
 import type { ShapeMeshPayload } from "../kernel/types";
+import type { GhostMesh } from "../viewport/types";
+import type { PathCurve } from "./path";
 import { applyPoint, type Vec3 } from "./placement";
 import type { Mat4 } from "./types";
 
@@ -80,5 +82,56 @@ export function pointGlyph(p: Vec3, size: number): ShapeMeshPayload {
     name: "candidate",
     faces: { vertices, triangles: new Uint32Array(tris) },
     edges: { lines: new Float32Array(0) },
+  };
+}
+
+/** A path as the viewport draws it: dashes along the curve, and arrowheads
+ *  showing the way it goes. `size` is a connector marker's. `rest` is how long
+ *  the path is before a motion stretches it: as many dashes as it has then, so
+ *  none pop in and out. */
+export function pathGlyph(curve: PathCurve, size: number, rest = curve.length): ShapeMeshPayload {
+  const { length } = curve;
+  const lines: number[] = [];
+  // Whole dashes with a gap between, so the path starts and ends on one.
+  const dashes = Math.max(1, Math.min(400, Math.round(rest / (size * 0.35))));
+  const every = length / (dashes - 0.35);
+  for (let i = 0; i < dashes; i++) {
+    const from = i * every;
+    const to = Math.min(length, from + every * 0.65);
+    // A bend inside a dash stays a bend.
+    const steps = 4;
+    for (let k = 0; k < steps; k++)
+      for (const s of [from + ((to - from) * k) / steps, from + ((to - from) * (k + 1)) / steps])
+        lines.push(...curve.at(Math.min(s, length)).p);
+  }
+  const vertices: number[] = [];
+  const triangles: number[] = [];
+  const arrows = Math.max(1, Math.min(60, Math.round(rest / (size * 2.5))));
+  const [r, h] = [size * 0.09, size * 0.3];
+  for (let i = 0; i < arrows; i++) {
+    const f = curve.frameAt(((i + 0.5) / arrows) * length);
+    const base = vertices.length / 3;
+    vertices.push(...applyPoint(f, [0, 0, h / 2]));
+    for (let k = 0; k < 8; k++) {
+      const a = (k / 8) * 2 * Math.PI;
+      vertices.push(...applyPoint(f, [r * Math.cos(a), r * Math.sin(a), -h / 2]));
+      triangles.push(base, base + 1 + k, base + 1 + ((k + 1) % 8));
+    }
+  }
+  return {
+    name: "path",
+    faces: { vertices: new Float32Array(vertices), triangles: new Uint32Array(triangles) },
+    edges: { lines: new Float32Array(lines) },
+  };
+}
+
+/** Redraws a path while a motion moves it (GhostMesh.follow). */
+export function pathFollower(id: string, rest: PathCurve, size: number): NonNullable<GhostMesh["follow"]> {
+  let shown = rest;
+  return (paths) => {
+    const curve = paths?.get(id)?.curve ?? rest;
+    if (curve.same(shown)) return null;
+    shown = curve;
+    return pathGlyph(curve, size, rest.length);
   };
 }

@@ -69,7 +69,8 @@ export function placeRack(a: AssemblyDoc, ends: Ends, gearOf: GearOf, solveAt: S
 
   // Shift the connector on the OTHER part first (the rack moves with it as a
   // whole), then the rack's own if that doesn't take.
-  const sides: ("a" | "b")[] = mate.a.instanceId === pair.rack.instanceId ? ["b", "a"] : ["a", "b"];
+  const sides: ("a" | "b")[] =
+    mate.type === "path" ? ["b"] : mate.a.instanceId === pair.rack.instanceId ? ["b", "a"] : ["a", "b"];
   for (const side of sides) {
     const withOffset = (o: Record<"x" | "y" | "z", number>): AssemblyDoc => ({
       ...a,

@@ -124,9 +124,16 @@ await page.waitForTimeout(400);
 await page.keyboard.press("Escape");
 await waitIdle();
 
+/** What the Relations section says while it's empty. */
+const relationsHint = () =>
+  page
+    .locator(".parts-header", { has: page.locator(".asm-new-relation") })
+    .locator("+ .asm-empty")
+    .textContent();
+
 // With no mates yet, the Relations hint asks for two, a little below its header.
 {
-  const hint = await page.locator(".asm-empty").last().textContent();
+  const hint = await relationsHint();
   check("with no mates, the Relations hint asks for two moving mates", /Add two moving mates/.test(hint), hint);
   if (process.env.SHOTS)
     await page.screenshot({
@@ -219,7 +226,7 @@ check(
 await page.locator(".asm-animate-close").click();
 // One revolute alone can't be related to anything: ＋ Relation is off, and says why.
 const newRelation = page.locator(".asm-new-relation");
-const relHint = await page.locator(".asm-empty").last().textContent();
+const relHint = await relationsHint();
 check(
   "＋ Relation is disabled with only one revolute, the hint asking for a second mate",
   (await newRelation.isDisabled()) && /second mate/.test(relHint),

@@ -7,6 +7,7 @@ import type { SketchRegion } from "../document/regions";
 import type { PlaneFrameData, SketchPlaneRef } from "../document/planes";
 import type { SketchEntity } from "../document/types";
 import type { ShapeMeshPayload } from "../kernel/types";
+import type { ResolvedPath } from "../assembly/path";
 
 export interface FeatureMesh {
   id: string;
@@ -41,8 +42,13 @@ export interface GhostMesh {
    *  likewise lies inside the finished body. Drawn on top, the delta reads as a
    *  translucent band hugging the edge in both cases.
    *   • "marker" — a small opaque point marker drawn on top of everything (an
-   *     assembly Mate dialog's candidate connector points). */
-  variant?: "add" | "fill" | "cut" | "marker";
+   *     assembly Mate dialog's candidate connector points).
+   *   • "path" — an assembly's path: its edge lines drawn wide, its faces (the
+   *     arrowheads) flat, both through whatever is in front. */
+  variant?: "add" | "fill" | "cut" | "marker" | "path";
+  /** A "path" as it is with the parts posed so its curve is the one in `paths`
+   *  (null: at rest), or null when it's drawn that way already. */
+  follow?: (paths: PosedPaths | null) => ShapeMeshPayload | null;
 }
 
 export interface RenderSketch {
@@ -146,6 +152,8 @@ export type ViewName = "front" | "back" | "left" | "right" | "top" | "bottom" | 
 
 /** Each body's motion from where its mesh was baked (column-major 4×4). */
 export type BodyPoses = ReadonlyMap<string, readonly number[]>;
+/** Where an assembly's paths run, by id, with its parts posed some way. */
+export type PosedPaths = ReadonlyMap<string, ResolvedPath>;
 
 export interface ViewportApi {
   /** `fit` zooms to the whole model, as homeView does; `through` to every pose
@@ -186,9 +194,11 @@ export interface ViewportApi {
   worldToScreen(p: [number, number, number]): { x: number; y: number };
   /** Pose bodies by matrix, without re-baking their meshes: each id's motion
    *  from where its mesh was baked (column-major 4×4). Bodies left out go back
-   *  to their meshes; null releases them all. For assembly animation, which
-   *  calls this every frame. */
-  poseBodies(poses: BodyPoses | null): void;
+   *  to their meshes; null releases them all. Those in `hidden` are out of
+   *  sight until the next call. `paths` is where the assembly's paths run with
+   *  the parts posed so; left out, they stay as drawn. For assembly animation, which calls this every
+   *  frame. */
+  poseBodies(poses: BodyPoses | null, hidden?: ReadonlySet<string>, paths?: PosedPaths): void;
   /** Let go of the poses a released gizmo drag pinned while its commit was
    *  awaited: for a drag that won't be committed after all (cancelled at a
    *  confirmation), so the bodies show their meshes again. */

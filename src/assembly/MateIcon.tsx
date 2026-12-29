@@ -116,6 +116,15 @@ const PATHS: Record<MateType, ReactNode> = {
       <path d="M8 6.2V1.5" />
     </>
   ),
+  // A ball setting off along a curve. It's solid, where PathIcon's points are
+  // hollow, and there's one arrow: room for a second would cost the curve.
+  path: (
+    <>
+      <circle cx="3.9" cy="11.9" r="2.4" fill="currentColor" />
+      <path d="M4.4 9.5C5.2 5.2 8.6 3.6 14.2 3.6" />
+      <path d={head(14.5, 3.6, 1, 0)} />
+    </>
+  ),
   // A tab held midway between two walls.
   width: (
     <>
@@ -184,6 +193,50 @@ export function RelationIcon({ type, size = 14 }: { type: RelationType; size?: n
       aria-hidden="true"
     >
       {RELATION_PATHS[type]}
+    </svg>
+  );
+}
+
+/** A path: a curve through its points, in the colour of its line in the view.
+ *  The Path mate's icon has a solid ball and an arrow, so the two don't read
+ *  alike. */
+export function PathIcon({ size = 14 }: { size?: number }) {
+  return (
+    <svg
+      className="mate-icon path-icon"
+      width={size}
+      height={size}
+      viewBox="0 0 16 16"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={1.3}
+      strokeLinecap="round"
+      aria-hidden="true"
+    >
+      <path d="M4.7 12.3C10.5 11.5 5.5 4.5 11.3 3.7" strokeDasharray="2 1.8" />
+      <circle cx="3" cy="12.5" r="1.7" />
+      <circle cx="13" cy="3.5" r="1.7" />
+    </svg>
+  );
+}
+
+/** A motion: keys on two tracks, under a playhead. */
+export function MotionIcon({ size = 14 }: { size?: number }) {
+  return (
+    <svg
+      className="mate-icon"
+      width={size}
+      height={size}
+      viewBox="0 0 16 16"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={1.3}
+      strokeLinecap="round"
+      aria-hidden="true"
+    >
+      <path d="M1.5 5.5h13M1.5 11h13M9 1.5v13" />
+      <circle cx="4.5" cy="5.5" r="1.7" fill="currentColor" stroke="none" />
+      <circle cx="12.5" cy="11" r="1.7" fill="currentColor" stroke="none" />
     </svg>
   );
 }

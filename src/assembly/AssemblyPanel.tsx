@@ -5,10 +5,12 @@ import { useEffect, useRef, useState } from "react";
 import { shortcutHint, shortcutName } from "../settings/shortcuts";
 import { EyeIcon, GroundIcon, SuppressIcon } from "../ui/icons";
 import { IssueMark } from "../ui/IssueCard";
-import { MateIcon, RelationIcon } from "./MateIcon";
-import { mateValuesText } from "./mateTypes";
+import { MateIcon, MotionIcon, PathIcon, RelationIcon } from "./MateIcon";
+import { joinedText, mateValuesText, mateTypeName } from "./mateTypes";
 import { animatableDofs } from "./animate";
+import type { ResolvedPath } from "./path";
 import { RELATION_TYPES } from "./relations";
+import { formatValue } from "./solve";
 import type { AssemblyExportKind } from "./exportAssembly";
 import type { AssemblyDoc, Dof, Instance } from "./types";
 import type { SourceState } from "./useAssemblySources";
@@ -36,7 +38,8 @@ interface Props {
   /** Mates the solver couldn't apply, and why. */
   mateProblems: ReadonlyMap<string, string>;
   /** Mates that still work but whose connector was re-found by fingerprint,
-   *  and what to check: an amber ⚠ on the row, as on a timeline feature. */
+   *  and what to check: an amber ⚠ on the row, as on a timeline feature.
+   *  Paths' too, by path id. */
   mateWarnings: ReadonlyMap<string, string>;
   /** Each mate's current values (solved), shown in its row. */
   mateValues: ReadonlyMap<string, Partial<Record<Dof, number>>>;
@@ -71,6 +74,21 @@ interface Props {
   onEditRelation: (id: string) => void;
   onRenameRelation: (id: string, name: string) => void;
   onRemoveRelation: (id: string) => void;
+  /** Each path's curve, or why it has none. */
+  pathCurves: ReadonlyMap<string, ResolvedPath>;
+  editingPathId: string | null;
+  onNewPath: () => void;
+  onEditPath: (id: string) => void;
+  onHoverPath: (id: string | null) => void;
+  onRenamePath: (id: string, name: string) => void;
+  onTogglePath: (id: string) => void;
+  onRemovePath: (id: string) => void;
+  /** The motion the Motion dialog is open on. */
+  openMotionId: string | null;
+  onNewMotion: () => void;
+  onOpenMotion: (id: string, play?: boolean) => void;
+  onRenameMotion: (id: string, name: string) => void;
+  onRemoveMotion: (id: string) => void;
   /** Show the shortcut keys on the buttons (the ? toggle). */
   showShortcuts: boolean;
   /** The side panel is showing (it stays mounted while hidden). */
@@ -163,7 +181,7 @@ function BuildProblems({
   );
 }
 
-type Section = "instances" | "mates" | "relations";
+type Section = "instances" | "mates" | "relations" | "paths" | "motions";
 
 /** A section heading that folds its list away, as Variables' does. */
 function SectionHeading({ open, onToggle, children }: { open: boolean; onToggle: () => void; children: string }) {
@@ -385,7 +403,6 @@ export function AssemblyPanel(p: Props) {
       ) : (
         <div className="tree-list asm-list" ref={mateRows}>
           {assembly.mates.map((m) => {
-            const name = (id: string) => assembly.instances.find((i) => i.id === id)?.name ?? "?";
             const bad = p.mateProblems.get(m.id);
             return (
               <div
@@ -402,7 +419,7 @@ export function AssemblyPanel(p: Props) {
                 onMouseEnter={() => p.onHoverMate(m.id)}
                 onMouseLeave={() => p.onHoverMate(null)}
               >
-                <span className="asm-mate-icon" title={m.type}>
+                <span className="asm-mate-icon" title={mateTypeName(m.type)}>
                   <MateIcon type={m.type} />
                 </span>
                 <span className="asm-name">
@@ -416,7 +433,7 @@ export function AssemblyPanel(p: Props) {
                     {bad
                       ? bad
                       : [
-                          `${name(m.a.instanceId)} ↔ ${name(m.b.instanceId)}`,
+                          joinedText(assembly, m),
                           m.suppressed ? "suppressed" : mateValuesText(m, p.mateValues.get(m.id)),
                         ]
                           .filter(Boolean)
@@ -463,6 +480,13 @@ export function AssemblyPanel(p: Props) {
         open={isOpen("relations")}
         onToggle={() => toggle("relations")}
         reveal={() => reveal("relations")}
+      />
+      <PathsSection {...p} open={isOpen("paths")} onToggle={() => toggle("paths")} reveal={() => reveal("paths")} />
+      <MotionsSection
+        {...p}
+        open={isOpen("motions")}
+        onToggle={() => toggle("motions")}
+        reveal={() => reveal("motions")}
       />
     </>
   );
@@ -552,6 +576,205 @@ function RelationsSection(p: Props & { open: boolean; onToggle: () => void; reve
               </div>
             );
           })}
+        </div>
+      )}
+    </>
+  );
+}
+
+/** Paths: smooth curves through points on the parts, for a Path mate. */
+function PathsSection(p: Props & { open: boolean; onToggle: () => void; reveal: () => void }) {
+  const { assembly } = p;
+  const paths = assembly.paths ?? [];
+  if (p.readOnly && !paths.length) return null;
+  return (
+    <>
+      <div className="parts-header">
+        <SectionHeading open={p.open} onToggle={p.onToggle}>
+          {`Paths (${paths.length})`}
+        </SectionHeading>
+        {!p.readOnly && (
+          <div className="parts-import">
+            <button
+              type="button"
+              className="asm-new-path"
+              title="Draw a smooth curve through points on the parts, for a part to ride: a ball down a chute"
+              disabled={!assembly.instances.length}
+              onClick={() => {
+                p.reveal();
+                p.onNewPath();
+              }}
+            >
+              ＋ Path
+            </button>
+          </div>
+        )}
+      </div>
+      {!p.open ? (
+        <div className="asm-folded" />
+      ) : paths.length === 0 ? (
+        <p className="asm-empty">No paths yet.</p>
+      ) : (
+        <div className="tree-list asm-list">
+          {paths.map((path) => {
+            const r = p.pathCurves.get(path.id);
+            const n = path.waypoints.length;
+            return (
+              <div
+                key={path.id}
+                className={
+                  "solid-row asm-row asm-path-row" +
+                  (p.editingPathId === path.id ? " selected" : "") +
+                  (path.hidden ? " dim" : "")
+                }
+                onClick={p.readOnly ? undefined : () => p.onEditPath(path.id)}
+                onMouseEnter={() => p.onHoverPath(path.id)}
+                onMouseLeave={() => p.onHoverPath(null)}
+              >
+                <span className="asm-mate-icon">
+                  <PathIcon />
+                </span>
+                <span className="asm-name">
+                  <input
+                    className="solid-name"
+                    value={path.name}
+                    readOnly={p.readOnly}
+                    onClick={(e) => e.stopPropagation()}
+                    onChange={(e) => p.onRenamePath(path.id, e.target.value)}
+                  />
+                  <span className={"asm-source" + (r?.problem ? " bad" : "")}>
+                    {r?.problem ??
+                      [
+                        `${n} points`,
+                        path.closed && "closed",
+                        r?.curve && `${formatValue(Math.round(r.curve.length * 10) / 10, false)} mm`,
+                      ]
+                        .filter(Boolean)
+                        .join(" · ")}
+                  </span>
+                </span>
+                <RowIssue
+                  id={path.id}
+                  name={path.name}
+                  kind="Path"
+                  message={r?.problem ?? p.mateWarnings.get(path.id)}
+                />
+                <button
+                  type="button"
+                  className="row-icon"
+                  title={path.hidden ? "Show" : "Hide"}
+                  style={{ opacity: path.hidden ? 0.35 : 1 }}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    p.onTogglePath(path.id);
+                  }}
+                >
+                  <EyeIcon />
+                </button>
+                {!p.readOnly && (
+                  <button
+                    type="button"
+                    className="row-icon"
+                    title="Delete the path, and the mates on it"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      p.onRemovePath(path.id);
+                    }}
+                  >
+                    ✕
+                  </button>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </>
+  );
+}
+
+/** Motions: several mates moving on one clock, to play and export. */
+function MotionsSection(p: Props & { open: boolean; onToggle: () => void; reveal: () => void }) {
+  const { assembly } = p;
+  const motions = assembly.motions ?? [];
+  if (p.readOnly && !motions.length) return null;
+  const movable = assembly.mates.some((m) => !m.suppressed && animatableDofs(assembly, m).length > 0);
+  return (
+    <>
+      <div className="parts-header">
+        <SectionHeading open={p.open} onToggle={p.onToggle}>
+          {`Motions (${motions.length})`}
+        </SectionHeading>
+        {!p.readOnly && (
+          <div className="parts-import">
+            <button
+              type="button"
+              className="asm-new-motion"
+              title={movable ? "Move several mates on one clock, and export it" : "Make a mate that can move first"}
+              disabled={!movable}
+              onClick={() => {
+                p.reveal();
+                p.onNewMotion();
+              }}
+            >
+              ＋ Motion
+            </button>
+          </div>
+        )}
+      </div>
+      {!p.open ? (
+        <div className="asm-folded" />
+      ) : motions.length === 0 ? (
+        <p className="asm-empty">{movable ? "No motions yet." : "Make a mate that can move first."}</p>
+      ) : (
+        <div className="tree-list asm-list">
+          {motions.map((m) => (
+            <div
+              key={m.id}
+              className={"solid-row asm-row asm-motion-row-item" + (p.openMotionId === m.id ? " selected" : "")}
+              onClick={() => p.onOpenMotion(m.id)}
+            >
+              <span className="asm-mate-icon">
+                <MotionIcon />
+              </span>
+              <span className="asm-name">
+                <input
+                  className="solid-name"
+                  value={m.name}
+                  readOnly={p.readOnly}
+                  onClick={(e) => e.stopPropagation()}
+                  onChange={(e) => p.onRenameMotion(m.id, e.target.value)}
+                />
+                <span className="asm-source">
+                  {`${formatValue(m.seconds, true)} s · ${{ once: "once", loop: "loops", bounce: "bounces" }[m.mode]} · ${m.tracks.length} ${m.tracks.length === 1 ? "mate" : "mates"}`}
+                </span>
+              </span>
+              <button
+                type="button"
+                className="row-icon asm-motion-play"
+                title="Play the motion"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  p.onOpenMotion(m.id, true);
+                }}
+              >
+                ▶
+              </button>
+              {!p.readOnly && (
+                <button
+                  type="button"
+                  className="row-icon"
+                  title="Delete the motion"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    p.onRemoveMotion(m.id);
+                  }}
+                >
+                  ✕
+                </button>
+              )}
+            </div>
+          ))}
         </div>
       )}
     </>

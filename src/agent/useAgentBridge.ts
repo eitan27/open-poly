@@ -8,6 +8,7 @@
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type RefObject } from "react";
 import {
   animateMate,
+  animateMotion,
   applyOperation,
   checkInterferenceRead,
   getDocument,
@@ -213,7 +214,10 @@ export function useAgentBridge(deps: BridgeDeps): AgentBridge {
         commit: (next) => deps.assemblyEditRef.current.commit(next),
         readSource: (id) => deps.assemblyEditRef.current.readSource(id),
         settle: (before) => deps.assemblyEditRef.current.settle(before),
-        frameOf: (c) => deps.assemblyEditRef.current.frameOf(c),
+        // The function itself: it also carries the parts' curves (FrameOf).
+        get frameOf() {
+          return deps.assemblyEditRef.current.frameOf;
+        },
         kernel: () => deps.assemblyEditRef.current.kernel?.() ?? null,
       },
       getViewport: () => viewApiRef.current,
@@ -256,6 +260,8 @@ export function useAgentBridge(deps: BridgeDeps): AgentBridge {
           return screenshot(ctx, { view: q.view, fit: q.fit ?? true });
         case "animateMate":
           return animateMate(ctx, q);
+        case "animateMotion":
+          return animateMotion(ctx, q);
         case "checkInterference":
           return checkInterferenceRead(ctx, q); // async — the bridge awaits handler results
       }

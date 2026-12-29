@@ -236,7 +236,8 @@ describe("valuesForPose (dragging along a mate)", () => {
   const cb = frame([3, 4, 5], [1, 0, 0]);
   const ta = translation([10, -20, 30]);
 
-  for (const type of Object.keys(MATE_DOFS) as MateType[]) {
+  // A path mate's value is measured along its path: see pathMate.test.ts.
+  for (const type of (Object.keys(MATE_DOFS) as MateType[]).filter((t) => t !== "path")) {
     it(`round-trips a ${type} mate's values`, () => {
       const v = { tx: 7, ty: -3, tz: 12, rx: 20, ry: -35, rz: 50 };
       const want = Object.fromEntries(MATE_DOFS[type].map((d) => [d, v[d]]));

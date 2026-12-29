@@ -27,7 +27,7 @@ export interface Instance {
   color?: number;
 }
 
-export type MateType = "fastened" | "revolute" | "slider" | "cylindrical" | "planar" | "ball" | "width";
+export type MateType = "fastened" | "revolute" | "slider" | "cylindrical" | "planar" | "ball" | "width" | "path";
 
 /** A mate's free degrees of freedom, in the frame of its first connector:
  *  translations along and rotations about that frame's axes. */
@@ -56,7 +56,9 @@ export interface Mate {
   type: MateType;
   /** The two sides. Which is "parent" is the solver's business (it orients
    *  each mate as it reaches it from a grounded instance); values are always
-   *  `b` relative to `a`. */
+   *  `b` relative to `a`. A path mate's `a` is the path itself: it holds
+   *  PATH_SIDE (path.ts), which names no instance, and `b` is the part that
+   *  rides it. */
   a: MateConnector;
   b: MateConnector;
   /** One value per free DOF (see MATE_DOFS), as text — millimetres, or
@@ -70,6 +72,102 @@ export interface Mate {
   /** Quarter turns of `b` about Z (0–3), for orienting a fastened part. */
   turns?: number;
   suppressed?: boolean;
+  /** Path mates only. The AssemblyPath `b` rides. */
+  pathId?: string;
+  /** Path mates: "keep" only moves the part along the path; "follow" (absent)
+   *  also turns it, its connector's Z along the direction of travel. */
+  orient?: "follow" | "keep";
+  /** Path mates: the value and its limits are percent of the path's length,
+   *  so they survive the path getting longer or shorter. Absent = mm. */
+  percent?: boolean;
+}
+
+/** A curve of a part, that a stretch of a path runs along. */
+export interface PathCurveRef {
+  /** `sketch`: the open run of sketch lines, arcs and splines that `entityId`
+   *  is part of. `edge`: the chain of edges the named one is part of. */
+  kind: "sketch" | "edge";
+  sketchId?: string;
+  entityId?: string;
+  name?: string;
+  /** Fingerprint: the middle of the curve, in part coordinates. */
+  center?: [number, number, number];
+}
+
+/** A point a path goes through: a connector on some instance. The path leaves
+ *  it along the connector's Z. */
+export interface PathWaypoint extends MateConnector {
+  /** Travel along −Z instead. */
+  reverse?: boolean;
+  /** Ignore the connector's Z: head so the path runs smoothly through the
+   *  waypoints either side. */
+  smooth?: boolean;
+  /** How far the path holds the waypoint's direction: scales its tangent, as
+   *  an expression. Absent = 1; 0 leaves it straight for the next waypoint. */
+  tension?: string;
+  /** The stretch from here to the next waypoint runs along this curve, a part's
+   *  own; both waypoints must be on that part. */
+  curve?: PathCurveRef;
+}
+
+/** A smooth curve through waypoints on the assembly's parts, for a path mate.
+ *  It is rebuilt from where the parts are, so it moves and bends with them. */
+export interface AssemblyPath {
+  id: string;
+  /** "Path 1" — editable. */
+  name: string;
+  waypoints: PathWaypoint[];
+  closed?: boolean;
+  /** Not drawn; path mates on it still work. */
+  hidden?: boolean;
+}
+
+/** How a value gets from one key to the next. "gravity" is for the distance
+ *  along a path: the part falls or rolls along it, and the time it takes comes
+ *  out of that. */
+export type Ease = "linear" | "in" | "out" | "inOut" | "hold" | "gravity";
+
+export interface MotionKey {
+  /** Seconds from the start of the motion. */
+  t: number;
+  /** An expression, which may name the assembly's variables. */
+  value: string;
+  /** From this key to the next. Absent = linear. */
+  ease?: Ease;
+  /** With a gravity ease: how the part goes, which sets how much of gravity's
+   *  pull speeds it along. Absent = "solid". */
+  roll?: "solid" | "hollow" | "slide";
+}
+
+/** One mate DOF over a motion. */
+export interface MotionTrack {
+  mateId: string;
+  dof: Dof;
+  /** In order of time. Empty when it repeats another track. */
+  keys: MotionKey[];
+  /** Do what `mateId`'s track does, `delay` seconds later — the next ball on
+   *  the same path. In a looping motion it wraps round. */
+  repeat?: { mateId: string; dof: Dof; delay: number };
+}
+
+/** When an instance shows during a motion. */
+export interface MotionVisibility {
+  instanceId: string;
+  /** In order of time; before the first key it shows. */
+  keys: { t: number; visible: boolean }[];
+}
+
+/** A saved clip: several mates moving on one clock. */
+export interface Motion {
+  id: string;
+  /** "Motion 1" — editable. */
+  name: string;
+  seconds: number;
+  mode: "once" | "loop" | "bounce";
+  /** Playback speed: 0.25 is quarter-speed slow motion. Absent = 1. */
+  speed?: number;
+  tracks: MotionTrack[];
+  visibility?: MotionVisibility[];
 }
 
 export type RelationType = "gear" | "rack" | "screw";
@@ -107,4 +205,7 @@ export interface AssemblyDoc {
   variables: Variable[];
   /** Absent in assemblies saved before relations, and while there are none. */
   relations?: Relation[];
+  /** Absent likewise. */
+  paths?: AssemblyPath[];
+  motions?: Motion[];
 }

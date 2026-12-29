@@ -3,7 +3,7 @@
 // toolbar both read this.
 import type { ShortcutId } from "../settings/shortcuts";
 import { formatValue, isDriven, isRotation, MATE_DOFS } from "./solve";
-import type { Dof, Mate, MateType } from "./types";
+import type { AssemblyDoc, Dof, Mate, MateType } from "./types";
 
 export const MATE_TYPES: { type: MateType; label: string; title: string; key: ShortcutId }[] = [
   { type: "fastened", label: "Fastened", title: "Fixed together: no motion", key: "asm.mateFastened" },
@@ -38,10 +38,23 @@ export const MATE_TYPES: { type: MateType; label: string; title: string; key: Sh
     title: "Centres one part between two faces of another: a tab in a slot. Pick two faces on each part.",
     key: "asm.mateWidth",
   },
+  {
+    type: "path",
+    label: "Path",
+    title: "Assign a part to move along a path",
+    key: "asm.matePath",
+  },
 ];
 
-/** A free DOF's name in the UI, with its unit. */
-export function dofLabel(type: MateType, d: Dof): string {
+/** What a mate of `type` is called in full: "Slider mate", "Path mate". */
+export function mateTypeName(type: MateType): string {
+  return `${MATE_TYPES.find((t) => t.type === type)!.label} mate`;
+}
+
+/** A free DOF's name in the UI, with its unit. A path mate's distance can be
+ *  in percent. */
+export function dofLabel(type: MateType, d: Dof, percent?: boolean): string {
+  if (type === "path") return percent ? "Along path (%)" : "Along path (mm)";
   if (type === "ball") return `Turn ${d[1].toUpperCase()} (°)`;
   if (d === "rz") return "Angle (°)";
   if (d === "tz") return "Distance (mm)";
@@ -52,7 +65,7 @@ export function dofLabel(type: MateType, d: Dof): string {
  *  mate with several of a kind "x 3 mm · y 4 mm · 30°". A value set by an
  *  expression shows it: "lift = 25 mm". Empty for a mate with no free DOFs. */
 export function mateValuesText(
-  mate: Pick<Mate, "type" | "values">,
+  mate: Pick<Mate, "type" | "values" | "percent">,
   values: Partial<Record<Dof, number>> | undefined,
 ): string {
   const dofs = MATE_DOFS[mate.type];
@@ -60,9 +73,18 @@ export function mateValuesText(
   return dofs
     .map((d) => {
       const v = values?.[d] ?? 0;
-      const amount = isRotation(d) ? `${formatValue(v, true)}°` : `${formatValue(v, false)} mm`;
+      const amount = isRotation(d)
+        ? `${formatValue(v, true)}°`
+        : `${formatValue(v, false)}${mate.percent ? "%" : " mm"}`;
       const shown = isDriven(mate, d) ? `${mate.values![d]!.trim()} = ${amount}` : amount;
       return several(d) ? `${d[1]} ${shown}` : shown;
     })
     .join(" · ");
+}
+
+/** What a mate joins, in words: "Base ↔ Arm", or "Ball on Path 1". */
+export function joinedText(a: AssemblyDoc, m: Mate): string {
+  const part = (id: string) => a.instances.find((i) => i.id === id)?.name ?? "?";
+  if (m.type === "path") return `${part(m.b.instanceId)} on ${a.paths?.find((p) => p.id === m.pathId)?.name ?? "?"}`;
+  return `${part(m.a.instanceId)} ↔ ${part(m.b.instanceId)}`;
 }

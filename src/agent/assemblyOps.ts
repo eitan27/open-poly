@@ -31,6 +31,7 @@ import {
   anchorsOf,
   connectorRefByName,
   midplaneShape,
+  resolveConnector,
   type ConnectorRef,
   type ConnectorShape,
 } from "../assembly/frames";
@@ -40,14 +41,17 @@ import { MATE_DOFS, solve, type Solution } from "../assembly/solve";
 import { alignRelation, gearOfIn, gearRelationValue, rackRelationValue, type GearGeom } from "../assembly/gearMesh";
 import { placeRack, RACK_PLACED_TOL, rackOffBy, rackTravelLimits, withTravelLimits } from "../assembly/rackPlace";
 import { planLoopInput } from "../assembly/loopInput";
-import type { AssemblyDoc, Dof, Mat4, Mate, MateConnector, Relation } from "../assembly/types";
+import type { AssemblyDoc, Dof, Mate, MateConnector, Relation } from "../assembly/types";
 import type { SourcePart, SourceState } from "../assembly/useAssemblySources";
 import type { ShapeMeshPayload } from "../kernel/types";
 import { placedBoundsOf, type AssemblyAgentState } from "./assemblySummary";
 import type { ConnectorSpec, Operation } from "./operations";
+import { PATH_SIDE, type FrameOf } from "../assembly/path";
+import { inUnit, removePaths } from "../assembly/paths";
+import { convertKeys, removeMotions } from "../assembly/motions";
 
-type Planned<T> = T | { error: string };
-const fail = (error: string) => ({ error });
+export type Planned<T> = T | { error: string };
+export const fail = (error: string) => ({ error });
 
 /** The parts of `source` an insert places: all, or the ids asked for. */
 function partsToInsert(source: SourceState, docId: string, partIds?: string[]): Planned<SourcePart[]> {
@@ -107,19 +111,21 @@ export function planGround(
   return updateInstance(base, inst.id, { grounded: op.grounded ?? true });
 }
 
-/** The mesh of an instance's part, if it has loaded. */
-function meshOf(state: AssemblyAgentState, instanceId: string): ShapeMeshPayload | undefined {
+/** An instance's part, if it has loaded. */
+export function partOf(state: AssemblyAgentState, instanceId: string): SourcePart | undefined {
   const inst = state.assembly.instances.find((i) => i.id === instanceId);
   const src = inst ? state.sources.get(inst.source.docId) : undefined;
-  return src?.status === "ready" ? src.parts.find((p) => p.partId === inst!.source.partId)?.mesh : undefined;
+  return src?.status === "ready" ? src.parts.find((p) => p.partId === inst!.source.partId) : undefined;
 }
+const meshOf = (state: AssemblyAgentState, instanceId: string): ShapeMeshPayload | undefined =>
+  partOf(state, instanceId)?.mesh;
 
 /** One side of a mate, from its spec: the named entity resolved on the
  *  instance's part, with its fingerprint. */
-function connectorOf(
+export function connectorOf(
   state: AssemblyAgentState,
   spec: ConnectorSpec,
-  side: "a" | "b",
+  side: string,
   width: boolean,
 ): Planned<MateConnector> {
   const inst = state.assembly.instances.find((i) => i.id === spec.instanceId);
@@ -166,9 +172,14 @@ export function planMate(
   op: Extract<Operation, { op: "addMate" }>,
   genId: () => string,
 ): Planned<{ assembly: AssemblyDoc; id: string }> {
-  if (op.a.instanceId === op.b.instanceId) return fail("A mate joins two different instances.");
+  const onPath = op.type === "path";
+  const bad0 = pathFieldsProblem(state.assembly, op.type, op, op.pathId);
+  if (bad0) return fail(bad0);
+  if (!onPath && !op.a) return fail(`a: a ${op.type} mate needs both sides.`);
+  if (onPath && op.a) return fail("A path mate has no a: give pathId, and the part that rides it as b.");
+  if (op.a?.instanceId === op.b.instanceId) return fail("A mate joins two different instances.");
   const width = op.type === "width";
-  const a = connectorOf(state, op.a, "a", width);
+  const a = op.a ? connectorOf(state, op.a, "a", width) : PATH_SIDE;
   if ("error" in a) return a;
   const b = connectorOf(state, op.b, "b", width);
   if ("error" in b) return b;
@@ -181,6 +192,9 @@ export function planMate(
     type: op.type,
     a,
     b,
+    ...(onPath ? { pathId: op.pathId } : {}),
+    ...(onPath && (op.orient ?? defaultOrient(state, b)) === "keep" ? { orient: "keep" as const } : {}),
+    ...(onPath && op.percent ? { percent: true } : {}),
     ...(op.values && Object.keys(op.values).length ? { values: op.values } : {}),
     ...(op.limits && Object.keys(op.limits).length ? { limits: op.limits } : {}),
     ...(op.flip ? { flip: true } : {}),
@@ -197,13 +211,15 @@ export function planDelete(state: AssemblyAgentState, id: string): Planned<Assem
   if (a.instances.some((i) => i.id === id)) return removeInstances(a, [id]);
   if (a.mates.some((m) => m.id === id)) return removeMates(a, [id]);
   if (a.relations?.some((r) => r.id === id)) return removeRelations(a, [id]);
-  return fail(`No instance, mate or relation "${id}" — ids are in get_scene_summary.`);
+  if (a.paths?.some((p) => p.id === id)) return removePaths(a, [id]);
+  if (a.motions?.some((m) => m.id === id)) return removeMotions(a, [id]);
+  return fail(`No instance, mate, relation, path or motion "${id}" — ids are in get_scene_summary.`);
 }
 
 export function planSetMateValue(
   state: AssemblyAgentState,
   op: Extract<Operation, { op: "setMateValue" }>,
-  frameOf: (c: MateConnector) => Mat4 | string,
+  frameOf: FrameOf,
 ): Planned<AssemblyDoc> {
   const a = state.solution ? keepSolved(state.assembly, state.solution) : state.assembly;
   if (!a.mates.some((m) => m.id === op.mateId))
@@ -224,7 +240,7 @@ export function planAddRelation(
   state: AssemblyAgentState,
   op: Extract<Operation, { op: "addRelation" }>,
   genId: () => string,
-  frameOf: (c: MateConnector) => Mat4 | string,
+  frameOf: FrameOf,
 ): Planned<{ assembly: AssemblyDoc; id: string; note?: string }> {
   const bad = relationEndsProblem(state.assembly, op.type, op.driver, op.driven);
   if (bad) return fail(bad);
@@ -345,6 +361,28 @@ function notFreeIn(type: Mate["type"], ...recs: (Partial<Record<Dof, unknown>> |
     : null;
 }
 
+/** Why a mate of `type` can't have these path fields, or null when it can. */
+function pathFieldsProblem(
+  a: AssemblyDoc,
+  type: Mate["type"],
+  given: Pick<Mate, "orient" | "percent" | "pathId">,
+  pathId: string | undefined,
+): string | null {
+  if (type !== "path")
+    return given.pathId !== undefined || given.orient !== undefined || given.percent !== undefined
+      ? `pathId, orient and percent are only for a path mate, not a ${type} one.`
+      : null;
+  if (!pathId) return "A path mate needs pathId: make the path with add_path first.";
+  return a.paths?.some((p) => p.id === pathId) ? null : `No path "${pathId}" — ids are in get_scene_summary's paths.`;
+}
+
+/** A ball's centre or a vertex has no direction to turn along the path. */
+function defaultOrient(state: AssemblyAgentState, b: MateConnector): Mate["orient"] {
+  const mesh = meshOf(state, b.instanceId);
+  const kind = mesh && resolveConnector(mesh, b.ref)?.shape.kind;
+  return kind === "sphere" || kind === "point" ? "keep" : "follow";
+}
+
 /** Why a relation of `type` can't join these ends, or null when it can. */
 function relationEndsProblem(
   a: AssemblyDoc,
@@ -407,7 +445,13 @@ export function planEditMate(
     }
     return cur;
   };
-  const a = side(op.a, old.a, "a");
+  const onPath = type === "path";
+  const pathId = op.pathId ?? old.pathId;
+  const badPath = pathFieldsProblem(base, type, op, pathId);
+  if (badPath) return fail(badPath);
+  if (onPath && op.a) return fail("A path mate has no a: give pathId, and the part that rides it as b.");
+  if (!onPath && old.type === "path" && !op.a) return fail(`a: a ${type} mate needs both sides; give a too.`);
+  const a = onPath ? PATH_SIDE : side(op.a, old.a, "a");
   if ("error" in a) return a;
   const b = side(op.b, old.b, "b");
   if ("error" in b) return b;
@@ -419,29 +463,57 @@ export function planEditMate(
   const dropped = [...new Set([...Object.keys(old.values ?? {}), ...Object.keys(old.limits ?? {})] as Dof[])].filter(
     (d) => !free.includes(d),
   );
-  const values = merged(old.values, op.values, free);
-  const limits = merged(old.limits, op.limits, free);
+  const percent = op.percent ?? old.percent;
+  // Its value, limits and keys as they stand are in the old unit.
+  const length = old.type === "path" && onPath ? state.solution?.paths.get(pathId!)?.curve?.length : undefined;
+  const switched = !!length && !old.percent !== !percent;
+  const convert = (t: string) => (switched ? inUnit(t, old.percent, percent, length) : t);
+  const { values: oldValues, limits: oldLimits } = old;
+  const tz = oldLimits?.tz;
+  const values = merged(
+    oldValues?.tz !== undefined ? { ...oldValues, tz: convert(oldValues.tz) } : oldValues,
+    op.values,
+    free,
+  );
+  const limits = merged(
+    tz
+      ? {
+          ...oldLimits,
+          tz: {
+            ...(tz.min !== undefined ? { min: convert(tz.min) } : {}),
+            ...(tz.max !== undefined ? { max: convert(tz.max) } : {}),
+          },
+        }
+      : oldLimits,
+    op.limits,
+    free,
+  );
   const flip = op.flip ?? !!old.flip;
   const turns = op.turns ?? old.turns ?? 0;
-  const { values: _v, limits: _l, flip: _f, turns: _t, ...rest } = old;
+  const orient = op.orient ?? (old.type === "path" ? old.orient : onPath ? defaultOrient(state, b) : undefined);
+  const { values: _v, limits: _l, flip: _f, turns: _t, pathId: _p, orient: _o, percent: _pc, ...rest } = old;
   const mate: Mate = {
     ...rest,
     type,
     name: op.name ?? old.name,
     a,
     b,
+    ...(onPath ? { pathId } : {}),
+    ...(onPath && orient === "keep" ? { orient } : {}),
+    ...(onPath && percent ? { percent } : {}),
     ...(values ? { values } : {}),
     ...(limits ? { limits } : {}),
     ...(flip ? { flip: true } : {}),
     ...(turns ? { turns } : {}),
   };
-  return { assembly: updateMate(base, mate), dropped };
+  const next = updateMate(base, mate);
+  return { assembly: switched ? convertKeys(next, mate.id, convert) : next, dropped };
 }
 
 export function planEditRelation(
   state: AssemblyAgentState,
   op: Extract<Operation, { op: "editRelation" }>,
-  frameOf: (c: MateConnector) => Mat4 | string,
+  frameOf: FrameOf,
 ): Planned<{ assembly: AssemblyDoc; note?: string }> {
   const base = state.solution ? keepSolved(state.assembly, state.solution) : state.assembly;
   const old = base.relations?.find((r) => r.id === op.relationId);

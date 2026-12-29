@@ -31,10 +31,14 @@ import { loopOf, planLoopInput } from "./loopInput";
 import { connectorGlyph, pointGlyph } from "./glyph";
 import type { MateDialogProps } from "./MateDialog";
 import { MATE_TYPES } from "./mateTypes";
+import { resolveCurve } from "./partCurves";
+import { PATH_SIDE, toDistance, type Cubic, type FrameOf } from "./path";
+import { convertKeys } from "./motions";
+import { addPath, inUnit, pathsOf, updatePath } from "./paths";
 import { applyPoint, IDENTITY, meshBounds, multiply } from "./placement";
 import { phaseToCurrentPose, setMateValue as setMateValueIn } from "./relations";
 import { invertRigid, MATE_DOFS, solve, type Solution } from "./solve";
-import type { AssemblyDoc, Dof, Mat4, Mate, MateConnector, MateType } from "./types";
+import type { AssemblyDoc, AssemblyPath, Dof, Mat4, Mate, MateConnector, MateType, PathCurveRef } from "./types";
 import type { SourceState } from "./useAssemblySources";
 
 interface Draft {
@@ -45,6 +49,11 @@ interface Draft {
   limits: Partial<Record<Dof, { min?: string; max?: string }>>;
   flip: boolean;
   turns: number;
+  /** Path mates (`b` is the part that rides): the path, whether the part turns
+   *  with it, and whether its distance is in percent. */
+  pathId?: string;
+  orient?: Mate["orient"];
+  percent?: boolean;
 }
 
 interface Session {
@@ -75,7 +84,8 @@ const sideOf = (d: Draft, c: MateConnector | undefined): MateConnector | undefin
   return rest;
 };
 const draftMate = (d: Draft, id: string, name: string): Mate | null => {
-  const a = sideOf(d, d.a);
+  const onPath = d.type === "path";
+  const a = onPath ? d.pathId && PATH_SIDE : sideOf(d, d.a);
   const b = sideOf(d, d.b);
   return a && b
     ? {
@@ -87,9 +97,18 @@ const draftMate = (d: Draft, id: string, name: string): Mate | null => {
         ...(Object.keys(d.values).length ? { values: d.values } : {}),
         ...(Object.keys(d.limits).length ? { limits: d.limits } : {}),
         ...(d.flip ? { flip: true } : {}),
-        ...(d.turns ? { turns: d.turns } : {}),
+        ...(d.turns && !onPath ? { turns: d.turns } : {}),
+        ...(onPath ? { pathId: d.pathId } : {}),
+        ...(onPath && d.orient === "keep" ? { orient: "keep" } : {}),
+        ...(onPath && d.percent ? { percent: true } : {}),
       }
     : null;
+};
+/** `d` as a path mate: the part already picked rides the path, and the only
+ *  path there is is taken. */
+const asPathDraft = (d: Draft, a: AssemblyDoc | null): Draft => {
+  const paths = a ? pathsOf(a) : [];
+  return { ...d, type: "path", b: d.b ?? d.a, pathId: d.pathId ?? (paths.length === 1 ? paths[0].id : undefined) };
 };
 
 /** A mate that a drag can move along: the instance's driving mate and both
@@ -109,11 +128,21 @@ export function useMates({
   setAssembly,
   sources,
   genId,
+  pathDraft,
+  pathListening = false,
+  onNewPath,
 }: {
   assembly: AssemblyDoc | null;
   setAssembly: (a: AssemblyDoc, coalesceKey?: string) => void;
   sources: ReadonlyMap<string, SourceState>;
   genId: () => string;
+  /** The path open in the Path dialog, as it stands (usePaths.ts): shown, with
+   *  the mates on it, before it's committed. */
+  pathDraft?: AssemblyPath | null;
+  /** The Path dialog's next click names a point: show where it could land. */
+  pathListening?: boolean;
+  /** Make a path for the mate being made, then come back (resumeWithPath). */
+  onNewPath?: () => void;
 }) {
   const [session, setSession] = useState<Session | null>(null);
   /** An edit waiting for the user's Continue: it clears an expression a typed
@@ -132,10 +161,23 @@ export function useMates({
 
   // Connector shapes, kept while the part's mesh is the same object.
   const shapeCache = useRef(new Map<string, { mesh: unknown; shape: ConnectorShape | null; rematched: boolean }>());
-  const partMesh = (a: AssemblyDoc, instanceId: string) => {
+  const partOf = (a: AssemblyDoc, instanceId: string) => {
     const inst = a.instances.find((i) => i.id === instanceId);
     const src = inst ? sources.get(inst.source.docId) : undefined;
-    return src?.status === "ready" ? src.parts.find((p) => p.partId === inst!.source.partId)?.mesh : undefined;
+    return src?.status === "ready" ? src.parts.find((p) => p.partId === inst!.source.partId) : undefined;
+  };
+  const partMesh = (a: AssemblyDoc, instanceId: string) => partOf(a, instanceId)?.mesh;
+  // The curves paths follow, likewise.
+  const curveCache = useRef(new Map<string, { mesh: unknown; curve: ReturnType<typeof resolveCurve> }>());
+  const partCurve = (a: AssemblyDoc, instanceId: string, ref: PathCurveRef) => {
+    const part = partOf(a, instanceId);
+    if (!part) return undefined;
+    const key = `${instanceId}|${JSON.stringify(ref)}`;
+    const hit = curveCache.current.get(key);
+    if (hit && hit.mesh === part.mesh) return hit.curve;
+    const curve = resolveCurve(part, ref);
+    curveCache.current.set(key, { mesh: part.mesh, curve });
+    return curve;
   };
   /** A connector ref resolved on its part's mesh, and whether it had to be
    *  re-found by its fingerprint (its name gone after an edit to the part). */
@@ -161,9 +203,8 @@ export function useMates({
     const q = refShape(a, c.instanceId, c.ref2);
     return q && midplaneShape(p, q);
   };
-  const frameFor =
-    (a: AssemblyDoc) =>
-    (c: MateConnector): Mat4 | string => {
+  const frameFor = (a: AssemblyDoc): FrameOf => {
+    const frame: FrameOf = (c: MateConnector): Mat4 | string => {
       const shape = shapeOf(a, c);
       const name = a.instances.find((i) => i.id === c.instanceId)?.name ?? "a removed instance";
       if (shape === undefined) return `${name}'s part isn't available.`;
@@ -178,15 +219,25 @@ export function useMates({
         return `Bad offset on ${name}: ${(e as Error).message}`;
       }
     };
+    frame.curve = (instanceId, ref): Cubic[] | string => {
+      const c = partCurve(a, instanceId, ref);
+      return c === undefined ? "its part isn't available." : typeof c === "string" ? c : c.cubics;
+    };
+    return frame;
+  };
 
   // What the viewport shows: the assembly, with the mate being made applied.
   const display = useMemo(() => {
+    if (assembly && pathDraft)
+      return pathsOf(assembly).some((p) => p.id === pathDraft.id)
+        ? updatePath(assembly, pathDraft)
+        : addPath(assembly, pathDraft);
     if (!assembly || !session) return assembly;
     const existing = session.editingId ? assembly.mates.find((m) => m.id === session.editingId) : undefined;
     const m = draftMate(session.draft, existing?.id ?? DRAFT_ID, existing?.name ?? "");
     if (!m) return assembly;
     return existing ? updateMate(assembly, m) : addMate(assembly, m);
-  }, [assembly, session]);
+  }, [assembly, session, pathDraft]);
 
   const solution = useMemo<Solution | null>(
     () => (display ? solve(display, frameFor(display)) : null),
@@ -199,7 +250,14 @@ export function useMates({
   const warnings = useMemo(
     () =>
       display
-        ? connectorWarnings(display, (instanceId, ref) => !!resolveRef(display, instanceId, ref)?.rematched)
+        ? connectorWarnings(
+            display,
+            (instanceId, ref) => !!resolveRef(display, instanceId, ref)?.rematched,
+            (instanceId, ref) => {
+              const c = partCurve(display, instanceId, ref);
+              return typeof c === "object" && c.rematched;
+            },
+          )
         : new Map<string, string>(),
     // resolveRef reads `sources` through partMesh.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -218,8 +276,8 @@ export function useMates({
   const lastType = useRef<MateType>("fastened");
   const fresh = (type: MateType, made = 0): Session => ({
     editingId: null,
-    draft: blank(type),
-    armed: 0,
+    draft: type === "path" ? asPathDraft(blank(type), assembly) : blank(type),
+    armed: type === "path" ? 1 : 0,
     message: null,
     made,
   });
@@ -278,6 +336,10 @@ export function useMates({
         limits: m.limits ?? {},
         flip: !!m.flip,
         turns: m.turns ?? 0,
+        pathId: m.pathId,
+        orient: m.orient,
+        percent: m.percent,
+        ...(m.type === "path" ? { a: undefined } : {}),
       },
       armed: null,
       message: null,
@@ -314,17 +376,15 @@ export function useMates({
     return s;
   };
 
-  /** What a click on `picked` does to the session: fills the armed slot (a
-   *  width mate's two faces one at a time), or says why it can't. */
-  const step = (a: AssemblyDoc, session: Session, picked: Selection | null): Session => {
-    if (session.armed === null) return session;
-    if (!picked || (picked.kind !== "face" && picked.kind !== "edge" && picked.kind !== "vertex")) return session;
+  /** The connector a click on `picked` names: null when nothing can anchor
+   *  there, undefined when its part isn't loaded. */
+  const connectorAt = (a: AssemblyDoc, picked: Selection & { kind: "face" | "edge" | "vertex" }) => {
     const mesh = partMesh(a, picked.featureId);
-    if (!mesh) return session;
+    if (!mesh) return undefined;
     // A vertex pick is a point in the view, where the part is drawn placed:
     // back into the part's own coordinates, where its mesh is.
     const place = solution?.placements.get(picked.featureId) ?? IDENTITY;
-    const c = connectorRefOf(
+    return connectorRefOf(
       mesh,
       picked.kind === "face"
         ? { kind: "face", faceId: picked.faceId }
@@ -332,8 +392,27 @@ export function useMates({
           ? { kind: "edge", edgeId: picked.edgeId }
           : { kind: "vertex", point: applyPoint(invertRigid(place), picked.point) },
     );
+  };
+
+  /** What a click on `picked` does to the session: fills the armed slot (a
+   *  width mate's two faces one at a time), or says why it can't. */
+  const step = (a: AssemblyDoc, session: Session, picked: Selection | null): Session => {
+    if (session.armed === null) return session;
+    if (!picked || (picked.kind !== "face" && picked.kind !== "edge" && picked.kind !== "vertex")) return session;
+    const c = connectorAt(a, picked);
+    if (c === undefined) return session;
     if (!c)
       return { ...session, message: "That can't anchor a mate. Pick a flat face, a round wall, an edge or a vertex." };
+    if (session.draft.type === "path") {
+      // A ball only moves along unless told to turn: nothing on it says which
+      // way it faces.
+      const draft: Draft = {
+        ...session.draft,
+        b: { instanceId: picked.featureId, ref: c.ref, anchor: "center" },
+        orient: c.shape.kind === "sphere" || c.shape.kind === "point" ? "keep" : undefined,
+      };
+      return { ...session, draft, armed: null, message: null };
+    }
     const slot = session.armed;
     const other = slot === 0 ? session.draft.b : session.draft.a;
     if (other?.instanceId === picked.featureId)
@@ -373,7 +452,12 @@ export function useMates({
       // starts the next mate (same type) from that face.
       if (ready(session) && picked && (picked.kind === "face" || picked.kind === "edge" || picked.kind === "vertex")) {
         const next = make(assembly, session);
-        if (next) setSession(step(next, fresh(session.draft.type, session.made + 1), picked));
+        if (next) {
+          const again = fresh(session.draft.type, session.made + 1);
+          // The next ball goes on the same path.
+          if (session.draft.pathId) again.draft.pathId = session.draft.pathId;
+          setSession(step(next, again, picked));
+        }
       }
       return true; // the dialog owns clicks while open
     }
@@ -381,11 +465,17 @@ export function useMates({
     return true;
   };
 
+  const lengthOf = (pathId: string | undefined) => (pathId ? solution?.paths.get(pathId)?.curve?.length : undefined);
+
   /** Commit the session's mate; the assembly it leads to (null if incomplete). */
   const make = (a: AssemblyDoc, s: Session): AssemblyDoc | null => {
     const existing = s.editingId ? a.mates.find((m) => m.id === s.editingId) : undefined;
     const m = draftMate(s.draft, existing?.id ?? genId(), existing?.name ?? nextMateName(a, s.draft.type));
     if (!m) return null;
+    // Motions key its distance along the path in its unit: they change with it.
+    const length = lengthOf(m.pathId);
+    if (existing?.type === "path" && length && !existing.percent !== !m.percent)
+      a = convertKeys(a, m.id, (t) => inUnit(t, existing.percent, m.percent, length));
     // A mate's name follows its type until the user renames it.
     if (existing && existing.type !== m.type && /^\w+ \d+$/.test(existing.name)) m.name = nextMateName(a, m.type);
     // Values typed into a mate in a loop group drive it (loopInput.ts): the
@@ -461,13 +551,16 @@ export function useMates({
    *  `glyph` sides get a frame marker; `pick` sides highlight their faces (the
    *  dialog's raw slots, so a width mate's half-picked face shows too). */
   const shown = useMemo(() => {
-    if (session) {
+    if (session && !pathDraft) {
       const d = session.draft;
+      if (d.type === "path") return { type: d.type, glyph: [d.b], pick: [d.b] };
       return { type: d.type, glyph: [sideOf(d, d.a), sideOf(d, d.b)], pick: [d.a, d.b] };
     }
     const m = hoveredMateId ? display?.mates.find((x) => x.id === hoveredMateId) : undefined;
-    return m ? { type: m.type, glyph: [m.a, m.b], pick: [m.a, m.b] } : null;
-  }, [session, hoveredMateId, display]);
+    if (!m) return null;
+    const sides = m.type === "path" ? [m.b] : [m.a, m.b];
+    return { type: m.type, glyph: sides, pick: sides };
+  }, [session, hoveredMateId, display, pathDraft]);
 
   /** Markers sized to the assembly: a quarter of its largest part. */
   const glyphSize = useMemo(() => {
@@ -484,7 +577,7 @@ export function useMates({
   // The face, edge or vertex under the pointer, while a slot is listening for
   // a pick (else null, so hovering doesn't re-render anything).
   const [hovered, setHovered] = useState<Selection | null>(null);
-  const listening = !!session && session.armed !== null;
+  const listening = pathListening || (!!session && session.armed !== null);
   const listeningRef = useRef(listening);
   listeningRef.current = listening;
   const hoverPick = (sel: Selection | null) => setHovered(listeningRef.current ? sel : null);
@@ -592,9 +685,37 @@ export function useMates({
     };
   };
 
+  /** `d` in percent of its path or in mm, plain numbers converted so the part
+   *  stays where it is. Expressions are left as they're written. */
+  const draftIn = (d: Draft, percent: boolean): Draft => {
+    const length = lengthOf(d.pathId);
+    const convert = (t: string | undefined) => (length && t ? inUnit(t, d.percent, percent, length) : t);
+    const { tz } = d.limits;
+    return {
+      ...d,
+      percent,
+      ...(d.values.tz === undefined ? {} : { values: { ...d.values, tz: convert(d.values.tz) } }),
+      ...(tz
+        ? {
+            limits: {
+              ...d.limits,
+              tz: {
+                ...(tz.min === undefined ? {} : { min: convert(tz.min) }),
+                ...(tz.max === undefined ? {} : { max: convert(tz.max) }),
+              },
+            },
+          }
+        : {}),
+    };
+  };
+
+  /** Back from making a path for the open mate: put it on it. */
+  const resumeWithPath = (pathId: string) => patch((d) => ({ ...d, pathId }));
+
+  // Making a path for the mate: its dialog steps aside until that's done.
   const problem = session && solution ? solution.problems.get(session.editingId ?? DRAFT_ID) : undefined;
   const dialog: MateDialogProps | null =
-    session && assembly
+    session && assembly && !pathDraft
       ? {
           editing: session.editingId !== null,
           type: session.draft.type,
@@ -602,7 +723,16 @@ export function useMates({
             lastType.current = type;
             setSession((s) => {
               if (!s) return s;
+              if (type === "path") {
+                const draft = asPathDraft(s.draft, assembly);
+                return { ...s, draft, armed: draft.b ? null : 1, message: null };
+              }
               const draft = { ...s.draft, type };
+              // From Path, the part that rode it is still to be joined to one.
+              if (s.draft.type === "path") {
+                const cleared = { ...draft, a: draft.a?.instanceId === draft.b?.instanceId ? undefined : draft.a };
+                return { ...s, draft: cleared, armed: cleared.a ? null : 0, message: null };
+              }
               // Switching to Width leaves the slots a face short: listen for it.
               const short = (c: MateConnector | undefined) => type === "width" && !c?.ref2;
               const armed = short(draft.a) ? 0 : short(draft.b) ? 1 : s.armed;
@@ -610,7 +740,20 @@ export function useMates({
               return armed === null && assembly ? autoOrient(assembly, next) : next;
             });
           },
-          slots: [slotView(0), slotView(1)],
+          slots: session.draft.type === "path" ? [slotView(1)] : [slotView(0), slotView(1)],
+          path:
+            session.draft.type === "path"
+              ? {
+                  paths: pathsOf(assembly).map((p) => ({ id: p.id, name: p.name })),
+                  id: session.draft.pathId ?? null,
+                  onPath: (pathId) => patch((d) => ({ ...d, pathId })),
+                  onNew: () => onNewPath?.(),
+                  keep: session.draft.orient === "keep",
+                  onKeep: (keep) => patch((d) => ({ ...d, orient: keep ? "keep" : undefined })),
+                  percent: !!session.draft.percent,
+                  onPercent: (percent) => patch((d) => draftIn(d, percent)),
+                }
+              : null,
           flip: session.draft.flip,
           onFlip: () => patch((d) => ({ ...d, flip: !d.flip })),
           onTurn: () => patch((d) => ({ ...d, turns: (d.turns + 1) % 4 })),
@@ -626,7 +769,7 @@ export function useMates({
               return { ...d, limits };
             }),
           message: session.message ?? problem ?? null,
-          canConfirm: !!(sideOf(session.draft, session.draft.a) && sideOf(session.draft, session.draft.b)) && !problem,
+          canConfirm: !!draftMate(session.draft, DRAFT_ID, "") && !problem,
           onConfirm: confirm,
           onCancel: close,
           made: session.made,
@@ -640,6 +783,12 @@ export function useMates({
     const by = solution.drivenBy.get(instanceId);
     const mate = by && display.mates.find((m) => m.id === by.mateId);
     if (!by || !mate) return null;
+    if (mate.type === "path") {
+      const curve = solution.paths.get(mate.pathId ?? "")?.curve;
+      if (!curve) return null;
+      const s = toDistance(solution.values.get(mate.id)?.tz ?? 0, mate.percent, curve.length);
+      return { mate, reversed: false, dofs: MATE_DOFS.path, axisWorld: curve.frameAt(s) };
+    }
     const ca = frameFor(display)(mate.a);
     const pa = solution.placements.get(mate.a.instanceId);
     if (typeof ca === "string" || !pa) return null;
@@ -732,6 +881,14 @@ export function useMates({
     confirmRequest,
     resolveConfirm,
     dragPoses,
+    resumeWithPath,
+    /** What the Path dialog needs to read a pick (usePaths.ts). */
+    connectorAt,
+    partOf,
+    partMesh,
+    shapeOf,
+    glyphSize,
+    shapeWord: (s: ConnectorShape) => SHAPE_WORDS[s.kind],
     /** A connector's frame in its part, for `a` (see solve's connectorFrame). */
     frameFor,
   };
@@ -743,6 +900,7 @@ const SHAPE_WORDS: Record<ConnectorShape["kind"], string> = {
   cylinder: "axis",
   circle: "circle",
   line: "edge",
+  sphere: "ball centre",
 };
 
 const sameMatrix = (a: Mat4, b: Mat4) => a.every((v, i) => v === b[i]);

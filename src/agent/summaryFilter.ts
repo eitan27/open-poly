@@ -14,7 +14,7 @@ export function narrowSummary<T extends SceneSummary | AssemblySummary>(summary:
       out.instances = out.instances.filter((i) => wanted.has(i.id));
       const parts = new Set(out.instances.map((i) => i.part));
       out.parts = out.parts?.filter((p) => parts.has(p.key));
-      out.mates = out.mates?.filter((m) => wanted.has(m.a.instanceId) || wanted.has(m.b.instanceId));
+      out.mates = out.mates?.filter((m) => (!!m.a && wanted.has(m.a.instanceId)) || wanted.has(m.b.instanceId));
     }
   }
   if (sections) {

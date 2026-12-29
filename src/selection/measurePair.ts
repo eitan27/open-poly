@@ -67,9 +67,11 @@ function picked(s: Selection, meshes: FeatureMesh[]): Picked | null {
       triangles: [],
     };
   }
+  // A sphere's centre isn't measured to: only the distance between surfaces.
+  const shape = faceShape(m.mesh.faces, s.faceId);
   return {
     noun: "Face",
-    shape: faceShape(m.mesh.faces, s.faceId),
+    shape: shape?.kind === "sphere" ? null : shape,
     points: [],
     segments: [],
     triangles: clusterTriangles(m.mesh.faces, s.faceId),
@@ -283,7 +285,7 @@ const axisPoint = (s: ConnectorShape): Vec3 | null =>
 function shapeRows(a: ConnectorShape, b: ConnectorShape): { label: string; value: string }[] {
   const rows: { label: string; value: string }[] = [];
   // Order the pair so each case below reads one way round.
-  const rank = { point: 0, circle: 1, line: 2, cylinder: 3, plane: 4 } as const;
+  const rank = { point: 0, sphere: 0, circle: 1, line: 2, cylinder: 3, plane: 4 } as const;
   if (rank[a.kind] > rank[b.kind]) [a, b] = [b, a];
 
   if (a.kind === "point" && b.kind === "point") {

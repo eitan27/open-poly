@@ -53,6 +53,7 @@ import { meshBounds } from "./meshBounds";
 import { sameSelection, type DatumId, type Selection, type SelectionFilter } from "../selection/types";
 import type {
   BodyPoses,
+  PosedPaths,
   ExtrudeGizmo,
   FeatureMesh,
   GhostMesh,
@@ -192,6 +193,9 @@ interface SceneState {
   /** Small point markers (an assembly's candidate connector points): opaque
    *  and on top of everything, so they read against any part colour. */
   ghostMarkerMaterial: THREE.MeshBasicMaterial;
+  /** An assembly's paths: their dashes, and the arrowheads along them. */
+  pathLineMaterial: LineMaterial;
+  pathArrowMaterial: THREE.MeshBasicMaterial;
   /** A whole body a Boolean subtract will consume — the removal red as an
    *  ordinary, occluded ghost (see the material's own comment). */
   ghostCutBodyMaterial: THREE.MeshStandardMaterial;
@@ -229,6 +233,11 @@ interface SceneState {
    *  motion from where its mesh was baked. Re-applied after a rebuild, like
    *  pendingCommits. Empty when nothing is posed. */
   bodyPoses: Map<string, THREE.Matrix4>;
+  /** Bodies the same call keeps out of sight. */
+  bodyHidden: ReadonlySet<string>;
+  /** Where it has the assembly's paths run, and what redraws each. */
+  posedPaths: PosedPaths | null;
+  followPaths: (paths: PosedPaths | null) => void;
   // The rubber-band preview while drawing (line/rect/arc/polygon), as a fat line
   // so it reads as clearly as a committed sketch line.
   previewLine: Line2;
@@ -317,6 +326,9 @@ export const GHOST_CUT_COLOR = 0xff6b5a;
 export const GHOST_FILL_COLOR = 0x51e08a;
 /** Point markers (variant "marker"): a near-white that shows on any part. */
 const GHOST_MARKER_COLOR = 0xf4f7ff;
+/** An assembly's paths: violet, so they read apart from selections (orange),
+ *  previews (cyan, green, red) and reference planes (amber). */
+const PATH_COLOR = 0xb48cff;
 const EDGE_SEL_COLOR = new THREE.Color(SELECT_COLOR);
 const EDGE_HOV_COLOR = new THREE.Color(0x36d6c3);
 // Small persistent dots drawn at every selectable/draggable vertex of the ACTIVE
@@ -1023,6 +1035,21 @@ export function Viewport({
       depthWrite: false,
       clippingPlanes: sectionClipPlanes,
     });
+    // Drawn through the parts: a path mostly runs inside a tube or a chute.
+    const pathLineMaterial = new LineMaterial({
+      color: PATH_COLOR,
+      linewidth: 2,
+      worldUnits: false,
+      depthTest: false,
+      transparent: true,
+      opacity: 0.9,
+    });
+    const pathArrowMaterial = new THREE.MeshBasicMaterial({
+      color: PATH_COLOR,
+      depthTest: false,
+      depthWrite: false,
+      transparent: true,
+    });
     // A whole BODY about to be subtracted away wears the removal red too — but
     // as an ordinary depth-tested ghost, not the drawn-on-top `inside` one: a
     // subtract tool is a solid standing in the scene, not a sliver buried in
@@ -1510,6 +1537,9 @@ export function Viewport({
       liveDrag: null,
       pendingCommits: [],
       bodyPoses: new Map(),
+      bodyHidden: new Set(),
+      posedPaths: null,
+      followPaths: () => {},
       ghostGroup,
       ghostMaterial,
       ghostLineMaterial,
@@ -1518,6 +1548,8 @@ export function Viewport({
       ghostFillLineMaterial,
       ghostCutMaterial,
       ghostMarkerMaterial,
+      pathLineMaterial,
+      pathArrowMaterial,
       ghostCutLineMaterial,
       ghostCutBodyMaterial,
       previewLine,
@@ -2039,6 +2071,8 @@ export function Viewport({
         booleanHighlightRef.current = null;
         applyHighlights();
       }
+      const paths = plain ? state.ghostGroup.children.filter((c) => c.userData.path) : [];
+      for (const c of paths) c.visible = false;
       const dir = camera.position.clone().sub(controls.target);
       const fitted = fit && dir.lengthSq() ? fitFrom(dir.normalize()) : null;
       const own = { position: camera.position.clone(), quaternion: camera.quaternion.clone(), zoom: camera.zoom };
@@ -2052,6 +2086,7 @@ export function Viewport({
       syncClipPlanes(fitted?.center);
       renderer.render(scene, camera);
       read();
+      for (const c of paths) c.visible = true;
       if (fitted) {
         camera.position.copy(own.position);
         camera.quaternion.copy(own.quaternion);
@@ -2381,12 +2416,14 @@ export function Viewport({
           startTween(center.clone().add(N.clone().multiplyScalar(dist)), new THREE.Vector3(...frame.vAxis), center);
         }
       },
-      poseBodies(poses) {
+      poseBodies(poses, hidden = new Set(), paths) {
         const next = new Map<string, THREE.Matrix4>();
         for (const [id, m] of poses ?? []) next.set(id, new THREE.Matrix4().fromArray(m));
         for (const o of state.group.children) {
           const id = o.userData.featureId as string | undefined;
           if (!id || state.liveDrag?.bodyId === id) continue;
+          if (hidden.has(id)) o.visible = false;
+          else if (state.bodyHidden.has(id)) o.visible = true;
           const m = next.get(id);
           if (m) {
             o.matrixAutoUpdate = false;
@@ -2400,6 +2437,8 @@ export function Viewport({
           }
         }
         state.bodyPoses = next;
+        state.bodyHidden = hidden;
+        if (paths || !poses) state.followPaths((state.posedPaths = paths ?? null));
         applyHighlights();
       },
       releaseDragPins() {
@@ -3798,6 +3837,7 @@ export function Viewport({
       guideMaterial.resolution.set(w, h);
       anchorMaterial.resolution.set(w, h);
       previewMaterial.resolution.set(w, h);
+      pathLineMaterial.resolution.set(w, h);
       // Sketch display lines are fat lines too — keep their screen-space width.
       for (const child of sketchGroup.children) {
         if (child.userData.isSketchDisplay) {
@@ -4142,6 +4182,8 @@ export function Viewport({
       ghostFillLineMaterial.dispose();
       ghostCutMaterial.dispose();
       ghostMarkerMaterial.dispose();
+      pathLineMaterial.dispose();
+      pathArrowMaterial.dispose();
       ghostCutLineMaterial.dispose();
       ghostCutBodyMaterial.dispose();
       previewLine.geometry.dispose();
@@ -4306,6 +4348,7 @@ export function Viewport({
     });
     // An animation's poses, onto the rebuilt objects.
     for (const o of state.group.children) {
+      if (state.bodyHidden.has(o.userData.featureId as string)) o.visible = false;
       const m = state.bodyPoses.get(o.userData.featureId as string);
       if (!m) continue;
       o.matrixAutoUpdate = false;
@@ -4338,7 +4381,34 @@ export function Viewport({
       .filter((m) => m.opacity > 0)
       .map((m) => ({ color: m.color, box: meshBounds(m.mesh) }))
       .filter((b): b is { color: number; box: NonNullable<ReturnType<typeof meshBounds>> } => !!b.box);
+    const followers: ((paths: PosedPaths | null) => void)[] = [];
     ghostMeshes.forEach((ghost, i) => {
+      if (ghost.variant === "path") {
+        const line = new LineSegments2(
+          new LineSegmentsGeometry().setPositions(ghost.mesh.edges.lines),
+          state.pathLineMaterial,
+        );
+        const arrows = new THREE.Mesh(
+          syncBodyGeometry(`ghost${i}`, ghost.mesh.faces, ghost.mesh.edges).faces,
+          state.pathArrowMaterial,
+        );
+        line.frustumCulled = false;
+        line.renderOrder = arrows.renderOrder = 1;
+        line.userData.path = arrows.userData.path = true;
+        state.ghostGroup.add(line, arrows);
+        const { follow } = ghost;
+        follow?.(null); // drawn at rest again, just now
+        if (follow)
+          followers.push((paths) => {
+            const mesh = follow(paths);
+            if (!mesh) return;
+            line.geometry.dispose();
+            line.geometry = new LineSegmentsGeometry().setPositions(mesh.edges.lines);
+            arrows.geometry.dispose();
+            arrows.geometry = syncBodyGeometry(`ghost${i}`, mesh.faces, mesh.edges).faces;
+          });
+        return;
+      }
       const geometry = syncBodyGeometry(`ghost${i}`, ghost.mesh.faces, ghost.mesh.edges);
       // Depth-testless delta ghosts also need an explicit renderOrder — with the
       // depth buffer out of the picture, draw order is all that separates them
@@ -4385,6 +4455,10 @@ export function Viewport({
         state.ghostGroup.add(hidden);
       }
     });
+    state.followPaths = (paths) => {
+      for (const f of followers) f(paths);
+    };
+    if (state.posedPaths) state.followPaths(state.posedPaths);
   }, [ghostMeshes, meshes]);
 
   // Re-apply highlighting when the external selection (or resolved body set)

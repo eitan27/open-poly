@@ -4,6 +4,7 @@
 //                         database and point the viewer at its root.
 //   /?copyShare=<id>    — "Copy to my workspace": import the bundle into the
 //                         user's own documents under fresh ids, and open it.
+import { hidePaths } from "../assembly/paths";
 import { genId, migrateDocument } from "../document/document";
 import { listMeta, loadDoc, putDoc, setActiveDocId, type StoredDoc } from "../storage/db";
 import { dedupeName } from "../storage/docNames";
@@ -29,7 +30,9 @@ export async function loadShareIntoViewer(id: string): Promise<{ name: string }>
       id: docId,
       name: d.name,
       doc: migrateDocument(d.doc),
-      ...(d.assembly ? { assembly: d.assembly } : {}),
+      // A path is how the assembly was worked out, not part of what's shown.
+      // Its eye still brings it out.
+      ...(d.assembly ? { assembly: hidePaths(d.assembly) } : {}),
       createdAt: at,
       updatedAt: at,
     };

@@ -19,12 +19,29 @@
 // them, starting from where the parts are so a linkage doesn't flip to its
 // other solution. Inside such a group a mate's plain-number values only report
 // where it is; an expression drives it.
+//
+// A path mate joins a part to a path (path.ts), a curve through several parts.
+// When nothing else holds that part, it is placed once the path's parts are:
+// it goes where its distance along puts it, and carries whatever hangs off it.
+// Otherwise (a cam's follower on its slide, a cart with two wheels on a rail)
+// the path mate joins a loop group with all of them, holding the part's
+// connector on the curve wherever the group takes it.
 import { evaluateVariables } from "../document/document";
 import { evaluateExpression, type Scope } from "../document/expression";
 import { levenbergMarquardt } from "./lm";
 import { applyRelations } from "./relations";
-import { applyPoint, multiply, type Vec3 } from "./placement";
-import type { AssemblyDoc, Dof, Mat4, Mate, MateConnector, MateType } from "./types";
+import {
+  fromDistance,
+  placeOn,
+  pathInstances,
+  resolvePath,
+  toDistance,
+  type FrameOf,
+  type PathCurve,
+  type ResolvedPath,
+} from "./path";
+import { applyPoint, IDENTITY, multiply, type Vec3 } from "./placement";
+import type { AssemblyDoc, AssemblyPath, Dof, Mat4, Mate, MateType } from "./types";
 
 /** Each mate type's free DOFs, in the order a dialog lists them. */
 export const MATE_DOFS: Record<MateType, Dof[]> = {
@@ -35,6 +52,8 @@ export const MATE_DOFS: Record<MateType, Dof[]> = {
   planar: ["tx", "ty", "rz"],
   ball: ["rx", "ry", "rz"],
   width: ["tx", "ty", "rz"],
+  // The distance along the path.
+  path: ["tz"],
 };
 
 export const isRotation = (d: Dof) => d[0] === "r";
@@ -133,6 +152,7 @@ export function mateMotion(type: MateType, v: Partial<Record<Dof, number>>): Mat
     case "revolute":
       return rotZ(g("rz") * DEG);
     case "slider":
+    case "path":
       return translate(0, 0, g("tz"));
     case "cylindrical":
       return multiply(translate(0, 0, g("tz")), rotZ(g("rz") * DEG));
@@ -146,10 +166,11 @@ export function mateMotion(type: MateType, v: Partial<Record<Dof, number>>): Mat
 
 /** The fixed part of a mate after its motion: face-to-face unless flipped,
  *  then its quarter turns about Z. A width mate's mid-planes start aligned
- *  instead: a tab sits in its slot the way up both were modelled. */
+ *  instead: a tab sits in its slot the way up both were modelled. So does a
+ *  part on a path: its connector points the way it travels. */
 function mateTwist(mate: Pick<Mate, "type" | "flip" | "turns">): Mat4 {
   const q = rotZ((((mate.turns ?? 0) % 4) * Math.PI) / 2);
-  const aligned = mate.type === "width" ? !mate.flip : !!mate.flip;
+  const aligned = mate.type === "width" || mate.type === "path" ? !mate.flip : !!mate.flip;
   return aligned ? q : multiply(FLIP, q);
 }
 
@@ -189,6 +210,9 @@ export function valuesForPose(
       return { rz: angleZ() };
     case "slider":
       return { tz: m[14] };
+    // Where on the path it is takes the path: see pathValue.
+    case "path":
+      return { tz: previous.tz ?? 0 };
     case "cylindrical":
       return { tz: m[14], rz: angleZ() };
     case "planar":
@@ -199,6 +223,36 @@ export function valuesForPose(
       return { rx: r[0] / DEG, ry: r[1] / DEG, rz: r[2] / DEG };
     }
   }
+}
+
+/** A path mate's value with its part at `tb`: how far along the curve the
+ *  point nearest the part's connector is, from where it was (`previous`). */
+export function pathValue(
+  mate: Pick<Mate, "percent">,
+  curve: PathCurve,
+  cb: Mat4,
+  tb: Mat4,
+  previous: Partial<Record<Dof, number>> = {},
+): Partial<Record<Dof, number>> {
+  const o = multiply(tb, cb);
+  const near = toDistance(previous.tz ?? 0, mate.percent, curve.length);
+  return { tz: fromDistance(curve.closest([o[12], o[13], o[14]], near), mate.percent, curve.length) };
+}
+
+/** A part `s` mm along `curve`. Keeping its orientation, it's `held`'s. */
+export function onPath(
+  mate: Pick<Mate, "type" | "flip" | "turns" | "orient">,
+  curve: PathCurve,
+  s: number,
+  cb: Mat4,
+  held: Mat4,
+): Mat4 {
+  if (mate.orient !== "keep") return multiply(curve.frameAt(s), multiply(mateTwist(mate), invertRigid(cb)));
+  const { p } = curve.at(s);
+  const o = applyPoint(held, [cb[12], cb[13], cb[14]]);
+  const out = [...held];
+  for (const k of [0, 1, 2]) out[12 + k] += p[k] - o[k];
+  return out;
 }
 
 export interface Loop {
@@ -230,6 +284,8 @@ export interface Solution {
   mated: Set<string>;
   /** Relations that couldn't be applied, and why, in words. */
   relationProblems: Map<string, string>;
+  /** Each path's curve where the parts now are, or why it has none. */
+  paths: Map<string, ResolvedPath>;
 }
 
 export interface SolveOptions {
@@ -250,6 +306,9 @@ export interface Drive {
   mateId: string;
   dof: Dof;
   value: number;
+  /** For a path mate: how far along each waypoint was when `value` was
+   *  measured, so it keeps its place if the path stretches (see placeOn). */
+  rest?: readonly number[];
 }
 
 /** A free DOF whose value is an expression (a variable, a formula) rather than
@@ -292,6 +351,10 @@ interface Usable {
   /** DOFs set from outside the mate's own values — SolveOptions.drive, a
    *  relation — which drive a loop group as an expression would. */
   forced?: Dof[];
+  /** Where `v.tz` was measured from (Drive.rest). */
+  rest?: readonly number[];
+  /** A path mate's path. */
+  path?: AssemblyPath;
 }
 
 /** An edge of the mate graph: a mate, or (no `usable`) an instance's
@@ -300,6 +363,23 @@ interface Edge {
   u: string;
   w: string;
   usable?: Usable;
+  /** Only keeps a path mate's parts in one group: it holds nothing itself. */
+  tie?: true;
+}
+
+const THROUGH_ITSELF = "The path runs through the part on it.";
+
+/** Which group of mated-together parts an instance is in, path mates and the
+ *  ground aside: two instances with the same answer are connected. */
+function joinedBy(instances: readonly { id: string }[], usable: readonly Usable[]): (id: string) => string {
+  const parent = new Map(instances.map((i) => [i.id, i.id]));
+  const root = (id: string): string => {
+    let r = id;
+    while (parent.get(r) !== r) r = parent.get(r)!;
+    return r;
+  };
+  for (const u of usable) if (!u.path) parent.set(root(u.mate.a.instanceId), root(u.mate.b.instanceId));
+  return root;
 }
 
 /** The node grounded instances hang from, so that two grounded instances
@@ -318,7 +398,7 @@ const WORLD = "\u0000world";
  *  numerically, and everything hanging off it is composed as before. */
 export function solve(
   assembly: AssemblyDoc,
-  connectorFrame: (c: MateConnector) => Mat4 | string,
+  connectorFrame: FrameOf,
   scope: Scope = evaluateVariables(assembly.variables).scope,
   opts: SolveOptions = {},
 ): Solution {
@@ -331,19 +411,31 @@ export function solve(
 
   // Each mate's values first, then the relations that set some from others'
   // (a gear train, in order), then what the solver needs from each.
-  const candidates: { mate: Mate; ca: Mat4; cb: Mat4; drive: Dof[] }[] = [];
+  const candidates: { mate: Mate; ca: Mat4; cb: Mat4; drive: Drive[]; path?: AssemblyPath }[] = [];
   const drives = opts.drive === undefined ? [] : Array.isArray(opts.drive) ? opts.drive : [opts.drive as Drive];
   for (const mate of assembly.mates) {
     if (mate.suppressed) continue;
-    if (!byId.has(mate.a.instanceId) || !byId.has(mate.b.instanceId)) {
+    const path = mate.type === "path" ? assembly.paths?.find((p) => p.id === mate.pathId) : undefined;
+    if (mate.type === "path") {
+      const why = !path
+        ? "Its path was removed."
+        : !byId.has(mate.b.instanceId)
+          ? "Its part was removed."
+          : path.waypoints.some((w) => w.instanceId === mate.b.instanceId)
+            ? THROUGH_ITSELF
+            : null;
+      if (why) {
+        problems.set(mate.id, why);
+        continue;
+      }
+    } else if (!byId.has(mate.a.instanceId) || !byId.has(mate.b.instanceId)) {
       problems.set(mate.id, "One of its instances was removed.");
       continue;
-    }
-    if (mate.a.instanceId === mate.b.instanceId) {
+    } else if (mate.a.instanceId === mate.b.instanceId) {
       problems.set(mate.id, "Both ends are on the same instance.");
       continue;
     }
-    const ca = connectorFrame(mate.a);
+    const ca = path ? IDENTITY : connectorFrame(mate.a);
     const cb = connectorFrame(mate.b);
     if (typeof ca === "string" || typeof cb === "string") {
       problems.set(mate.id, typeof ca === "string" ? (ca as string) : (cb as string));
@@ -359,18 +451,51 @@ export function solve(
     const mine = drives.filter((d) => d.mateId === mate.id && MATE_DOFS[mate.type].includes(d.dof));
     for (const d of mine) v = { ...v, [d.dof]: d.value };
     values.set(mate.id, v);
-    candidates.push({ mate, ca, cb, drive: mine.map((d) => d.dof) });
+    candidates.push({ mate, ca, cb, drive: mine, ...(path ? { path } : {}) });
   }
   const { forced, problems: relationProblems } = applyRelations(assembly, values, scope);
-  const usable: Usable[] = candidates.map(({ mate, ca, cb, drive }) => {
+  const usable: Usable[] = candidates.map(({ mate, ca, cb, drive, path }) => {
     const v = values.get(mate.id)!;
-    const f = [...drive, ...(forced.get(mate.id) ?? [])];
-    return { mate, ca, cb, v, rel: mateRelative(mate, ca, cb, v), ...(f.length ? { forced: f } : {}) };
+    const f = [...drive.map((d) => d.dof), ...(forced.get(mate.id) ?? [])];
+    const rel = path ? IDENTITY : mateRelative(mate, ca, cb, v);
+    const rest = path && drive.find((d) => d.rest)?.rest;
+    return {
+      ...{ mate, ca, cb, v, rel },
+      ...(f.length ? { forced: f } : {}),
+      ...(path ? { path } : {}),
+      ...(rest ? { rest } : {}),
+    };
+  });
+  const riders = usable.filter((u) => u.path);
+  // Which parts ordinary mates join together, however loosely.
+  const joined = joinedBy(assembly.instances, usable);
+  /** Riders their path alone places. The rest are solved with their group. */
+  const alone = riders.filter((r) => {
+    const mine = joined(r.mate.b.instanceId);
+    return (
+      !assembly.instances.some((i) => i.grounded && joined(i.id) === mine) &&
+      !pathInstances(r.path!).some((id) => byId.has(id) && joined(id) === mine) &&
+      riders.filter((o) => joined(o.mate.b.instanceId) === mine).length === 1
+    );
   });
 
   const edges: Edge[] = [];
   for (const i of assembly.instances) if (i.grounded) edges.push({ u: WORLD, w: i.id });
-  for (const u of usable) edges.push({ u: u.mate.a.instanceId, w: u.mate.b.instanceId, usable: u });
+  for (const u of usable) {
+    if (!u.path) {
+      edges.push({ u: u.mate.a.instanceId, w: u.mate.b.instanceId, usable: u });
+      continue;
+    }
+    if (alone.includes(u)) continue;
+    // Joined to every part its path goes through, each doubled and the parts
+    // to each other, so they and whatever holds them make one group.
+    const on = pathInstances(u.path).filter((id) => byId.has(id));
+    on.forEach((id, k) => {
+      edges.push({ u: id, w: u.mate.b.instanceId, ...(k ? {} : { usable: u }), ...(k ? { tie: true } : {}) });
+      edges.push({ u: id, w: u.mate.b.instanceId, tie: true });
+      if (k) edges.push({ u: on[k - 1], w: id, tie: true });
+    });
+  }
   const adj = new Map<string, Edge[]>();
   for (const e of edges)
     for (const n of [e.u, e.w]) {
@@ -441,7 +566,7 @@ export function solve(
           .filter((e) => e.usable)
           .map((e) => e.usable!)
           .sort((p, q) => mateOrder.get(p.mate.id)! - mateOrder.get(q.mate.id)!);
-        const r = solveGroup(group, fixed, free, seed, scope, opts.goals, !!opts.hold);
+        const r = solveGroup(group, fixed, free, seed, scope, opts.goals, !!opts.hold, connectorFrame);
         for (const [n, p] of fixed) placements.set(n, p);
         for (const [n, p] of r.poses) placements.set(n, p);
         for (const [m, why] of r.blamed) problems.set(m, why);
@@ -459,16 +584,60 @@ export function solve(
   // group from its first instance's stored placement (a mated group nothing
   // grounds can still be dragged about as a whole).
   if (assembly.instances.some((i) => i.grounded)) expand(WORLD);
-  for (const inst of assembly.instances)
-    if (!placements.has(inst.id)) {
-      placements.set(inst.id, inst.transform);
-      roots.add(inst.id);
-      expand(inst.id);
+  // Each lone rider as soon as every part its path goes through is placed,
+  // which may take another rider's being placed first (a ball on a cart).
+  // Until then nothing its part is mated to can be placed from elsewhere.
+  const waiting = new Set(alone);
+  const settleRiders = () => {
+    for (let placed = true; placed;) {
+      placed = false;
+      for (const r of waiting) {
+        if (!pathInstances(r.path!).every((id) => !byId.has(id) || placements.has(id))) continue;
+        waiting.delete(r);
+        placed = true;
+        const id = r.mate.b.instanceId;
+        const { curve, problem } = resolvePath(r.path!, (i) => placements.get(i), connectorFrame, scope);
+        if (!curve) {
+          problems.set(r.mate.id, problem);
+          continue; // placed below, from where it was
+        }
+        const s = placeOn(r.v.tz ?? 0, r.mate.percent, curve, r.rest);
+        if (!curve.closed && (s < -PAST_END || s > curve.length + PAST_END))
+          problems.set(r.mate.id, s < 0 ? "Before the start of the path." : "Past the end of the path.");
+        placements.set(id, onPath(r.mate, curve, s, r.cb, byId.get(id)!.transform));
+        drivenBy.set(id, { mateId: r.mate.id, reversed: false });
+        expand(id);
+      }
     }
+  };
+  settleRiders();
+  for (;;) {
+    const held = new Set([...waiting].map((r) => joined(r.mate.b.instanceId)));
+    const left = assembly.instances.filter((i) => !placements.has(i.id));
+    if (!left.length) break;
+    let next = left.find((i) => !held.has(joined(i.id)));
+    if (!next) {
+      // Every part left waits on a path through another one that's waiting.
+      const [r] = waiting;
+      problems.set(r.mate.id, "Its path and another part's path each wait on the other.");
+      waiting.delete(r);
+      next = byId.get(r.mate.b.instanceId)!;
+    }
+    placements.set(next.id, next.transform);
+    roots.add(next.id);
+    expand(next.id);
+    settleRiders();
+  }
   const mated = new Set<string>(drivenBy.keys());
   for (const l of loops) for (const n of [...l.free, ...(l.anchor ? [l.anchor] : [])]) mated.add(n);
-  return { placements, drivenBy, problems, values, loops, mated, relationProblems };
+  const paths = new Map(
+    (assembly.paths ?? []).map((p) => [p.id, resolvePath(p, (i) => placements.get(i), connectorFrame, scope)]),
+  );
+  return { placements, drivenBy, problems, values, loops, mated, relationProblems, paths };
 }
+
+/** How far past an end still counts as at it, mm: a length rounded for a value. */
+const PAST_END = 1e-3;
 
 /** The biconnected blocks of a multigraph, as lists of edges (Tarjan). Two
  *  edges between the same pair of nodes make a block of their own; a block of
@@ -548,6 +717,8 @@ const HELD: Record<MateType, { t: number[]; rot: "all" | "axis" | "none" }> = {
   planar: { t: [14], rot: "axis" },
   width: { t: [14], rot: "axis" },
   ball: { t: [12, 13, 14], rot: "none" },
+  // Not a frame on another part: solveGroup measures it against the curve.
+  path: { t: [], rot: "none" },
 };
 
 interface GroupMate extends Usable {
@@ -556,6 +727,8 @@ interface GroupMate extends Usable {
   /** Free DOFs held at a value: driven ones, and limits that are crossed. */
   driven: { d: Dof; value: number }[];
   limits: { d: Dof; min?: number; max?: number }[];
+  /** Where on its path it starts from, mm (a path mate). */
+  s0?: number;
 }
 
 function solveGroup(
@@ -565,7 +738,8 @@ function solveGroup(
   seed: ReadonlyMap<string, Mat4>,
   scope: Scope,
   goals: ReadonlyMap<string, Mat4> | undefined,
-  hold = false,
+  hold: boolean,
+  frameOf: FrameOf,
 ): {
   poses: Map<string, Mat4>;
   blamed: Map<string, string>;
@@ -608,6 +782,7 @@ function solveGroup(
         [g.mate.a.instanceId, g.ca],
         [g.mate.b.instanceId, g.cb],
       ] as const) {
+        if (!n) continue; // a path mate's `a`
         const f = multiply(at(n), c);
         pts.push([f[12], f[13], f[14]]);
       }
@@ -615,8 +790,50 @@ function solveGroup(
   }
   const L = size;
 
+  // Path mates whose path can't be built hold nothing: their problem is said
+  // and they're left out. The rest start from the nearest point on it.
+  const blamed = new Map<string, string>();
+  const curveIn = (g: Usable, pose: (n: string) => Mat4) => resolvePath(g.path!, pose, frameOf, scope);
+  for (const g of [...all]) {
+    if (!g.path) continue;
+    const { curve, problem } = curveIn(g, poseIn(seed));
+    if (curve) {
+      const near = placeOn(g.v.tz ?? 0, g.mate.percent, curve, g.rest);
+      const driven = g.driven.length > 0;
+      const o = multiply(poseIn(seed)(g.mate.b.instanceId), g.cb);
+      g.s0 = driven ? near : curve.closest([o[12], o[13], o[14]], near);
+      if (driven && !curve.closed && (near < -PAST_END || near > curve.length + PAST_END))
+        blamed.set(g.mate.id, near < 0 ? "Before the start of the path." : "Past the end of the path.");
+    } else {
+      blamed.set(g.mate.id, problem);
+      all.splice(all.indexOf(g), 1);
+    }
+  }
+  const pathResiduals = (out: number[], g: GroupMate, pose: (n: string) => Mat4) => {
+    const { curve } = curveIn(g, pose);
+    // Can't be built just here (parts passing through each other on the way
+    // to a solution): far from satisfied.
+    if (!curve) return void out.push(L, L, L, ...(g.mate.orient === "keep" ? [] : [0, 0, 0]), ...g.limits.map(() => 0));
+    const f = multiply(pose(g.mate.b.instanceId), g.cbt);
+    const o: Vec3 = [f[12], f[13], f[14]];
+    const s = g.driven.length ? placeOn(g.driven[0].value, g.mate.percent, curve, g.rest) : curve.settle(o, g.s0!);
+    const { p, dir } = curve.at(s);
+    out.push(o[0] - p[0], o[1] - p[1], o[2] - p[2]);
+    // Along the path, but free to roll about it: the rest of the group decides.
+    if (g.mate.orient !== "keep") out.push(L * (f[8] - dir[0]), L * (f[9] - dir[1]), L * (f[10] - dir[2]));
+    for (const { min, max } of g.limits) {
+      const lo = min === undefined ? -Infinity : toDistance(min, g.mate.percent, curve.length);
+      const hi = max === undefined ? Infinity : toDistance(max, g.mate.percent, curve.length);
+      out.push(s < lo ? s - lo : s > hi ? s - hi : 0);
+    }
+  };
+
   const residuals = (out: number[], mates: GroupMate[], pose: (n: string) => Mat4) => {
     for (const g of mates) {
+      if (g.path) {
+        pathResiduals(out, g, pose);
+        continue;
+      }
       const ta = pose(g.mate.a.instanceId);
       const tb = pose(g.mate.b.instanceId);
       const m = multiply(invertRigid(multiply(ta, g.ca)), multiply(tb, g.cbt));
@@ -709,6 +926,7 @@ function solveGroup(
     while (queue.length) {
       const id = queue.shift()!;
       for (const g of mates) {
+        if (g.path) continue;
         const reversed = g.mate.b.instanceId === id;
         if (!reversed && g.mate.a.instanceId !== id) continue;
         const other = reversed ? g.mate.a.instanceId : g.mate.b.instanceId;
@@ -732,7 +950,6 @@ function solveGroup(
   };
 
   let result = best(all);
-  const blamed = new Map<string, string>();
   let used = all;
   if (result.worst >= SATISFIED) {
     // Conflicting mates. Blame the latest one whose removal lets the rest
@@ -763,6 +980,17 @@ function solveGroup(
   const values = new Map<string, Partial<Record<Dof, number>>>();
   const pose = poseIn(result.poses);
   for (const g of used) {
+    if (g.path) {
+      const { curve } = curveIn(g, pose);
+      const f = multiply(pose(g.mate.b.instanceId), g.cb);
+      if (curve) {
+        const tz = g.driven.length
+          ? g.driven[0].value
+          : fromDistance(curve.settle([f[12], f[13], f[14]], g.s0!), g.mate.percent, curve.length);
+        values.set(g.mate.id, { tz });
+      }
+      continue;
+    }
     const got = valuesForPose(g.mate, g.ca, g.cb, pose(g.mate.a.instanceId), pose(g.mate.b.instanceId), g.v);
     values.set(g.mate.id, got);
   }

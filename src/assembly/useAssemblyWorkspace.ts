@@ -25,6 +25,8 @@ import { saveBlob } from "../lib/download";
 import { useMateAnimation } from "./useMateAnimation";
 import { useMates } from "./useMates";
 import { useRelations } from "./useRelations";
+import { useMotions } from "./useMotions";
+import { usePaths, type PathSession } from "./usePaths";
 import { useInterference } from "./useInterference";
 import type { Kernel } from "../kernel/types";
 
@@ -70,13 +72,48 @@ export function useAssemblyWorkspace({
     docIds: asmDocIds,
     build: buildDocument,
   });
-  const mates = useMates({ assembly, setAssembly, sources: asmSources, genId });
+  // The Path dialog's draft lives here because useMates shows it (and moves
+  // what rides it), while usePaths reads the clicks through useMates.
+  const [pathSession, setPathSession] = useState<PathSession | null>(null);
+  const [pathForMate, setPathForMate] = useState(false);
+  const mates = useMates({
+    assembly,
+    setAssembly,
+    sources: asmSources,
+    genId,
+    pathDraft: pathSession?.draft,
+    pathListening: pathSession?.armed === "add" || (!!pathSession?.armed && "point" in pathSession.armed),
+    onNewPath: () => {
+      setPathForMate(true);
+      paths.openNew();
+    },
+  });
+  const paths = usePaths({
+    assembly,
+    mates,
+    session: pathSession,
+    setSession: setPathSession,
+    genId,
+    onMade: (id) => {
+      if (pathForMate && id) mates.resumeWithPath(id);
+      setPathForMate(false);
+    },
+  });
+  const pathOpen = pathSession !== null;
   const asmPlacements = mates.solution?.placements;
   const animation = useMateAnimation({
     assembly,
     solution: mates.solution,
     frameFor: mates.frameFor,
     viewApi,
+  });
+  const motions = useMotions({
+    assembly,
+    setAssembly,
+    solution: mates.solution,
+    frameFor: mates.frameFor,
+    viewApi,
+    genId,
   });
   const relations = useRelations({
     assembly,
@@ -85,37 +122,53 @@ export function useAssemblyWorkspace({
     genId,
     sources: asmSources,
   });
-  /** Open the Relation dialog (on `id`, or a new one), closing what would
-   *  compete with it. */
-  const openRelation = (id?: string) => {
+  /** Only one of the assembly's dialogs is open at a time: close them all. */
+  const closeDialogs = () => {
     mates.close();
+    paths.close();
+    setPathForMate(false);
+    relations.close();
     animation.close();
+    motions.close();
     interference.close();
     setAsmSelected([]);
     setAsmFaces([]);
+  };
+  /** Open the Path dialog (on `id`, or a new one). */
+  const openPath = (id?: string) => {
+    closeDialogs();
+    if (id) paths.openEdit(id);
+    else paths.openNew();
+  };
+  /** Open the Motion dialog (on `id`, or a new motion); `play` starts it. */
+  const openMotion = (id?: string, opts?: { play?: boolean }) => {
+    // Already open: ▶ plays on, and its row unfolds it to edit.
+    if (id && motions.motion?.id === id) {
+      if (!opts?.play) motions.setFolded(false);
+      else if (!motions.playing) motions.play();
+      return;
+    }
+    closeDialogs();
+    if (id) motions.open(id, opts);
+    else motions.openNew();
+  };
+  /** Open the Relation dialog (on `id`, or a new one). */
+  const openRelation = (id?: string) => {
+    closeDialogs();
     if (id) relations.openEdit(id);
     else relations.openNew();
   };
   // While the Animate dialog is open, the view is its: nothing is picked or
   // moved, so no frame is drawn over a part the gizmo is on.
-  const animating = animation.mateId !== null || animation.group !== null;
-  /** Open the Animate dialog on a mate, closing what would compete with it;
-   *  `play` starts it straight away. */
+  const animating = animation.mateId !== null || animation.group !== null || motions.motion !== null;
+  /** Open the Animate dialog on a mate; `play` starts it straight away. */
   const openAnimation = (mateId: string, opts?: { play?: boolean }) => {
-    mates.close();
-    relations.close();
-    interference.close();
-    setAsmSelected([]);
-    setAsmFaces([]);
+    closeDialogs();
     animation.open(mateId, opts);
   };
   /** Play several mates at once (a click on ▶ Animate). */
   const openAnimationAll = (mateIds: string[]) => {
-    mates.close();
-    relations.close();
-    interference.close();
-    setAsmSelected([]);
-    setAsmFaces([]);
+    closeDialogs();
     animation.openAll(mateIds);
   };
   const [asmSelected, setAsmSelected] = useState<string[]>([]);
@@ -132,8 +185,10 @@ export function useAssemblyWorkspace({
    *  what would compete with it. */
   const openInterference = () => {
     mates.close();
+    paths.close();
     relations.close();
     animation.close();
+    motions.close();
     interference.openPanel();
   };
   // An assembly's variables (the part document's panel, reused). Collapsed
@@ -150,6 +205,8 @@ export function useAssemblyWorkspace({
   useEffect(() => {
     setAsmSelected([]);
     setAsmFaces([]);
+    setPathSession(null);
+    setPathForMate(false);
   }, [activeId]);
   const [insertOpen, setInsertOpen] = useState(false);
   const [moveMode, setMoveMode] = useState<MoveMode>("translate");
@@ -255,8 +312,10 @@ export function useAssemblyWorkspace({
       if (type) mates.dialog.onType(type);
       return;
     }
+    if (pathOpen) return;
     if (!canMate || insertOpen) return;
     animation.close();
+    motions.close();
     relations.close();
     setAsmSelected([]);
     mates.openNew(type, asmFaces);
@@ -264,6 +323,7 @@ export function useAssemblyWorkspace({
   };
   const handleAssemblyPick = (picked: Selection | null) => {
     if (animating) return;
+    if (paths.pick(picked)) return;
     if (mates.pick(picked)) return;
     const id = picked ? featureIdOf(picked) : null;
     const isInstance = !!id && !!assembly?.instances.some((i) => i.id === id);
@@ -285,7 +345,7 @@ export function useAssemblyWorkspace({
     assembly && asmSelected.length === 1 ? assembly.instances.find((i) => i.id === asmSelected[0]) : undefined;
   // The Move panel: one part selected, not mid-mate, and not two or more faces
   // gathered (those are being picked for a mate, so nothing would move).
-  const asmMoveOpen = !!asmMoveTarget && !mates.sessionOpen && asmFaces.length < 2;
+  const asmMoveOpen = !!asmMoveTarget && !mates.sessionOpen && !pathOpen && asmFaces.length < 2;
   // Where everything was when the Move panel opened on this part: Esc puts it
   // back, as Esc cancels a part's Transform.
   const asmMoveStart = useRef<{ id: string; assembly: AssemblyDoc } | null>(null);
@@ -329,7 +389,7 @@ export function useAssemblyWorkspace({
   // when the drag changed nothing (pushing a planar part off its plane).
   const [asmDragSeq, setAsmDragSeq] = useState(0);
   const asmTransformEdit = useMemo<TransformEdit | null>(() => {
-    if (!asmMoveTarget || asmMoveTarget.grounded || !asmMoveMesh || mates.sessionOpen) return null;
+    if (!asmMoveTarget || asmMoveTarget.grounded || !asmMoveMesh || mates.sessionOpen || pathOpen) return null;
     // Two or more faces gathered: they're being picked for a mate, not moved,
     // and the gizmo's arrows would cover the next face to pick.
     if (asmFaces.length >= 2) return null;
@@ -359,7 +419,17 @@ export function useAssemblyWorkspace({
     };
     // asmDrag is rebuilt every render; what it depends on is listed instead.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [asmMoveTarget, asmMoveMesh, rotateAxis, asmMode, mates.solution, mates.sessionOpen, asmDragSeq, asmFaces.length]);
+  }, [
+    asmMoveTarget,
+    asmMoveMesh,
+    rotateAxis,
+    asmMode,
+    mates.solution,
+    mates.sessionOpen,
+    pathOpen,
+    asmDragSeq,
+    asmFaces.length,
+  ]);
   // The Move panel's numbers. `asmMoved` is how far the selected part has
   // moved since it was selected (or its mode or axis changed); `asmLive` is
   // the drag in progress, read from where the solver puts the part, and for a
@@ -432,7 +502,7 @@ export function useAssemblyWorkspace({
       const solved = asmLive?.solved ?? mates.solution?.values.get(asmDrag.mate.id) ?? {};
       return asmDrag.dofs.map((dof) => ({
         key: dof,
-        label: dofLabel(asmDrag.mate.type, dof),
+        label: dofLabel(asmDrag.mate.type, dof, asmDrag.mate.percent),
         // A DOF a relation drives: where it is, not its own value (a phase).
         value:
           assembly && relationDriving(assembly, asmDrag.mate.id, dof)
@@ -493,6 +563,10 @@ export function useAssemblyWorkspace({
     animation,
     openAnimation,
     openAnimationAll,
+    paths,
+    openPath,
+    motions,
+    openMotion,
     relations,
     openRelation,
     interference,

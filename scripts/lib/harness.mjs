@@ -214,3 +214,19 @@ export async function clickWorld(page, p, { canvas, settleMs = 250 } = {}) {
   await page.waitForTimeout(settleMs);
   return at_;
 }
+
+/** How many pixels of a view's screenshot are the paths' purple. */
+export async function pathPixels(page) {
+  const png = (await page.locator(".viewport canvas").first().screenshot()).toString("base64");
+  return page.evaluate(async (b64) => {
+    const blob = await (await fetch(`data:image/png;base64,${b64}`)).blob();
+    const img = await createImageBitmap(blob);
+    const c = new OffscreenCanvas(img.width, img.height).getContext("2d");
+    c.drawImage(img, 0, 0);
+    const { data } = c.getImageData(0, 0, img.width, img.height);
+    let n = 0;
+    for (let i = 0; i < data.length; i += 4)
+      if (Math.abs(data[i] - 180) < 14 && Math.abs(data[i + 1] - 140) < 14 && data[i + 2] > 235) n++;
+    return n;
+  }, png);
+}

@@ -8,6 +8,8 @@ import { evaluateVariables } from "../document/document";
 import type { ShapeMeshPayload } from "../kernel/types";
 import { dofLabel } from "../assembly/mateTypes";
 import { applyPoint } from "../assembly/placement";
+import type { FrameOf } from "../assembly/path";
+import { playMotion, trackKey } from "../assembly/timeline";
 import { relationDriving } from "../assembly/relations";
 import { isDriven, MATE_DOFS, type Solution } from "../assembly/solve";
 import type { AssemblyDoc, Mat4, MateConnector } from "../assembly/types";
@@ -94,7 +96,11 @@ const sourceProblem = (s: SourceState | undefined, partId: string): string | und
   return s.parts.some((p) => p.partId === partId) ? undefined : `No longer a part of ${s.name}.`;
 };
 
-export function assemblySummary(state: AssemblyAgentState, info: { id: string; name: string }): AssemblySummary {
+export function assemblySummary(
+  state: AssemblyAgentState,
+  info: { id: string; name: string },
+  frameOf?: FrameOf,
+): AssemblySummary {
   const { assembly, solution, sources, warnings } = state;
   const resolved = evaluateVariables(assembly.variables);
   const round = (n: number) => Math.round(n * 1000) / 1000;
@@ -143,7 +149,13 @@ export function assemblySummary(state: AssemblyAgentState, info: { id: string; n
       id: m.id,
       name: m.name,
       type: m.type,
-      a: connector(m.a),
+      ...(m.type === "path"
+        ? {
+            pathId: m.pathId,
+            ...(m.orient === "keep" ? { orient: "keep" } : {}),
+            ...(m.percent ? { percent: true } : {}),
+          }
+        : { a: connector(m.a) }),
       b: connector(m.b),
       ...(m.flip ? { flip: true } : {}),
       ...(m.turns ? { turns: m.turns } : {}),
@@ -152,7 +164,7 @@ export function assemblySummary(state: AssemblyAgentState, info: { id: string; n
         const rel = relationDriving(assembly, m.id, d);
         return {
           dof: d,
-          label: dofLabel(m.type, d),
+          label: dofLabel(m.type, d, m.percent),
           value: round(values[d] ?? 0),
           ...(isDriven(m, d) ? { expression: m.values![d]!.trim() } : {}),
           ...(rel ? { drivenBy: rel.id } : {}),
@@ -181,6 +193,54 @@ export function assemblySummary(state: AssemblyAgentState, info: { id: string; n
     };
   });
 
+  const paths: NonNullable<AssemblySummary["paths"]> = (assembly.paths ?? []).map((p) => {
+    const r = solution?.paths.get(p.id);
+    return {
+      id: p.id,
+      name: p.name,
+      ...(p.closed ? { closed: true } : {}),
+      ...(p.hidden ? { hidden: true } : {}),
+      ...(r?.curve ? { length: round(r.curve.length) } : {}),
+      waypoints: p.waypoints.map((w, i) => {
+        const place = solution?.placements.get(w.instanceId);
+        const f = frameOf?.(w);
+        const at = place && f && typeof f !== "string" ? applyPoint(place, [f[12], f[13], f[14]]) : undefined;
+        return {
+          ...connector(w),
+          heading: w.smooth ? ("smooth" as const) : w.reverse ? ("reverse" as const) : ("along" as const),
+          ...(w.tension ? { tension: w.tension } : {}),
+          ...(w.curve
+            ? {
+                follow:
+                  w.curve.kind === "edge"
+                    ? { edge: w.curve.name! }
+                    : { sketchId: w.curve.sketchId!, entityId: w.curve.entityId! },
+              }
+            : {}),
+          ...(at ? { at: at.map(round) as [number, number, number] } : {}),
+          ...(at && r?.curve ? { distance: round(r.curve.stations[i]) } : {}),
+        };
+      }),
+      ...(r?.problem ? { problem: r.problem } : {}),
+    };
+  });
+
+  const motions: NonNullable<AssemblySummary["motions"]> = (assembly.motions ?? []).map((m) => {
+    const played = playMotion(assembly, m, resolved.scope, (id) => solution?.paths.get(id)?.curve);
+    return {
+      ...m,
+      tracks: m.tracks.map((t) => {
+        const p = played.tracks.get(trackKey(t));
+        const problem = solution ? played.problems.get(trackKey(t)) : undefined;
+        return {
+          ...t,
+          ...(!t.repeat && p?.derived.some(Boolean) ? { times: p.times.map(round) } : {}),
+          ...(problem ? { problem } : {}),
+        };
+      }),
+    };
+  });
+
   return {
     kind: "assembly",
     documentId: info.id,
@@ -190,6 +250,8 @@ export function assemblySummary(state: AssemblyAgentState, info: { id: string; n
     mates,
     relations,
     loops: (solution?.loops ?? []).map((l) => ({ instanceIds: [...l.free], mateIds: [...l.mateIds] })),
+    ...(paths.length ? { paths } : {}),
+    ...(motions.length ? { motions } : {}),
     variables: assembly.variables.map((v) => ({
       name: v.name,
       expression: v.expression,

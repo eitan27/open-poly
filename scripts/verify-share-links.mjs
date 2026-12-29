@@ -12,7 +12,7 @@
 //   node scripts/verify-share-links.mjs
 import { spawnSync } from "node:child_process";
 import { chromium } from "playwright";
-import { DEFAULT_URL, checker } from "./lib/harness.mjs";
+import { DEFAULT_URL, checker, pathPixels } from "./lib/harness.mjs";
 
 const URL = DEFAULT_URL;
 const EMAIL = `share-${Date.now()}@example.com`;
@@ -273,6 +273,27 @@ await owner.page.waitForTimeout(1200);
     mated.every((m) => m.ok),
     JSON.stringify(mated) + " " + JSON.stringify(faces),
   );
+  const path = await apply(owner.page, {
+    op: "addPath",
+    name: "Way up",
+    waypoints: [
+      { instanceId: first.id, face: top },
+      { instanceId: third.id, face: top },
+    ],
+  });
+  check("…and a path through them", path.ok, JSON.stringify(path));
+  const keys = [
+    { t: 0, value: 0 },
+    { t: 4, value: 360 },
+  ];
+  const motion = await apply(owner.page, {
+    op: "addMotion",
+    name: "Turn",
+    seconds: 4,
+    mode: "loop",
+    tracks: [{ mateId: mated[0].createdId, dof: "rz", keys }],
+  });
+  check("…and a motion", motion.ok, JSON.stringify(motion));
   await owner.page.waitForTimeout(1200);
 }
 const asmLink = await shareLink(owner.page);
@@ -328,8 +349,13 @@ check(
     .evaluate((el) => el.classList.contains("dim")),
 );
 check("…without the hint", (await third.page.locator(".view-only-hint").count()) === 0);
+check("a shared assembly's paths start hidden", (await pathPixels(third.page)) === 0);
+await third.page.locator('.asm-path-row button[title="Show"]').click();
+await third.page.waitForTimeout(400);
+check("…and the eye shows one", (await pathPixels(third.page)) > 0);
+check("…with no hint", (await third.page.locator(".view-only-hint").count()) === 0);
 // ▶ Animate: at the view's top (no toolbar in a viewer); a click plays the
-// mates all together, and its chevron lists them to play one.
+// motion, and its chevron lists that, the mates all together, and each.
 const launch = third.page.locator(".asm-launcher-btn");
 check("▶ Animate shows in the viewer", await launch.isVisible());
 {
@@ -338,16 +364,30 @@ check("▶ Animate shows in the viewer", await launch.isVisible());
   check("…at the view's top left", btn.y - view.y <= 16 && btn.x - view.x <= 16, JSON.stringify([btn, view]));
 }
 await launch.click();
+await third.page.locator(".asm-motion .asm-animate-pause").waitFor({ timeout: 10000 });
+check("…one click plays the motion, folded", (await third.page.locator(".asm-motion.collapsed").count()) === 1);
+await shot(third.page, "viewer-motion");
+await third.page.locator(".asm-motion .asm-animate-fold").click();
+check(
+  "…which unfolds to its timeline, with nothing to edit",
+  (await third.page.locator(".asm-motion-lane").first().isVisible()) &&
+    (await third.page.locator(".asm-motion-add, .asm-motion-add-key, .asm-motion-show-paths").count()) === 0 &&
+    (await third.page.locator(".view-only-hint").count()) === 0,
+);
+await shot(third.page, "viewer-motion-open");
+await third.page.locator(".asm-motion .asm-animate-close").click();
+await third.page.locator(".asm-launcher-more").click();
+await third.page.locator(".asm-launcher-list button", { hasText: "All mates" }).click();
 await third.page.locator(".asm-animate-all .asm-animate-pause").waitFor({ timeout: 10000 });
 check(
-  "…and one click plays them all together",
+  "…its list plays the mates all together",
   (await third.page.locator(".asm-animate-all-list li").count()) === 2 &&
     (await third.page.locator(".view-only-hint").count()) === 0,
 );
 await shot(third.page, "viewer-animating-all");
 await third.page.locator(".asm-animate-all .asm-animate-close").click();
 await third.page.locator(".asm-launcher-more").click();
-await third.page.locator(".asm-launcher-list li button").first().click();
+await third.page.locator(".asm-launcher-list li button", { hasText: "Spin" }).first().click();
 await third.page.locator(".asm-animate-pause").waitFor({ timeout: 10000 });
 check(
   "…or one of them",

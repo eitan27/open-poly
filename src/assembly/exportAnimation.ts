@@ -34,6 +34,15 @@ export function exportFrameValues(spec: AnimateSpec, fps: number): number[] {
   return Array.from({ length: n }, (_, i) => valueAt(spec, (i / n) * cycle).value);
 }
 
+/** The times of one cycle's frames when several sweeps play at once: as long
+ *  as the longest cycle, so shorter ones that don't divide it are cut short. */
+export function groupFrames(specs: AnimateSpec[], fps: number): { values: number[]; once: boolean } {
+  const once = specs.every((s) => s.mode === "once");
+  const cycle = Math.max(...specs.map((s) => (s.mode === "bounce" ? 2 : 1) * s.seconds));
+  const n = Math.max(2, Math.round(cycle * fps));
+  return { values: Array.from({ length: n }, (_, i) => (i / (once ? n - 1 : n)) * cycle), once };
+}
+
 /** The frame size for `format` at the view's shape: both even. */
 export function exportSize(format: ExportFormat, aspect: number): { width: number; height: number } {
   const width = EXPORT_WIDTH[format];
