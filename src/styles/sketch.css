@@ -14,7 +14,16 @@
   .topbar {
     gap: 8px;
     padding: 0 10px;
-    /* Let long content (a wide doc title) scroll rather than wrap the bar. */
+  }
+
+  /* Let long content (a wide doc title) scroll rather than wrap the bar. */
+  .topbar-scroll {
+    display: flex;
+    align-items: center;
+    gap: inherit;
+    flex: 1 1 0;
+    min-width: 0;
+    height: 100%;
     overflow-x: auto;
   }
 

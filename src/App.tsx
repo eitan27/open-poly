@@ -8081,255 +8081,258 @@ export default function App() {
       >
         <div className="app">
           <header className="topbar">
-            <span className="logo">Open Poly</span>
-            {PREVIEW && (
-              <span
-                className="preview-badge"
-                title={`Preview deployment of the "${PREVIEW}" branch — not openpoly.dev`}
-              >
-                preview · {PREVIEW}
-              </span>
-            )}
-            {!READ_ONLY && docFolderPath.length > 0 && (
-              // Each folder is its own link: Documents opens on that folder.
-              <nav className="doc-folder-path" aria-label="Folder">
-                {docFolderPath.map((f) => (
-                  <Fragment key={f.id}>
-                    <button
-                      className="doc-folder-link"
-                      title={`Show “${f.name}” in Documents`}
-                      onClick={() => {
-                        setDocsFocusFolder(f.id);
-                        setDocsDialogOpen(true);
-                      }}
-                    >
-                      {f.name}
-                    </button>
-                    <span className="doc-folder-sep" aria-hidden>
-                      ›
-                    </span>
-                  </Fragment>
-                ))}
-              </nav>
-            )}
-            {/* Always a live input, never a button that becomes one: the swap hid the
+            {/* Everything but the ☰ menu: on a phone this part scrolls sideways. */}
+            <div className="topbar-scroll">
+              <span className="logo">Open Poly</span>
+              {PREVIEW && (
+                <span
+                  className="preview-badge"
+                  title={`Preview deployment of the "${PREVIEW}" branch — not openpoly.dev`}
+                >
+                  preview · {PREVIEW}
+                </span>
+              )}
+              {!READ_ONLY && docFolderPath.length > 0 && (
+                // Each folder is its own link: Documents opens on that folder.
+                <nav className="doc-folder-path" aria-label="Folder">
+                  {docFolderPath.map((f) => (
+                    <Fragment key={f.id}>
+                      <button
+                        className="doc-folder-link"
+                        title={`Show “${f.name}” in Documents`}
+                        onClick={() => {
+                          setDocsFocusFolder(f.id);
+                          setDocsDialogOpen(true);
+                        }}
+                      >
+                        {f.name}
+                      </button>
+                      <span className="doc-folder-sep" aria-hidden>
+                        ›
+                      </span>
+                    </Fragment>
+                  ))}
+                </nav>
+              )}
+              {/* Always a live input, never a button that becomes one: the swap hid the
             affordance behind hover and resized the control under the pointer. */}
-            <input
-              ref={titleRef}
-              className={`doc-title${isUntitled(titleValue) ? " doc-title--unnamed" : ""}`}
-              // Content-sized. `size` is in character units, so it tracks the font at
-              // any zoom or device pixel ratio where a fixed px width would not; CSS
-              // clamps it (300px, or 40vw on a narrow viewport).
-              size={Math.min(28, Math.max(8, titleValue.length + 1))}
-              value={titleValue}
-              aria-label="Document name"
-              // A share link's viewer can't rename: it's somebody else's document.
-              readOnly={READ_ONLY}
-              title={READ_ONLY ? undefined : "Rename document"}
-              onChange={(e) => setTitleDraft(e.target.value)}
-              onFocus={() => {
-                setTitleDraft(docName);
-                // A default name is a placeholder, so typing should replace it whole.
-                // Deferred: the mouseup after a click collapses a selection made now.
-                if (isUntitled(docName)) requestAnimationFrame(() => titleRef.current?.select());
-              }}
-              onBlur={() => {
-                // Commit on blur; an all-whitespace draft, or one Escape abandoned,
-                // reverts to the saved name.
-                const abandoned = titleCancelled.current;
-                titleCancelled.current = false;
-                const trimmed = titleDraft?.trim();
-                if (!abandoned && trimmed) setDocName(trimmed);
-                setTitleDraft(null);
-              }}
-              onKeyDown={(e) => {
-                if (e.key === "Enter") e.currentTarget.blur();
-                else if (e.key === "Escape") {
-                  titleCancelled.current = true;
-                  e.currentTarget.blur();
-                }
-              }}
-            />
-            {/* Right of the part's name, where the eye already is. */}
-            {backToAssembly && backToAssembly.partDocId === activeId && (
-              <button
-                type="button"
-                className="text-btn back-to-assembly"
-                title={`Back to “${backToAssembly.name}”`}
-                onClick={() => navigateTo(backToAssembly.assemblyId)}
-              >
-                ↖ Back to assembly
-              </button>
-            )}
-            {!READ_ONLY && shareUpdate.fork && (
-              // A copy of a share link: where it stands against the original.
-              <ForkStatusLine
-                fork={shareUpdate.fork}
-                onReview={() => void openReview()}
-                onCheck={() => void shareUpdate.recheck()}
-                onStop={async () => {
-                  await flushSave();
-                  await shareUpdate.stop();
+              <input
+                ref={titleRef}
+                className={`doc-title${isUntitled(titleValue) ? " doc-title--unnamed" : ""}`}
+                // Content-sized. `size` is in character units, so it tracks the font at
+                // any zoom or device pixel ratio where a fixed px width would not; CSS
+                // clamps it (300px, or 40vw on a narrow viewport).
+                size={Math.min(28, Math.max(8, titleValue.length + 1))}
+                value={titleValue}
+                aria-label="Document name"
+                // A share link's viewer can't rename: it's somebody else's document.
+                readOnly={READ_ONLY}
+                title={READ_ONLY ? undefined : "Rename document"}
+                onChange={(e) => setTitleDraft(e.target.value)}
+                onFocus={() => {
+                  setTitleDraft(docName);
+                  // A default name is a placeholder, so typing should replace it whole.
+                  // Deferred: the mouseup after a click collapses a selection made now.
+                  if (isUntitled(docName)) requestAnimationFrame(() => titleRef.current?.select());
+                }}
+                onBlur={() => {
+                  // Commit on blur; an all-whitespace draft, or one Escape abandoned,
+                  // reverts to the saved name.
+                  const abandoned = titleCancelled.current;
+                  titleCancelled.current = false;
+                  const trimmed = titleDraft?.trim();
+                  if (!abandoned && trimmed) setDocName(trimmed);
+                  setTitleDraft(null);
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") e.currentTarget.blur();
+                  else if (e.key === "Escape") {
+                    titleCancelled.current = true;
+                    e.currentTarget.blur();
+                  }
                 }}
               />
-            )}
-            {READ_ONLY && (
-              // A share link's viewer (share/viewMode.ts): nothing to create or
-              // open, just the way to take a copy of your own. The button comes
-              // first so a phone's narrow header clips the badge, not it.
-              <div className="doc-actions view-actions">
-                <a
-                  className="text-btn drive-primary"
-                  href={`/?${COPY_PARAM}=${VIEW_SHARE_ID}`}
-                  title="Add a copy of this to your own documents in Open Poly, to edit as you like"
+              {/* Right of the part's name, where the eye already is. */}
+              {backToAssembly && backToAssembly.partDocId === activeId && (
+                <button
+                  type="button"
+                  className="text-btn back-to-assembly"
+                  title={`Back to “${backToAssembly.name}”`}
+                  onClick={() => navigateTo(backToAssembly.assemblyId)}
                 >
-                  Copy to my workspace
-                </a>
-                <span className="view-only-badge" title="You're viewing a shared document. Changes aren't saved.">
-                  <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
-                    <path
-                      d="M1.5 8S4 3.5 8 3.5 14.5 8 14.5 8 12 12.5 8 12.5 1.5 8 1.5 8Z"
-                      fill="none"
-                      stroke="currentColor"
-                      strokeWidth="1.3"
-                      strokeLinejoin="round"
-                    />
-                    <circle cx="8" cy="8" r="2" fill="currentColor" />
-                  </svg>
-                  <span className="view-only-text">View only</span>
-                </span>
-              </div>
-            )}
-            {!READ_ONLY && (
-              <div className="doc-actions">
-                {/* Split: the main half keeps what New always did (a part), the ▾
-              half picks the kind. */}
-                <div className="split-btn" ref={newMenuRef}>
-                  <button
-                    className="text-btn newdoc-btn"
-                    title="Create and open a new empty part document"
-                    onClick={() => void newDocument()}
-                  >
-                    ＋ New
-                  </button>
-                  <button
-                    className="text-btn split-btn-caret"
-                    title="Create a new part or assembly"
-                    aria-label="Choose what to create"
-                    aria-expanded={newMenuOpen}
-                    onClick={() => setNewMenuOpen((o) => !o)}
-                  >
-                    ▾
-                  </button>
-                  {newMenuOpen && (
-                    <div className="mt-menu">
-                      <button
-                        type="button"
-                        title="A document you model parts in"
-                        onClick={() => {
-                          setNewMenuOpen(false);
-                          void newDocument("part");
-                        }}
-                      >
-                        Part
-                      </button>
-                      <button
-                        type="button"
-                        title="A document that places parts from other documents and joins them with mates"
-                        onClick={() => {
-                          setNewMenuOpen(false);
-                          void newDocument("assembly");
-                        }}
-                      >
-                        Assembly
-                      </button>
-                    </div>
-                  )}
-                </div>
-                <button className="text-btn docs-btn" title="Open a document" onClick={() => setDocsDialogOpen(true)}>
-                  Open…
+                  ↖ Back to assembly
                 </button>
-                {drive.config?.sharing && (
-                  <button
-                    className="text-btn share-btn"
-                    title="Make a link anyone can view this document with"
-                    onClick={() => setShareDialogOpen(true)}
-                  >
-                    Share…
-                  </button>
-                )}
-              </div>
-            )}
-            {docInOtherTab && (
-              <span
-                className="tab-warning"
-                title="This document is open in another tab — concurrent edits will overwrite each other."
-              >
-                ⚠ Also open in another tab
-              </span>
-            )}
-            {/* Undo/redo belong to the document, so they stay on the left with it.
-            What belongs to the app is in the ☰ menu at the far right. */}
-            {!READ_ONLY && (
-              <div className="topbar-actions">
-                <button className="tool-btn" onClick={undo} disabled={!canUndo} title="Undo (⌘Z)">
-                  ↶
-                </button>
-                <button className="tool-btn" onClick={redo} disabled={!canRedo} title="Redo (⌘⇧Z)">
-                  ↷
-                </button>
-              </div>
-            )}
-            {/* The right-hand cluster is one group, not three loose children: the
-            topbar's own 16px gap is meant to separate sections, and applied
-            between the buttons and the chip it left them adrift. */}
-            <div className="topbar-right">
-              {!driveOwnsStatus && <DriveStatusButton sync={drive} onClick={() => setDriveDialogOpen(true)} />}
-              {!READ_ONLY && (
-                <AgentButton
-                  link={agentLink}
-                  available={!!drive.config?.agents}
-                  onClaim={claimAgent}
-                  onClick={() => setAgentDialogOpen(true)}
+              )}
+              {!READ_ONLY && shareUpdate.fork && (
+                // A copy of a share link: where it stands against the original.
+                <ForkStatusLine
+                  fork={shareUpdate.fork}
+                  onReview={() => void openReview()}
+                  onCheck={() => void shareUpdate.recheck()}
+                  onStop={async () => {
+                    await flushSave();
+                    await shareUpdate.stop();
+                  }}
                 />
               )}
-              {/* The two everyday states are glanced at, not read, so they're
+              {READ_ONLY && (
+                // A share link's viewer (share/viewMode.ts): nothing to create or
+                // open, just the way to take a copy of your own. The button comes
+                // first so a phone's narrow header clips the badge, not it.
+                <div className="doc-actions view-actions">
+                  <a
+                    className="text-btn drive-primary"
+                    href={`/?${COPY_PARAM}=${VIEW_SHARE_ID}`}
+                    title="Add a copy of this to your own documents in Open Poly, to edit as you like"
+                  >
+                    Copy to my workspace
+                  </a>
+                  <span className="view-only-badge" title="You're viewing a shared document. Changes aren't saved.">
+                    <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
+                      <path
+                        d="M1.5 8S4 3.5 8 3.5 14.5 8 14.5 8 12 12.5 8 12.5 1.5 8 1.5 8Z"
+                        fill="none"
+                        stroke="currentColor"
+                        strokeWidth="1.3"
+                        strokeLinejoin="round"
+                      />
+                      <circle cx="8" cy="8" r="2" fill="currentColor" />
+                    </svg>
+                    <span className="view-only-text">View only</span>
+                  </span>
+                </div>
+              )}
+              {!READ_ONLY && (
+                <div className="doc-actions">
+                  {/* Split: the main half keeps what New always did (a part), the ▾
+              half picks the kind. */}
+                  <div className="split-btn" ref={newMenuRef}>
+                    <button
+                      className="text-btn newdoc-btn"
+                      title="Create and open a new empty part document"
+                      onClick={() => void newDocument()}
+                    >
+                      ＋ New
+                    </button>
+                    <button
+                      className="text-btn split-btn-caret"
+                      title="Create a new part or assembly"
+                      aria-label="Choose what to create"
+                      aria-expanded={newMenuOpen}
+                      onClick={() => setNewMenuOpen((o) => !o)}
+                    >
+                      ▾
+                    </button>
+                    {newMenuOpen && (
+                      <div className="mt-menu">
+                        <button
+                          type="button"
+                          title="A document you model parts in"
+                          onClick={() => {
+                            setNewMenuOpen(false);
+                            void newDocument("part");
+                          }}
+                        >
+                          Part
+                        </button>
+                        <button
+                          type="button"
+                          title="A document that places parts from other documents and joins them with mates"
+                          onClick={() => {
+                            setNewMenuOpen(false);
+                            void newDocument("assembly");
+                          }}
+                        >
+                          Assembly
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                  <button className="text-btn docs-btn" title="Open a document" onClick={() => setDocsDialogOpen(true)}>
+                    Open…
+                  </button>
+                  {drive.config?.sharing && (
+                    <button
+                      className="text-btn share-btn"
+                      title="Make a link anyone can view this document with"
+                      onClick={() => setShareDialogOpen(true)}
+                    >
+                      Share…
+                    </button>
+                  )}
+                </div>
+              )}
+              {docInOtherTab && (
+                <span
+                  className="tab-warning"
+                  title="This document is open in another tab — concurrent edits will overwrite each other."
+                >
+                  ⚠ Also open in another tab
+                </span>
+              )}
+              {/* Undo/redo belong to the document, so they stay on the left with it.
+            What belongs to the app is in the ☰ menu at the far right. */}
+              {!READ_ONLY && (
+                <div className="topbar-actions">
+                  <button className="tool-btn" onClick={undo} disabled={!canUndo} title="Undo (⌘Z)">
+                    ↶
+                  </button>
+                  <button className="tool-btn" onClick={redo} disabled={!canRedo} title="Redo (⌘⇧Z)">
+                    ↷
+                  </button>
+                </div>
+              )}
+              {/* The right-hand cluster is one group, not three loose children: the
+            topbar's own 16px gap is meant to separate sections, and applied
+            between the buttons and the chip it left them adrift. */}
+              <div className="topbar-right">
+                {!driveOwnsStatus && <DriveStatusButton sync={drive} onClick={() => setDriveDialogOpen(true)} />}
+                {!READ_ONLY && (
+                  <AgentButton
+                    link={agentLink}
+                    available={!!drive.config?.agents}
+                    onClaim={claimAgent}
+                    onClick={() => setAgentDialogOpen(true)}
+                  />
+                )}
+                {/* The two everyday states are glanced at, not read, so they're
               glyphs: a spinner while the kernel works, a tick once it's caught
               up. Errors keep their words — those you do read. The sentence
               rides along hidden for screen readers, and as the hover title,
               since a lone tick doesn't say what it's the tick for. */}
-              {/* Connected, Drive's indicator takes over the status pill, in its
+                {/* Connected, Drive's indicator takes over the status pill, in its
               place (one cloud, one spinner-or-tick for model + sync); a
               modelling error keeps the plain pill, with words, and Drive goes
               back to its own button. */}
-              {driveOwnsStatus && (
-                <DriveStatusButton
-                  sync={drive}
-                  kernel={{ busy: statusClass === "busy", percent: meshPercent, text: status }}
-                  onClick={() => setDriveDialogOpen(true)}
-                />
-              )}
-              {!driveOwnsStatus && statusClass === "err" && (
-                <IssueMark className="status err" issues={issues}>
-                  {status}
-                </IssueMark>
-              )}
-              {!driveOwnsStatus && statusClass !== "err" && (
-                <span className={`status ${statusClass}`} title={status}>
-                  {statusClass === "busy" ? (
-                    <span className="status-spinner" aria-hidden />
-                  ) : (
-                    <span className="status-check" aria-hidden>
-                      ✓
-                    </span>
-                  )}
-                  {meshPercent !== null && <span aria-hidden>{meshPercent}%</span>}
-                  <span className="sr-only">{status}</span>
-                </span>
-              )}
+                {driveOwnsStatus && (
+                  <DriveStatusButton
+                    sync={drive}
+                    kernel={{ busy: statusClass === "busy", percent: meshPercent, text: status }}
+                    onClick={() => setDriveDialogOpen(true)}
+                  />
+                )}
+                {!driveOwnsStatus && statusClass === "err" && (
+                  <IssueMark className="status err" issues={issues}>
+                    {status}
+                  </IssueMark>
+                )}
+                {!driveOwnsStatus && statusClass !== "err" && (
+                  <span className={`status ${statusClass}`} title={status}>
+                    {statusClass === "busy" ? (
+                      <span className="status-spinner" aria-hidden />
+                    ) : (
+                      <span className="status-check" aria-hidden>
+                        ✓
+                      </span>
+                    )}
+                    {meshPercent !== null && <span aria-hidden>{meshPercent}%</span>}
+                    <span className="sr-only">{status}</span>
+                  </span>
+                )}
+              </div>
             </div>
-            {/* Last on the bar, and its own child of it so it can stay in view
-            when a phone's bar scrolls. */}
+            {/* Outside the part that scrolls, so it stays in view, and because
+            Safari clips the open menu to a scroller it's in (AppMenu.css). */}
             <AppMenu
               showShortcuts={showShortcuts}
               onToggleShortcuts={toggleShortcuts}
