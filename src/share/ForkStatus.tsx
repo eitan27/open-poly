@@ -3,6 +3,7 @@
 // stopped sharing — like a fork's "behind upstream". Its menu reviews an
 // update, asks now, opens the original, or stops following it.
 import { useEffect, useRef, useState } from "react";
+import { TopbarPopover } from "../ui/TopbarPopover";
 import type { ForkStatus as Fork } from "./useShareUpdate";
 import { versionDate } from "./update";
 import "./share.css";
@@ -49,21 +50,6 @@ export function ForkStatusLine({ fork, onReview, onCheck, onStop }: Props) {
   const ref = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    if (!open) return;
-    const onDown = (e: PointerEvent) => {
-      if (!ref.current?.contains(e.target as Node)) setOpen(false);
-    };
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setOpen(false);
-    };
-    window.addEventListener("pointerdown", onDown);
-    window.addEventListener("keydown", onKey);
-    return () => {
-      window.removeEventListener("pointerdown", onDown);
-      window.removeEventListener("keydown", onKey);
-    };
-  }, [open]);
-  useEffect(() => {
     if (!open) setConfirmStop(false);
   }, [open]);
 
@@ -80,11 +66,17 @@ export function ForkStatusLine({ fork, onReview, onCheck, onStop }: Props) {
         onClick={() => setOpen((o) => !o)}
       >
         <ForkIcon />
-        <span>Copy of a shared document</span>
+        <span className="fork-status-label">Copy of a shared document</span>
         {text && <span className="fork-status-state">· {text}</span>}
       </button>
       {open && (
-        <div className="fork-menu" role="dialog" aria-label="Copy of a shared document">
+        <TopbarPopover
+          className="fork-menu"
+          anchor={ref}
+          onClose={() => setOpen(false)}
+          role="dialog"
+          aria-label="Copy of a shared document"
+        >
           <p className="fork-menu-text">
             “{fork.name}” is your copy of a shared document, at the owner's version of {versionDate(fork.heldAt)}. Your
             changes are yours; the owner's later versions can be merged in.
@@ -162,7 +154,7 @@ export function ForkStatusLine({ fork, onReview, onCheck, onStop }: Props) {
               </button>
             </div>
           )}
-        </div>
+        </TopbarPopover>
       )}
     </div>
   );

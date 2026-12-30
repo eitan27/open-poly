@@ -219,6 +219,7 @@ import { usePersistedDocuments } from "./hooks/usePersistedDocuments";
 import { useAgentBridge } from "./agent/useAgentBridge";
 import { AgentButton, AgentDialog } from "./ui/AgentDialog";
 import { AppMenu } from "./ui/AppMenu";
+import { TopbarPopover } from "./ui/TopbarPopover";
 import { IssueMark } from "./ui/IssueCard";
 import type { Issue } from "./ui/issues";
 import { READ_ONLY, VIEW_SHARE_ID } from "./share/viewMode";
@@ -2667,16 +2668,6 @@ export default function App() {
     window.addEventListener("mousedown", onDown);
     return () => window.removeEventListener("mousedown", onDown);
   }, [importMenuOpen]);
-
-  // …and the topbar's "New ▾" menu.
-  useEffect(() => {
-    if (!newMenuOpen) return;
-    const onDown = (e: MouseEvent) => {
-      if (!newMenuRef.current?.contains(e.target as Node)) setNewMenuOpen(false);
-    };
-    window.addEventListener("mousedown", onDown);
-    return () => window.removeEventListener("mousedown", onDown);
-  }, [newMenuOpen]);
 
   // Latest doc/resolved for effects that fire off async kernel builds (the
   // reproject effect runs after a regen and must read the current state, not a
@@ -8224,7 +8215,7 @@ export default function App() {
                       ▾
                     </button>
                     {newMenuOpen && (
-                      <div className="mt-menu">
+                      <TopbarPopover className="mt-menu" anchor={newMenuRef} onClose={() => setNewMenuOpen(false)}>
                         <button
                           type="button"
                           title="A document you model parts in"
@@ -8245,7 +8236,7 @@ export default function App() {
                         >
                           Assembly
                         </button>
-                      </div>
+                      </TopbarPopover>
                     )}
                   </div>
                   <button className="text-btn docs-btn" title="Open a document" onClick={() => setDocsDialogOpen(true)}>

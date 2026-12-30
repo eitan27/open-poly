@@ -237,8 +237,21 @@ a.text-btn {
   align-items: center;
   min-width: 0;
 }
+/* On a full bar the words shorten rather than run under New beside them. A
+   phone's bar scrolls instead, so there they keep their width. */
+.fork-status-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+@media (max-width: 820px) {
+  .fork-status {
+    flex: none;
+  }
+}
 .fork-status-btn {
   display: inline-flex;
+  min-width: 0;
   align-items: center;
   gap: 5px;
   padding: 3px 8px;
@@ -256,6 +269,10 @@ a.text-btn {
   border-color: var(--border-control);
   color: var(--text-4);
 }
+.fork-status-state,
+.fork-status-btn svg {
+  flex: none;
+}
 .fork-status-state {
   color: var(--text-5);
 }
@@ -271,6 +288,7 @@ a.text-btn {
   left: 0;
   z-index: 40;
   width: 340px;
+  max-width: calc(100vw - 16px);
   padding: 12px;
   background: rgba(var(--hud-rgb), 0.98);
   border: 1px solid var(--border-control);
