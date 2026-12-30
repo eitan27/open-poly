@@ -21,6 +21,12 @@
   flex: 0 0 auto;
 }
 
+/* The bar's contents but for the ☰ menu. Its own box only on a phone, where it
+   scrolls (sketch.css); otherwise its children are laid out by the bar. */
+.topbar-scroll {
+  display: contents;
+}
+
 .logo {
   font-weight: 700;
   letter-spacing: 0.02em;

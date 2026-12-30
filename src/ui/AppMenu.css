@@ -14,8 +14,10 @@
   justify-content: center;
 }
 
-/* Fixed: on a phone the bar scrolls sideways, which would clip a menu hung
-   from it. Compound selector, to beat .mt-menu. */
+/* Nothing around it may scroll or clip: Safari cuts even a fixed menu to a
+   scroller it's inside, though it still takes clicks there. So on a phone the
+   ☰ sits beside the part of the bar that scrolls (.topbar-scroll), not in it.
+   Compound selector, to beat .mt-menu. */
 .mt-menu.app-menu-list {
   position: fixed;
   top: 44px;
@@ -68,13 +70,9 @@
 }
 
 @media (max-width: 820px) {
-  /* The bar scrolls; the menu stays put at its right edge. */
+  /* The phone's bar already has an 8px gap. */
   .app-menu {
-    position: sticky;
-    right: -10px;
-    margin: 0 -10px 0 -8px;
-    padding: 0 10px 0 8px;
-    background: var(--bg-chrome);
+    margin-left: 0;
   }
 
   .mt-menu.app-menu-list {
